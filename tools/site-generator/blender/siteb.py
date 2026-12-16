@@ -1,0 +1,403 @@
+"""Site buildings (non-nuclear island), fences, switchyard, tanks, ISFSI, parking, props."""
+import math, random
+from lib import *
+from kit import *
+from kit2 import *
+
+Z = 10.0
+
+
+def desk(mb, x, y, z, rot=0.0, mat='wood'):
+    c, s = math.cos(rot), math.sin(rot)
+    box(mb, x, y, z, 1.6, 0.8, 0.74, mat, rot=rot)
+    box(mb, x - s * 0.1 + c * 0.0 + 0.0, y + c * 0.1, z + 0.74, 0.5, 0.05, 0.35, 'screen', rot=rot) if False else None
+    mx, my = x + c * 0.1 - 0, y + s * 0.1
+    box(mb, mx, my, z + 0.74, 0.55, 0.04, 0.34, 'screen', rot=rot)
+    cx_, cy_ = x - s * 0.7, y + c * 0.7
+    cyl(mb, cx_, cy_, z, 0.25, 0.5, 8, 'paint_black')
+
+
+def office_building(mb, cx, cy, sx, sy, floors=2, fh=4.0, wall='plaster_white', rot=0.0, kind='office', rng=None, glass_front=True, name=''):
+    """Enterable office-type building with corridor, rooms, stairs, furniture."""
+    rng = rng or random.Random(5)
+    H = floors * fh
+    ops = [O('S', 0, 3.0, 2.6, glass='glass_blue', mull=1), O('N', sx * 0.3, 2.0, 2.4)]
+    nwin = max(2, int(sx // 4.0))
+    for f in range(floors):
+        for k in range(nwin):
+            c = -sx / 2 + (k + 0.5) * sx / nwin
+            if f == 0 and abs(c) < 2.4:
+                continue
+            for sd in 'SN':
+                if sd == 'N' and f == 0 and abs(c - sx * 0.3) < 2:
+                    continue
+                ops.append(O(sd, c, 2.2, 1.6, sill=f * fh + 1.0, glass=True, mull=1))
+    holes = []
+    stx = -sx / 2 + 1.6
+    for f in range(1, floors):
+        holes.append((f * fh, (stx + 3.2, -1.0, stx + (fh / 0.18) * 0.28 + 0.0, 1.0)))
+    shell(mb, cx, cy, sx, sy, Z, H, 0.35, wall, rot, ops=ops, floors=holes, parapet=0.9, floor_mat='carpet' if kind == 'office' else 'tile_floor', roof_mat='concrete')
+    # interior (world coords via rotation helper)
+    Tw = lambda x, y: toL(cx, cy, rot, x, y)
+    loc = MB('loc')
+    for f in range(floors):
+        zf = Z + f * fh
+        if f < floors - 1:
+            straight = (stx, 0.0)
+            stairs(loc, stx, 0.0, zf, zf + fh, 1.8, 0.0, 'concrete', rise=fh / int(round(fh / 0.18)), run=0.28, solid=True)
+        # corridor partitions
+        xa, xb = -sx / 2 + 0.5, sx / 2 - 0.5
+        ncell = max(2, int((xb - xa - 8) // 4.5))
+        x_start = xa + 8.0
+        for side in (-1, 1):
+            yw = side * 1.3
+            doors = [((i + 0.5) * (xb - x_start) / ncell, 1.0, 2.1) for i in range(ncell)]
+            partition(loc, x_start, yw, xb, yw, zf, fh - 0.3, 0.12, 'plaster_white', doors)
+        for i in range(1, ncell):
+            xx = x_start + i * (xb - x_start) / ncell
+            partition(loc, xx, 1.3, xx, sy / 2 - 0.4, zf, fh - 0.3, 0.12, 'plaster_white')
+            partition(loc, xx, -1.3, xx, -sy / 2 + 0.4, zf, fh - 0.3, 0.12, 'plaster_white')
+        # office furniture
+        for i in range(ncell):
+            xx = x_start + (i + 0.5) * (xb - x_start) / ncell
+            for side in (-1, 1):
+                yy = side * (sy / 2 - 1.8)
+                if kind == 'training':
+                    desk(loc, xx, side * (sy / 2 - 2.2), zf, math.pi / 2 if side < 0 else -math.pi / 2)
+                    desk(loc, xx - 1.2, side * (sy / 2 - 3.6), zf, math.pi / 2 if side < 0 else -math.pi / 2)
+                else:
+                    desk(loc, xx, yy, zf, math.pi / 2 if side < 0 else -math.pi / 2)
+                    box(loc, xx + 1.5, side * (sy / 2 - 0.7), zf, 0.5, 0.9, 1.8, 'steel_paint_green') if rng.random() < 0.5 else None
+        # open lobby / bullpen in west part
+        for k in range(4):
+            desk(loc, xa + 3.0 + (k % 2) * 3.0, -3.0 + (k // 2) * 6.0, zf, math.pi / 2 * (1 if k % 2 else -1))
+        # ceiling lights
+        for ix in range(max(2, int(sx // 6))):
+            for iy in (-1, 0, 1):
+                lx = -sx / 2 + 3.0 + ix * 6.0
+                if lx > sx / 2 - 1:
+                    continue
+                box(loc, lx, iy * 3.2, zf + fh - 0.12, 1.2, 0.3, 0.06, 'lamp')
+        for ix in range(0, max(2, int(sx // 6)), 2):
+            lx = -sx / 2 + 3.0 + ix * 6.0
+            wx, wy = Tw(lx, 0)
+            light(wx, wy, zf + fh - 0.6, 2200.0, 800.0, (1.0, 0.96, 0.9))
+    if kind == 'training':
+        # full-scope simulator mock-up: control board + reactor mimic
+        for k in range(6):
+            box(loc, sx / 2 - 6.0, -3.0 + k * 1.1, Z, 0.9, 1.0, 2.3, 'steel_paint_green')
+            box(loc, sx / 2 - 6.5, -3.0 + k * 1.1, Z + 1.3, 0.05, 0.8, 0.4, 'screen')
+    mb.merge(loc, cx, cy, 0, rot)
+
+
+def warehouse(mb, cx, cy, sx, sy, rng, rot=0.0, H=10.0, rack=True, vehicles=False):
+    ops = [O('S', -sx * 0.25, 4.5, 4.5), O('S', sx * 0.25, 4.5, 4.5), O('N', 0, 4.5, 4.5), O('E', 0, 3.0, 3.2), O('W', 0, 3.0, 3.2)]
+    for k in range(int(sx // 8)):
+        ops.append(O('N', -sx / 2 + 6 + k * 8, 2.4, 0.8, sill=7.0, glass=True, mull=2))
+    shell(mb, cx, cy, sx, sy, Z, H, 0.25, 'corrugated', rot, ops=ops, roof=False, parapet=0.0, floor_mat='concrete_worn')
+    # gable roof
+    gable(mb, cx, cy, Z + H, sx, sy, 2.6, 'corrugated', rot, over=0.5, gmat='corrugated')
+    loc = MB('loc')
+    for r_ in range(max(1, int((sy - 10) // 5.0))):
+        yy = -sy / 2 + 5.0 + r_ * 5.0
+        if abs(yy) < 3.0:
+            continue
+        for lv in range(4):
+            box2(loc, -sx / 2 + 2.0, yy - 0.5, sx / 2 - 2.0, yy + 0.5, 0.4 + lv * 1.9, 0.5 + lv * 1.9, 'paint_blue')
+        for k in range(int((sx - 4) // 2.4)):
+            box(loc, -sx / 2 + 2.0 + k * 2.4, yy, 0, 0.1, 1.1, 8.0, 'paint_blue')
+            for lv in range(4):
+                if rng.random() < 0.8:
+                    box(loc, -sx / 2 + 3.2 + k * 2.4, yy, 0.5 + lv * 1.9, 1.5, 0.9, 1.2, rng.choice(['cardboard', 'wood', 'paint_blue']))
+    for k in range(3):
+        px = rng.uniform(-sx / 2 + 6, sx / 2 - 6)
+        box(loc, px, 0, 0, 1.2, 2.2, 1.9, 'paint_yellow')   # forklift body
+        box(loc, px - 0.9, 0, 0, 0.1, 1.6, 2.2, 'steel_dark')
+        box(loc, px, 0, 2.0, 1.1, 1.6, 0.08, 'steel_dark')
+    for ix in range(max(2, int(sx // 8))):
+        for iy in range(max(1, int(sy // 8))):
+            lx = -sx / 2 + 4 + ix * 8.0
+            ly = -sy / 2 + 4 + iy * 8.0
+            box(loc, lx, ly, H - 0.6, 1.8, 0.4, 0.15, 'lamp')
+            if (ix + iy) % 2 == 0:
+                wx, wy = toL(cx, cy, rot, lx, ly)
+                light(wx, wy, Z + H - 1.2, 2800.0, 1100.0, (1.0, 0.97, 0.9))
+    mb.merge(loc, cx, cy, 0, rot)
+
+
+def fire_station(mb, cx, cy, rng):
+    ops = [O('S', -6, 4.0, 4.0), O('S', 0, 4.0, 4.0), O('S', 6, 4.0, 4.0), O('N', 0, 2.0, 2.4)]
+    for k in range(4):
+        ops.append(O('N', -10 + k * 6, 2.0, 1.4, sill=1.2, glass=True, mull=1))
+    shell(mb, cx, cy, 30.0, 16.0, Z, 6.5, 0.35, 'brick', 0.0, ops=ops, parapet=0.6)
+    for k in range(3):
+        # fire engine
+        x = cx - 6 + k * 6
+        box(mb, x, cy - 1.0, Z, 2.5, 9.0, 1.4, 'paint_red')
+        box(mb, x, cy - 3.5, Z + 1.4, 2.4, 2.4, 1.1, 'paint_red')
+        box(mb, x, cy + 1.0, Z + 1.4, 2.4, 5.0, 1.0, 'paint_red')
+        box(mb, x, cy - 4.6, Z + 1.7, 2.0, 0.05, 0.8, 'glass')
+        for sgn in (-1, 1):
+            for yy in (-4.5, 2.5):
+                cyl(mb, x + sgn * 1.2, cy + yy, Z + 0.0, 0.55, 0.3, 12, 'rubber')
+    ceiling_lights(mb, cx - 13, cy - 6, cx + 13, cy + 6, Z + 6.4, 4, 2, i=2500.0, r=1000.0, every=3)
+    box(mb, cx - 14.6, cy, Z + 6.5, 0.8, 16.0, 0.5, 'steel')  # roof edge
+    # hose tower
+    box(mb, cx + 17.0, cy + 5.0, Z, 3.0, 3.0, 14.0, 'brick')
+
+
+def guard_tower(mb, x, y, rot=0.0):
+    for dx, dy in ((-1.2, -1.2), (1.2, -1.2), (1.2, 1.2), (-1.2, 1.2)):
+        box(mb, x + dx, y + dy, Z, 0.35, 0.35, 8.0, 'concrete')
+    box(mb, x, y, Z + 8.0, 4.2, 4.2, 0.35, 'concrete')
+    shell(mb, x, y, 3.8, 3.8, Z + 8.0, 2.8, 0.2, 'concrete', rot,
+          ops=[O('S', 0, 3.0, 1.5, sill=0.9, glass='glass_blue'), O('N', 0, 3.0, 1.5, sill=0.9, glass='glass_blue'),
+               O('E', 0, 3.0, 1.5, sill=0.9, glass='glass_blue'), O('W', 0, 1.0, 2.1)], parapet=0.0)
+    box(mb, x, y, Z + 10.8, 4.6, 4.6, 0.4, 'concrete')
+    box(mb, x, y, Z + 11.2, 1.4, 0.2, 0.2, 'steel')
+    box(mb, x + 1.2, y, Z + 11.2, 0.3, 1.8, 0.5, 'steel_dark')
+    for sdx, sdy in ((1.5, 0), (-1.5, 0), (0, 1.5), (0, -1.5)):
+        box(mb, x + sdx, y + sdy, Z + 11.2, 0.2, 0.2, 0.7, 'steel_dark')
+    stairs(mb, x - 2.4, y - 1.0, Z, Z + 8.0, 1.0, math.pi / 2, 'steel', solid=False)
+    light(x, y, Z + 12.5, 2500.0, 1000.0)
+
+
+def saf(mb, cx, cy, rng):
+    """Security Access Facility: portal monitors, x-ray belts, turnstiles, BRE."""
+    sx, sy = 32.0, 14.0
+    ops = [O('W', 0, 8.0, 3.2), O('E', 0, 8.0, 3.2), O('S', -8, 3.0, 2.6, glass='glass_blue', mull=1), O('S', 8, 3.0, 2.6, glass='glass_blue', mull=1)]
+    for k in range(5):
+        ops.append(O('N', -12 + k * 6, 3.0, 1.8, sill=1.0, glass='glass_blue', mull=1))
+    shell(mb, cx, cy, sx, sy, Z, 5.0, 0.35, 'concrete', 0.0, ops=ops, parapet=0.6, floor_mat='tile_floor')
+    for k in range(4):
+        yy = cy - 4.5 + k * 3.0
+        box(mb, cx - 1.0, yy, Z, 4.5, 0.9, 1.0, 'steel')                 # x-ray belt
+        box(mb, cx - 1.0, yy, Z + 1.0, 1.4, 1.1, 1.0, 'steel_paint_blue')    # tunnel
+        box(mb, cx + 5.0, yy, Z, 0.15, 1.0, 2.2, 'steel')                # portal monitor
+        box(mb, cx + 6.2, yy, Z, 0.15, 1.0, 2.2, 'steel')
+        box(mb, cx + 5.6, yy, Z + 2.2, 1.3, 1.0, 0.15, 'steel')
+        box(mb, cx + 8.5, yy, Z, 0.9, 0.9, 1.0, 'steel_dark')            # turnstile
+        for q in range(3):
+            strut(mb, (cx + 8.5, yy, Z + 0.9), (cx + 8.5 + math.cos(q * 2.09) * 0.7, yy + math.sin(q * 2.09) * 0.7, Z + 1.0), 0.06, 'steel')
+    box(mb, cx - 10.0, cy + 4.0, Z, 6.0, 2.0, 1.1, 'wood')
+    box(mb, cx - 10.0, cy + 4.0, Z + 1.1, 0.4, 2.0, 1.3, 'glass')
+    ceiling_lights(mb, cx - 14, cy - 5, cx + 14, cy + 5, Z + 4.9, 5, 2, i=2400.0, r=900.0, every=3)
+
+
+def vehicle_barriers(mb, x0, y0, x1, y1, step=2.2):
+    L = math.hypot(x1 - x0, y1 - y0)
+    n = max(1, int(L / step))
+    for k in range(n + 1):
+        f = k / n
+        x, y = x0 + (x1 - x0) * f, y0 + (y1 - y0) * f
+        z = gz(x, y)
+        cyl(mb, x, y, z, 0.13, 1.0, 8, 'steel', cap_top=True)
+        cyl(mb, x, y, z + 0.7, 0.14, 0.12, 8, 'paint_yellow', cap_top=True)
+
+
+def fence_poly(mb, pts, z_fn, h=3.0, razor=True, post_step=3.0, closed=True, double=False, gates=()):
+    """Chain-link fence along points with posts, rails, top outriggers + razor wire (cheap geometry)."""
+    P = list(pts) + ([pts[0]] if closed else [])
+    for i in range(len(P) - 1):
+        a, b = P[i], P[i + 1]
+        L = math.hypot(b[0] - a[0], b[1] - a[1])
+        n = max(1, int(L / post_step))
+        for k in range(n):
+            f0, f1 = k / n, (k + 1) / n
+            xa, ya = a[0] + (b[0] - a[0]) * f0, a[1] + (b[1] - a[1]) * f0
+            xb, yb = a[0] + (b[0] - a[0]) * f1, a[1] + (b[1] - a[1]) * f1
+            za, zb = z_fn(xa, ya), z_fn(xb, yb)
+            mb.face([(xa, ya, za), (xb, yb, zb), (xb, yb, zb + h), (xa, ya, za + h)], 'chainlink',
+                    uvs=[(0, 0), (L / n / 2.4, 0), (L / n / 2.4, h / 2.4), (0, h / 2.4)])
+            mb.face([(xb, yb, zb), (xa, ya, za), (xa, ya, za + h), (xb, yb, zb + h)], 'chainlink',
+                    uvs=[(L / n / 2.4, 0), (0, 0), (0, h / 2.4), (L / n / 2.4, h / 2.4)])
+            strut(mb, (xa, ya, za + h), (xb, yb, zb + h), 0.05, 'steel')
+            strut(mb, (xa, ya, za + 0.1), (xb, yb, zb + 0.1), 0.04, 'steel')
+            if razor:
+                strut(mb, (xa, ya, za + h + 0.35), (xb, yb, zb + h + 0.35), 0.03, 'razor')
+            strut(mb, (xa, ya, za), (xa, ya, za + h + 0.4), 0.08, 'steel')
+    return
+
+
+def lamp_post(h=9.0):
+    mb = MB('lamp_post')
+    cyl(mb, 0, 0, 0, 0.18, 0.5, 8, 'concrete')
+    cyl(mb, 0, 0, 0.5, 0.1, h - 0.5, 8, 'steel_dark', r_top=0.06)
+    strut(mb, (0, 0, h), (1.6, 0, h + 0.25), 0.07, 'steel_dark')
+    box(mb, 1.8, 0, h + 0.05, 0.9, 0.35, 0.12, 'steel_dark')
+    box(mb, 1.8, 0, h - 0.03, 0.8, 0.3, 0.05, 'lamp')
+    return mb
+
+
+def make_props():
+    P = PROPS
+    P['lamp_post'] = lamp_post(9.0)
+    mb = MB('lamp_short')
+    cyl(mb, 0, 0, 0, 0.1, 4.5, 8, 'steel_dark', r_top=0.07)
+    box(mb, 0, 0, 4.5, 0.5, 0.5, 0.15, 'steel_dark')
+    box(mb, 0, 0, 4.42, 0.4, 0.4, 0.06, 'lamp')
+    P['lamp_short'] = mb
+    mb = MB('bollard')
+    cyl(mb, 0, 0, 0, 0.12, 1.0, 8, 'steel')
+    cyl(mb, 0, 0, 0.6, 0.125, 0.15, 8, 'paint_yellow')
+    P['bollard'] = mb
+    mb = MB('jersey')   # K-rail / jersey barrier 3 m
+    for s_ in (-1, 1):
+        mb.face([(-1.5, s_ * 0.3, 0), (1.5, s_ * 0.3, 0), (1.5, s_ * 0.3, 0.2), (-1.5, s_ * 0.3, 0.2)] if s_ > 0 else [(1.5, s_ * 0.3, 0), (-1.5, s_ * 0.3, 0), (-1.5, s_ * 0.3, 0.2), (1.5, s_ * 0.3, 0.2)], 'concrete')
+    box(mb, 0, 0, 0, 3.0, 0.6, 0.2, 'concrete')
+    box(mb, 0, 0, 0.2, 3.0, 0.3, 0.6, 'concrete')
+    box(mb, 0, 0, 0.8, 3.0, 0.2, 0.0, 'concrete') if False else None
+    P['jersey'] = mb
+    mb = MB('container')
+    box(mb, 0, 0, 0, 6.06, 2.44, 2.6, 'container_blue')
+    for k in range(12):
+        box(mb, -2.8 + k * 0.5, 1.22, 0.05, 0.06, 0.04, 2.5, 'steel_dark')
+        box(mb, -2.8 + k * 0.5, -1.22, 0.05, 0.06, 0.04, 2.5, 'steel_dark')
+    P['container_blue'] = mb
+    for nm, col in (('container_red', 'container_red'), ('container_green', 'container_green'), ('container_grey', 'container_grey')):
+        mb = MB(nm)
+        box(mb, 0, 0, 0, 6.06, 2.44, 2.6, col)
+        for k in range(12):
+            box(mb, -2.8 + k * 0.5, 1.22, 0.05, 0.06, 0.04, 2.5, 'steel_dark')
+            box(mb, -2.8 + k * 0.5, -1.22, 0.05, 0.06, 0.04, 2.5, 'steel_dark')
+        P[nm] = mb
+    mb = MB('cask')   # dry storage cask (HI-STORM style)
+    cyl(mb, 0, 0, 0, 1.75, 5.9, 20, 'concrete', cap_top=False)
+    cyl(mb, 0, 0, 5.9, 1.75, 0.25, 20, 'steel_dark', cap_top=True)
+    for k in range(4):
+        a = k * math.pi / 2 + math.pi / 4
+        cyl(mb, 1.65 * math.cos(a), 1.65 * math.sin(a), 0.0, 0.22, 0.45, 8, 'steel_dark')
+        cyl(mb, 1.55 * math.cos(a), 1.55 * math.sin(a), 5.2, 0.16, 0.5, 8, 'steel_dark')
+    P['cask'] = mb
+    mb = MB('transformer')     # main step-up transformer (single-phase 400 MVA class)
+    box(mb, 0, 0, 0.6, 8.0, 4.5, 6.0, 'steel_paint_green')
+    box(mb, 0, 0, 0.0, 8.4, 4.9, 0.6, 'concrete')
+    for k in range(10):
+        box(mb, -3.6 + k * 0.8, 3.0, 1.0, 0.15, 1.2, 4.5, 'steel_paint_green')
+        box(mb, -3.6 + k * 0.8, -3.0, 1.0, 0.15, 1.2, 4.5, 'steel_paint_green')
+    for k in range(3):
+        cyl(mb, -2.2 + k * 2.2, 0, 6.6, 0.3, 3.4, 10, 'insulator', r_top=0.2, cap_top=True)
+        for q in range(8):
+            cyl(mb, -2.2 + k * 2.2, 0, 6.8 + q * 0.38, 0.45 - 0.01 * q, 0.1, 10, 'insulator')
+    cyl(mb, 3.2, 0, 6.6, 0.55, 1.8, 14, 'steel_paint_green', cap_top=True)
+    P['transformer'] = mb
+    mb = MB('breaker')
+    box(mb, 0, 0, 0, 1.2, 1.2, 0.8, 'concrete')
+    for k in range(3):
+        cyl(mb, 0, -2.0 + k * 2.0, 0.8, 0.28, 3.6, 10, 'insulator')
+        cyl(mb, 0, -2.0 + k * 2.0, 4.4, 0.35, 0.4, 10, 'steel')
+    box(mb, 0, 0, 0.8, 0.8, 4.4, 0.3, 'steel_dark')
+    P['breaker'] = mb
+    mb = MB('disconnect')
+    for k in range(3):
+        for dy in (-0.9, 0.9):
+            cyl(mb, 0, -2.0 + k * 2.0 + dy * 0.5, 0, 0.18, 3.8, 8, 'insulator')
+        strut(mb, (0, -2.0 + k * 2.0 - 0.45, 3.9), (0, -2.0 + k * 2.0 + 0.45, 3.9), 0.1, 'steel')
+    P['disconnect'] = mb
+    mb = MB('gantry')   # switchyard portal frame
+    for s_ in (-1, 1):
+        box(mb, 0, s_ * 6.0, 0, 0.5, 0.5, 14.0, 'steel')
+        for k in range(5):
+            strut(mb, (0, s_ * 6.0, 1 + k * 2.6), (0, s_ * 6.0 + s_ * 0.0, 1 + (k + 1) * 2.6), 0.05, 'steel')
+    strut(mb, (0, -6.0, 13.0), (0, 6.0, 13.0), 0.35, 'steel')
+    strut(mb, (0, -6.0, 11.2), (0, 6.0, 11.2), 0.3, 'steel')
+    for k in range(3):
+        for dy in (-1.0, 1.0):
+            cyl(mb, 0, -3.0 + k * 3.0, 11.2, 0.12, -1.8 if False else 0.01, 6, 'insulator')
+        tube(mb, [(0, -3.0 + k * 3.0, 13.0), (0, -3.0 + k * 3.0, 11.0)], 0.13, 8, 'insulator')
+    P['gantry'] = mb
+    mb = MB('tank_small')
+    tank_v(mb, 0, 0, 0, 3.0, 8.0, 'steel_paint_green', base=True, ladder=True)
+    P['tank_small'] = mb
+    mb = MB('hydrant')
+    cyl(mb, 0, 0, 0, 0.15, 0.7, 8, 'paint_red')
+    box(mb, 0.0, 0.0, 0.45, 0.45, 0.14, 0.14, 'paint_red')
+    cyl(mb, 0, 0, 0.7, 0.18, 0.08, 8, 'paint_red')
+    P['hydrant'] = mb
+    mb = MB('camera_pole')
+    cyl(mb, 0, 0, 0, 0.12, 7.0, 8, 'steel_dark', r_top=0.08)
+    box(mb, 0.2, 0, 6.9, 0.5, 0.2, 0.22, 'steel_dark')
+    box(mb, 0.4, 0, 6.9, 0.1, 0.18, 0.18, 'glass')
+    P['camera_pole'] = mb
+    mb = MB('solar_carport')  # 5 m x 5.4 m bay, tilted panels
+    for dx in (-2.2, 2.2):
+        cyl(mb, dx, 0, 0, 0.12, 3.2, 8, 'steel_dark')
+    mb.face([(-2.9, -2.7, 3.0), (2.9, -2.7, 3.0), (2.9, 2.7, 3.7), (-2.9, 2.7, 3.7)][::-1] if False else [(-2.9, -2.7, 3.0), (2.9, -2.7, 3.0), (2.9, 2.7, 3.7), (-2.9, 2.7, 3.7)], 'solar', uvs=[(0, 0), (2.9, 0), (2.9, 2.7), (0, 2.7)])
+    mb.face([(-2.9, 2.7, 3.5), (2.9, 2.7, 3.5), (2.9, -2.7, 2.8), (-2.9, -2.7, 2.8)], 'steel_dark')
+    P['solar_carport'] = mb
+    mb = MB('bench')
+    box(mb, 0, 0, 0.45, 1.6, 0.45, 0.06, 'wood')
+    box(mb, 0, -0.2, 0.7, 1.6, 0.06, 0.4, 'wood')
+    for dx in (-0.7, 0.7):
+        box(mb, dx, 0, 0, 0.08, 0.4, 0.45, 'steel_dark')
+    P['bench'] = mb
+    mb = MB('dumpster')
+    box(mb, 0, 0, 0, 3.0, 1.8, 1.4, 'steel_paint_green')
+    box(mb, 0, 0, 1.4, 3.1, 1.9, 0.08, 'paint_black')
+    P['dumpster'] = mb
+    mb = MB('tetrapod')
+    cx_ = 0
+    legs = [(0.0, 0.0, 1.0), (0.943, 0.0, -0.333), (-0.471, 0.816, -0.333), (-0.471, -0.816, -0.333)]
+    for (lx, ly, lz) in legs:
+        n = math.sqrt(lx * lx + ly * ly + lz * lz)
+        tube(mb, [(0, 0, 1.7), (lx / n * 2.0, ly / n * 2.0, 1.7 + lz / n * 2.0)], 0.55, 8, 'concrete_rough', caps=True)
+    P['tetrapod'] = mb
+    mb = MB('boulder')
+    r = random.Random(3)
+    ico = []
+    for i in range(10):
+        for j in range(16):
+            pass
+    cyl(mb, 0, 0, 0, 1.0, 0.1, 8, 'rock')
+    P['boulder'] = mb
+
+
+def tank_farm(mb, cx, cy, rng):
+    # two fuel oil tanks + demin water + nitrogen / hydrogen skids inside bund
+    box2(mb, cx - 34, cy - 18, cx + 34, cy + 18, Z, Z + 0.9, 'concrete', bottom=False, top='concrete_worn')
+    box2(mb, cx - 33.5, cy - 17.5, cx + 33.5, cy + 17.5, Z + 0.1, Z + 0.1001, 'concrete')
+    for k, r in enumerate((11.0, 11.0, 7.0)):
+        xx = cx - 20 + k * 21
+        tank_v(mb, xx, cy, Z + 0.9, r, 13.0 if k < 2 else 11.0, 'steel_paint_blue' if k == 0 else 'paint_white', dome_top=(k == 2), seg=28, ladder=True)
+        # spiral stair
+        helical_stairs(mb, xx, cy, r + 0.9, 0.9, 0.0, math.pi * 2.2, Z + 1.2, Z + 14.0, 0.2, 'metal_plate', 'paint_yellow', inner_rail=False) if False else None
+    for k in range(10):
+        cyl(mb, cx + 22 + (k % 5) * 1.0, cy + 10 + (k // 5) * 1.0, Z + 0.9, 0.3, 1.9, 8, 'steel_paint_green')
+
+
+def isfsi(mb, cx, cy, rng):
+    box2(mb, cx - 48, cy - 20, cx + 48, cy + 20, Z, Z + 0.35, 'concrete_new')
+    for i in range(14):
+        for j in range(5):
+            place('cask', cx - 42 + i * 6.2, cy - 14 + j * 7.0, Z + 0.35, 0.0)
+    for sgn in (-1, 1):
+        for k in range(8):
+            place('jersey', cx - 42 + k * 12, cy + sgn * 23.0, Z, 0.0)
+
+
+def switchyard(mb, cx, cy, sx, sy, rng):
+    """500 kV switchyard: gantries, breakers, disconnects, transformers, bus tubes, control house."""
+    box2(mb, cx - sx / 2, cy - sy / 2, cx + sx / 2, cy + sy / 2, Z, Z + 0.08, 'gravel_white', top='gravel_white')
+    bays = int(sx // 14)
+    for i in range(bays):
+        x = cx - sx / 2 + 8 + i * 14.0
+        place('gantry', x, cy, Z, 0.0)
+        place('breaker', x - 3.5, cy - 8.0, Z, 90.0)
+        place('breaker', x - 3.5, cy + 8.0, Z, 90.0)
+        place('disconnect', x + 3.5, cy, Z, 0.0)
+        for k in range(3):
+            tube(mb, [(x, cy - 3.0 + k * 3.0, Z + 13.0), (x + 14.0, cy - 3.0 + k * 3.0, Z + 13.0 - 0.5), ], 0.05, 5, 'steel', caps=False) if i < bays - 1 else None
+            # droop lines (catenary) between gantries
+            if i < bays - 1:
+                a = (x, cy - 3.0 + k * 3.0, Z + 11.0)
+                b = (x + 14.0, cy - 3.0 + k * 3.0, Z + 11.0)
+                pts = [(a[0] + (b[0] - a[0]) * t, a[1], a[2] - 1.8 * 4 * t * (1 - t)) for t in [j / 6 for j in range(7)]]
+                tube(mb, pts, 0.04, 5, 'steel', caps=False)
+    # control house
+    shell(mb, cx - sx / 2 + 10, cy + sy / 2 - 8, 14.0, 7.0, Z, 3.6, 0.25, 'concrete', 0.0, ops=[O('S', 0, 1.2, 2.2)], parapet=0.4, floor_mat='tile_floor')
+    cabinet_row(mb, cx - sx / 2 + 4.5, cy + sy / 2 - 8, Z, 8, 0.0, 0.9, 0.8, 2.1, 'steel_paint_green', screens=True)
+    ceiling_lights(mb, cx - sx / 2 + 4, cy + sy / 2 - 10, cx - sx / 2 + 16, cy + sy / 2 - 6, Z + 3.5, 3, 1, i=1800.0, r=700.0, every=1)
+    for k in range(4):
+        place('transformer', cx - sx / 2 + 12 + k * 20, cy - sy / 2 + 6.0, Z, 90.0)
+    # perimeter fence
+    fence_poly(mb, [(cx - sx / 2 - 2, cy - sy / 2 - 2), (cx + sx / 2 + 2, cy - sy / 2 - 2), (cx + sx / 2 + 2, cy + sy / 2 + 2), (cx - sx / 2 - 2, cy + sy / 2 + 2)], lambda x, y: Z, 2.6, razor=True)

@@ -1,0 +1,200 @@
+import unreal, os, json, traceback
+
+PROJ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.makedirs(PROJ + "/tmp", exist_ok=True); os.makedirs(PROJ + "/out", exist_ok=True); os.makedirs(PROJ + "/shots", exist_ok=True)
+LOG = open(PROJ + r"\tmp\ue_level.txt", "w")
+def log(*a):
+    s = " ".join(str(x) for x in a)
+    LOG.write(s + "\n"); LOG.flush()
+    unreal.log("PWR " + s)
+
+man = json.load(open(PROJ + r"\out\manifest.json"))
+MESH = "/Game/PWRSite/Meshes/"
+MATS = "/Game/PWRSite/Materials/"
+eal = unreal.EditorAssetLibrary
+eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+
+def V(x, y, z):  # blender metres -> UE cm
+    return unreal.Vector(100.0 * x, -100.0 * y, 100.0 * z)
+
+def spawn(cls, loc=None, rot=None, label=None, folder=None):
+    a = eas.spawn_actor_from_class(cls, loc or unreal.Vector(0, 0, 0), rot or unreal.Rotator(0, 0, 0))
+    if label: a.set_actor_label(label)
+    if folder: a.set_folder_path(folder)
+    return a
+
+def sp(obj, k, v):
+    try: obj.set_editor_property(k, v)
+    except Exception as e: log("prop fail", k, str(e)[:80])
+
+def load(name):
+    p = MESH + name
+    if not eal.does_asset_exist(p):
+        return None
+    return unreal.load_asset(p)
+
+try:
+    lel = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
+    lel.new_level("/Game/PWRSite/PWRSite")
+    log("new level ok")
+
+    # ---------- static chunks ----------
+    for f in man["files"]:
+        if f["file"] == "pwr_props":
+            continue
+        names = f["meshes"]
+        if len(names) == 1:
+            names = [f["file"]]  # single-object FBX gets the file name
+        for n in names:
+            m = load(n)
+            if m is None:
+                log("MISSING MESH", n); continue
+            a = spawn(unreal.StaticMeshActor, label=n, folder="Site")
+            c = a.static_mesh_component
+            c.set_mobility(unreal.ComponentMobility.STATIC)
+            c.set_static_mesh(m)
+            log("chunk", n)
+
+    # ---------- instanced props ----------
+    CULL = {"tuft": (0, 15000), "shrub_a": (0, 40000), "shrub_b": (0, 40000),
+            "rock_a": (0, 120000), "rock_b": (0, 120000), "rock_c": (0, 120000)}
+    NOSHADOW = {"tuft"}
+    tot = 0
+    for name, lst in man["instances"].items():
+        m = load(name)
+        if m is None:
+            log("MISSING PROP", name); continue
+        a = spawn(unreal.Actor, label="INST_" + name, folder="Instances")
+        c = unreal.new_object(unreal.HierarchicalInstancedStaticMeshComponent, a, "Inst")
+        a.set_editor_property("root_component", c)
+        c.set_static_mesh(m)
+        if name in CULL:
+            c.set_editor_property("instance_start_cull_distance", CULL[name][0])
+            c.set_editor_property("instance_end_cull_distance", CULL[name][1])
+        elif name.startswith("tree") or name.startswith("palm"):
+            c.set_editor_property("instance_end_cull_distance", 250000)
+        if name in NOSHADOW:
+            c.set_cast_shadow(False)
+        # trees / vegetation: no collision (walk through foliage); tall solid props keep simple none too
+        c.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+        tfs = []
+        for (x, y, z, rot, s) in lst:
+            tfs.append(unreal.Transform(V(x, y, z), unreal.Rotator(0, 0, -rot), unreal.Vector(s, s, s)))
+        c.add_instances(tfs, False, False)
+        tot += len(tfs)
+    log("instances total", tot)
+
+    # ---------- lights ----------
+    for i, L in enumerate(man["lights"]):
+        a = spawn(unreal.PointLight, V(L["x"], L["y"], L["z"]), label="L%03d" % i, folder="Lights")
+        c = a.get_component_by_class(unreal.PointLightComponent)
+        c.set_mobility(unreal.ComponentMobility.MOVABLE)
+        c.set_editor_property("intensity_units", unreal.LightUnits.CANDELAS)
+        c.set_intensity(float(L["i"]))
+        c.set_attenuation_radius(float(L["r"]))
+        c.set_light_color(unreal.LinearColor(*L["c"], 1.0))
+        c.set_cast_shadows(True)
+        c.set_editor_property("use_inverse_squared_falloff", True)
+        c.set_editor_property("source_radius", 12.0)
+        c.set_editor_property("soft_source_radius", 12.0)
+        c.set_editor_property("source_length", 0.0)
+        c.set_editor_property("max_draw_distance", 0.0)
+    log("lights", len(man["lights"]))
+
+    # ---------- ocean + seabed ----------
+    plane = unreal.load_asset("/Engine/BasicShapes/Plane")
+    cube = unreal.load_asset("/Engine/BasicShapes/Cube")
+    ow = spawn(unreal.StaticMeshActor, V(3000, 0, 0), label="Ocean", folder="Env")
+    ow.static_mesh_component.set_static_mesh(plane)
+    ow.static_mesh_component.set_material(0, unreal.load_asset(MATS + "M_Water"))
+    ow.static_mesh_component.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+    ow.static_mesh_component.set_cast_shadow(False)
+    ow.set_actor_scale3d(unreal.Vector(8000, 8000, 1))  # 8 km square
+    sb = spawn(unreal.StaticMeshActor, V(3000, 0, -45), label="Seabed", folder="Env")
+    sb.static_mesh_component.set_static_mesh(plane)
+    sb.static_mesh_component.set_material(0, unreal.load_asset(MATS + "MI_sand") or unreal.load_asset(MATS + "MI_rock_dark"))
+    sb.set_actor_scale3d(unreal.Vector(8000, 8000, 1))
+
+    # ---------- invisible boundary walls ----------
+    def wall(cx, cy, sx, sy, label):
+        w = spawn(unreal.StaticMeshActor, V(cx, cy, 100), label=label, folder="Env")
+        w.static_mesh_component.set_static_mesh(cube)
+        w.set_actor_scale3d(unreal.Vector(sx, sy, 600))
+        w.set_actor_hidden_in_game(True)
+        w.static_mesh_component.set_visibility(False)
+    wall(-1152, 0, 4, 1900, "Wall_W")
+    wall(0, 902, 2300, 4, "Wall_N")
+    wall(0, -902, 2300, 4, "Wall_S")
+    wall(951, 0, 4, 1900, "Wall_E")
+
+    # ---------- sky / atmosphere ----------
+    sun = spawn(unreal.DirectionalLight, rot=unreal.Rotator(0, -24, -40), label="Sun", folder="Sky")
+    sc = sun.get_component_by_class(unreal.DirectionalLightComponent)
+    sc.set_mobility(unreal.ComponentMobility.MOVABLE)
+    sp(sc, "atmosphere_sun_light", True)
+    sc.set_intensity(10.0)
+    sc.set_cast_shadows(True)
+    sp(sc, "cast_volumetric_shadow", True)
+    for k, v in (("light_source_angle", 0.5357), ("light_source_soft_angle", 1.0)):
+        try: sc.set_editor_property(k, v)
+        except Exception as e: log("sun prop fail", k, e)
+
+    spawn(unreal.SkyAtmosphere, label="SkyAtmosphere", folder="Sky")
+    sk = spawn(unreal.SkyLight, V(0, 0, 100), label="SkyLight", folder="Sky")
+    skc = sk.get_component_by_class(unreal.SkyLightComponent)
+    skc.set_mobility(unreal.ComponentMobility.MOVABLE)
+    sp(skc, "real_time_capture", True)
+    sp(skc, "cast_shadows", True)
+    skc.set_intensity(1.0)
+    cl = spawn(unreal.VolumetricCloud, V(0, 0, 0), label="Clouds", folder="Sky")
+    fog = spawn(unreal.ExponentialHeightFog, V(0, 0, 0), label="Fog", folder="Sky")
+    fc = fog.get_component_by_class(unreal.ExponentialHeightFogComponent)
+    sp(fc, "fog_density", 0.006)
+    sp(fc, "fog_height_falloff", 0.25)
+    for k in ("enable_volumetric_fog", "volumetric_fog"):
+        try: fc.set_editor_property(k, True); log("vfog via", k); break
+        except Exception: pass
+    sp(fc, "volumetric_fog_distance", 60000.0)
+    sp(fc, "volumetric_fog_scattering_distribution", 0.35)
+
+    # post process: max-quality Lumen, VSM, camera feel
+    pp = spawn(unreal.PostProcessVolume, label="PostProcess", folder="Sky")
+    pp.set_editor_property("unbound", True)
+    s = pp.get_editor_property("settings")
+    def ov(name, val):
+        try:
+            s.set_editor_property("override_" + name, True)
+            s.set_editor_property(name, val)
+        except Exception as e:
+            log("pp fail", name, e)
+    ov("dynamic_global_illumination_method", unreal.DynamicGlobalIlluminationMethod.LUMEN)
+    ov("reflection_method", unreal.ReflectionMethod.LUMEN)
+    ov("lumen_scene_lighting_quality", 4.0)
+    ov("lumen_scene_detail", 4.0)
+    ov("lumen_scene_view_distance", 80000.0)
+    ov("lumen_final_gather_quality", 4.0)
+    ov("lumen_max_trace_distance", 80000.0)
+    ov("lumen_final_gather_lighting_update_speed", 4.0)
+    ov("lumen_reflection_quality", 4.0)
+    ov("auto_exposure_bias", 0.5)
+    ov("auto_exposure_speed_up", 6.0)
+    ov("auto_exposure_speed_down", 3.0)
+    ov("bloom_intensity", 0.5)
+    ov("ambient_occlusion_intensity", 0.5)
+    ov("ambient_occlusion_radius", 80.0)
+    ov("motion_blur_amount", 0.3)
+    ov("vignette_intensity", 0.35)
+    ov("film_grain_intensity", 0.05)
+    ov("scene_fringe_intensity", 0.3)
+    pp.set_editor_property("settings", s)
+
+    # ---------- player start ----------
+    sp = man["spawn"]
+    spawn(unreal.PlayerStart, V(sp["x"], sp["y"], sp["z"] + 1.2), unreal.Rotator(0, 0, 0), label="PlayerStart", folder="Env")
+
+    log("save", unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True))
+    lel.save_current_level()
+    log("DONE")
+except Exception:
+    log("EXC", traceback.format_exc())
+LOG.close()

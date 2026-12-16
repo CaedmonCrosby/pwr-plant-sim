@@ -1,0 +1,496 @@
+import unreal, os, json, math, traceback
+
+PROJ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.makedirs(PROJ + "/tmp", exist_ok=True); os.makedirs(PROJ + "/out", exist_ok=True); os.makedirs(PROJ + "/shots", exist_ok=True)
+TEXDIR = PROJ + r"\tex"
+GENDIR = PROJ + r"\tex\gen"
+TPATH = "/Game/PWRSite/Textures"
+MPATH = "/Game/PWRSite/Materials"
+LOG = []
+
+
+def P(*a):
+    LOG.append(" ".join(str(x) for x in a))
+    unreal.log("PWR " + LOG[-1])
+
+
+at = unreal.AssetToolsHelpers.get_asset_tools()
+mel = unreal.MaterialEditingLibrary
+eal = unreal.EditorAssetLibrary
+
+
+def import_tex(path, name, srgb=True, normal=False, mask=False):
+    full = TPATH + "/" + name
+    if eal.does_asset_exist(full):
+        return unreal.load_asset(full)
+    t = unreal.AssetImportTask()
+    t.set_editor_property("filename", path)
+    t.set_editor_property("destination_path", TPATH)
+    t.set_editor_property("destination_name", name)
+    t.set_editor_property("automated", True)
+    t.set_editor_property("replace_existing", True)
+    t.set_editor_property("save", False)
+    at.import_asset_tasks([t])
+    tex = unreal.load_asset(full)
+    if tex is None:
+        P("TEX FAIL", name)
+        return None
+    if normal:
+        tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_NORMALMAP)
+        tex.set_editor_property("srgb", False)
+    elif mask:
+        tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_MASKS)
+        tex.set_editor_property("srgb", False)
+    else:
+        tex.set_editor_property("srgb", srgb)
+    tex.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_FROM_TEXTURE_GROUP)
+    eal.save_loaded_asset(tex)
+    return tex
+
+
+SETS = ["concrete_wall_008", "asphalt_02", "aerial_grass_rock", "rock_boulder_cracked", "gravel_embedded_concrete", "corrugated_iron",
+        "metal_plate", "concrete_floor_worn_001", "aerial_beach_01", "brick_wall_005", "forrest_ground_01"]
+GEN = ["leaf_oak", "leaf_olive", "leaf_pine", "leaf_palm", "grass_blade", "chainlink", "solar_cells", "tile_roof", "warning_stripes"]
+
+
+def lin(r, g, b):
+    f = lambda c: ((c / 255.0) ** 2.2)
+    return unreal.LinearColor(f(r), f(g), f(b), 1.0)
+
+
+class G:
+    def __init__(self, mat):
+        self.m = mat
+
+    def n(self, cls, x, y, **props):
+        e = mel.create_material_expression(self.m, cls, x, y)
+        for k, v in props.items():
+            e.set_editor_property(k, v)
+        return e
+
+    def c(self, a, b, to_in='', from_out=''):
+        mel.connect_material_expressions(a, from_out, b, to_in)
+
+    def prop(self, e, p, out=''):
+        mel.connect_material_property(e, out, p)
+
+    def scalar(self, name, val, x, y):
+        return self.n(unreal.MaterialExpressionScalarParameter, x, y, parameter_name=name, default_value=val)
+
+    def vec(self, name, col, x, y):
+        return self.n(unreal.MaterialExpressionVectorParameter, x, y, parameter_name=name, default_value=col)
+
+    def tex(self, name, tex, x, y, uv=None, normal=False):
+        e = self.n(unreal.MaterialExpressionTextureSampleParameter2D, x, y, parameter_name=name, texture=tex)
+        e.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+        if normal:
+            e.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+        if uv is not None:
+            self.c(uv, e, 'UVs')
+        return e
+
+    def mul(self, a, b, x, y):
+        e = self.n(unreal.MaterialExpressionMultiply, x, y)
+        if isinstance(a, (int, float)):
+            e.set_editor_property('const_a', a)
+        else:
+            self.c(a, e, 'A')
+        if isinstance(b, (int, float)):
+            e.set_editor_property('const_b', b)
+        else:
+            self.c(b, e, 'B')
+        return e
+
+    def add(self, a, b, x, y):
+        e = self.n(unreal.MaterialExpressionAdd, x, y)
+        self.c(a, e, 'A')
+        self.c(b, e, 'B')
+        return e
+
+    def lerp(self, a, b, t, x, y):
+        e = self.n(unreal.MaterialExpressionLinearInterpolate, x, y)
+        if isinstance(a, (int, float)):
+            e.set_editor_property('const_a', a)
+        else:
+            self.c(a, e, 'A')
+        if isinstance(b, (int, float)):
+            e.set_editor_property('const_b', b)
+        else:
+            self.c(b, e, 'B')
+        if isinstance(t, (int, float)):
+            e.set_editor_property('const_alpha', t)
+        else:
+            self.c(t, e, 'Alpha')
+        return e
+
+    def mask(self, a, x, y, r=False, g=False, b=False, al=False):
+        e = self.n(unreal.MaterialExpressionComponentMask, x, y, r=r, g=g, b=b, a=al)
+        self.c(a, e)
+        return e
+
+    def world_macro_uv(self, scale, x, y):
+        wp = self.n(unreal.MaterialExpressionWorldPosition, x, y)
+        d1 = self.n(unreal.MaterialExpressionDotProduct, x + 150, y - 60)
+        k1 = self.n(unreal.MaterialExpressionConstant3Vector, x, y - 140, constant=unreal.LinearColor(1.0, 0.0, 0.7, 0.0))
+        self.c(wp, d1, 'A')
+        self.c(k1, d1, 'B')
+        d2 = self.n(unreal.MaterialExpressionDotProduct, x + 150, y + 60)
+        k2 = self.n(unreal.MaterialExpressionConstant3Vector, x, y + 140, constant=unreal.LinearColor(0.0, 1.0, 0.7, 0.0))
+        self.c(wp, d2, 'A')
+        self.c(k2, d2, 'B')
+        ap = self.n(unreal.MaterialExpressionAppendVector, x + 300, y)
+        self.c(d1, ap, 'A')
+        self.c(d2, ap, 'B')
+        sc = self.mul(ap, scale, x + 450, y)
+        return sc
+
+
+def new_mat(name):
+    full = MPATH + "/" + name
+    if eal.does_asset_exist(full):
+        eal.delete_asset(full)
+    mm = at.create_asset(name, MPATH, unreal.Material, unreal.MaterialFactoryNew())
+    mm.set_editor_property("used_with_instanced_static_meshes", True)
+    return mm
+
+
+def build_master_tex(macro_tex, def_norm, def_diff):
+    m = new_mat("M_Tex")
+    g = G(m)
+    tc = g.n(unreal.MaterialExpressionTextureCoordinate, -1400, 0)
+    tile = g.scalar("Tile", 0.25, -1400, 120)
+    uv = g.mul(tc, tile, -1200, 0)
+    base = g.tex("Base", def_diff, -900, -200, uv)
+    nor = g.tex("Normal", def_norm, -900, 100, uv, normal=True)
+    rough = g.tex("Rough", def_diff, -900, 400, uv)
+    tint = g.vec("Tint", unreal.LinearColor(1, 1, 1, 1), -900, -420)
+    mw = g.world_macro_uv(0.0011, -1500, 700)
+    macro = g.tex("Macro", macro_tex, -900, 700, mw)
+    mac = g.lerp(0.72, 1.18, g.mask(macro, -700, 700, r=True), -500, 700)
+    c1 = g.mul(base, tint, -600, -200)
+    c2 = g.mul(c1, mac, -400, -200)
+    g.prop(c2, unreal.MaterialProperty.MP_BASE_COLOR)
+    g.prop(nor, unreal.MaterialProperty.MP_NORMAL)
+    rm = g.mul(g.mask(rough, -700, 400, r=True), g.scalar("RoughMul", 1.0, -900, 560), -400, 400)
+    use = g.scalar("UseRough", 1.0, -700, 520)
+    rb = g.scalar("RoughBase", 0.6, -700, 580)
+    rr = g.lerp(rb, rm, use, -200, 450)
+    g.prop(rr, unreal.MaterialProperty.MP_ROUGHNESS)
+    g.prop(g.scalar("Metal", 0.0, -400, 300), unreal.MaterialProperty.MP_METALLIC)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+    return m
+
+
+def build_master_flat(macro_tex, detail_nor):
+    m = new_mat("M_Flat")
+    g = G(m)
+    col = g.vec("Color", unreal.LinearColor(0.5, 0.5, 0.5, 1), -900, -200)
+    mw = g.world_macro_uv(0.0013, -1500, 500)
+    macro = g.tex("Macro", macro_tex, -900, 500, mw)
+    gr = g.scalar("Grime", 0.22, -900, 700)
+    # factor = 1 - grime + grime*2*macro
+    k = g.lerp(g.n(unreal.MaterialExpressionOneMinus, -700, 700), 1.0, 0.5, -500, 700) if False else None
+    mv = g.mask(macro, -700, 500, r=True)
+    f = g.lerp(g.n(unreal.MaterialExpressionOneMinus, -600, 760), 1.0, mv, -400, 560)
+    g.c(gr, f.get_editor_property('a') if False else f, 'A') if False else None
+    # simpler: lerp(1-grime, 1.05, macro)
+    omg = g.n(unreal.MaterialExpressionOneMinus, -700, 760)
+    g.c(gr, omg)
+    fac = g.n(unreal.MaterialExpressionLinearInterpolate, -400, 600, const_b=1.1)
+    g.c(omg, fac, 'A')
+    g.c(mv, fac, 'Alpha')
+    cc = g.mul(col, fac, -200, -100)
+    g.prop(cc, unreal.MaterialProperty.MP_BASE_COLOR)
+    tc = g.n(unreal.MaterialExpressionTextureCoordinate, -1400, 100)
+    dt = g.scalar("DetailTile", 0.6, -1400, 220)
+    uv = g.mul(tc, dt, -1200, 100)
+    dn = g.tex("DetailNormal", detail_nor, -900, 100, uv, normal=True)
+    ns = g.scalar("DetailStrength", 0.35, -900, 260)
+    flat = g.n(unreal.MaterialExpressionConstant3Vector, -900, 330, constant=unreal.LinearColor(0, 0, 1, 0))
+    nn = g.lerp(flat, dn, ns, -600, 150)
+    g.prop(nn, unreal.MaterialProperty.MP_NORMAL)
+    g.prop(g.scalar("Rough", 0.6, -400, 250), unreal.MaterialProperty.MP_ROUGHNESS)
+    g.prop(g.scalar("Metal", 0.0, -400, 330), unreal.MaterialProperty.MP_METALLIC)
+    em = g.vec("Emissive", unreal.LinearColor(0, 0, 0, 1), -400, 400)
+    g.prop(em, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+    return m
+
+
+def build_master_foliage(macro_tex, def_diff):
+    m = new_mat("M_Foliage")
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
+    m.set_editor_property("opacity_mask_clip_value", 0.4)
+    g = G(m)
+    tc = g.n(unreal.MaterialExpressionTextureCoordinate, -1200, 0)
+    base = g.tex("Base", def_diff, -900, 0, tc)
+    tint = g.vec("Tint", unreal.LinearColor(1, 1, 1, 1), -900, -200)
+    mw = g.world_macro_uv(0.0009, -1500, 500)
+    macro = g.tex("Macro", macro_tex, -900, 400, mw)
+    mac = g.lerp(0.55, 1.35, g.mask(macro, -700, 400, r=True), -500, 400)
+    cc = g.mul(g.mul(base, tint, -600, 0), mac, -400, 0)
+    g.prop(cc, unreal.MaterialProperty.MP_BASE_COLOR)
+    g.prop(g.mul(cc, 0.55, -200, 100), unreal.MaterialProperty.MP_SUBSURFACE_COLOR)
+    g.prop(g.scalar("Rough", 0.75, -400, 200), unreal.MaterialProperty.MP_ROUGHNESS)
+    g.prop(base, unreal.MaterialProperty.MP_OPACITY_MASK, 'A')
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+    return m
+
+
+def build_master_terrain(tex):
+    m = new_mat("M_Terrain")
+    g = G(m)
+    tc0 = g.n(unreal.MaterialExpressionTextureCoordinate, -2000, 0)
+    tc1 = g.n(unreal.MaterialExpressionTextureCoordinate, -2000, 900, coordinate_index=1)
+    tc2 = g.n(unreal.MaterialExpressionTextureCoordinate, -2000, 1100, coordinate_index=2)
+    wRock = g.mask(tc1, -1800, 900, r=True)
+    wSand = g.mask(tc1, -1800, 960, g=True)
+    wFor = g.mask(tc2, -1800, 1100, r=True)
+    wGrv = g.mask(tc2, -1800, 1160, g=True)
+    layers = [("Grass", "aerial_grass_rock", 0.22), ("Rock", "rock_boulder_cracked", 0.12), ("Sand", "aerial_beach_01", 0.18), ("Forest", "forrest_ground_01", 0.2), ("Gravel", "gravel_embedded_concrete", 0.45)]
+    samples = []
+    y = -600
+    for (nm, key, til) in layers:
+        t = g.scalar("Tile" + nm, til, -1800, y)
+        uv = g.mul(tc0, t, -1600, y)
+        # second large-scale sample to break tiling
+        b = g.tex("B" + nm, tex[key + "_diff"], -1300, y, uv)
+        n = g.tex("N" + nm, tex[key + "_nor_gl"], -1300, y + 120, uv, normal=True)
+        r = g.tex("R" + nm, tex[key + "_rough"], -1300, y + 240, uv)
+        samples.append((b, n, r))
+        y += 420
+    cols = samples[0][0]
+    nrm = samples[0][1]
+    rgh = g.mask(samples[0][2], -1000, 0, r=True)
+    weights = [wRock, wSand, wFor, wGrv]
+    for i in range(1, 5):
+        w = weights[i - 1]
+        cols = g.lerp(cols, samples[i][0], w, -900 + i * 100, -200 + i * 40)
+        nrm = g.lerp(nrm, samples[i][1], w, -900 + i * 100, 100 + i * 40)
+        rgh = g.lerp(rgh, g.mask(samples[i][2], -1000, i * 40, r=True), w, -900 + i * 100, 400 + i * 40)
+    mw = g.world_macro_uv(0.0004, -1500, 1500)
+    macro = g.tex("Macro", tex["concrete_wall_008_rough"], -1200, 1500, mw)
+    mac = g.lerp(0.65, 1.25, g.mask(macro, -1000, 1500, r=True), -800, 1500)
+    c2 = g.mul(cols, mac, -300, -200)
+    g.prop(c2, unreal.MaterialProperty.MP_BASE_COLOR)
+    g.prop(nrm, unreal.MaterialProperty.MP_NORMAL)
+    g.prop(rgh, unreal.MaterialProperty.MP_ROUGHNESS)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+    return m
+
+
+def build_master_water(wn):
+    m = new_mat("M_Water")
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    m.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    g = G(m)
+    wp = g.n(unreal.MaterialExpressionWorldPosition, -1600, 0)
+    xy = g.mask(wp, -1400, 0, r=True, g=True)
+    t = g.n(unreal.MaterialExpressionTime, -1600, 300)
+    pa = g.n(unreal.MaterialExpressionPanner, -1100, -100, speed_x=0.012, speed_y=0.004)
+    uv1 = g.mul(xy, 0.0012, -1250, -100)
+    g.c(uv1, pa, 'Coordinate')
+    g.c(t, pa, 'Time')
+    pb = g.n(unreal.MaterialExpressionPanner, -1100, 200, speed_x=-0.007, speed_y=0.011)
+    uv2 = g.mul(xy, 0.0031, -1250, 200)
+    g.c(uv2, pb, 'Coordinate')
+    g.c(t, pb, 'Time')
+    n1 = g.tex("N1", wn, -800, -100, pa, normal=True)
+    n2 = g.tex("N2", wn, -800, 200, pb, normal=True)
+    ns = g.add(n1, n2, -500, 50)
+    nn = g.mul(ns, 0.5, -300, 50)
+    g.prop(nn, unreal.MaterialProperty.MP_NORMAL)
+    d1 = g.n(unreal.MaterialExpressionDepthFade, -900, 600, fade_distance_default=700.0)
+    d2 = g.n(unreal.MaterialExpressionDepthFade, -900, 800, fade_distance_default=140.0)
+    shallow = g.vec("Shallow", unreal.LinearColor(0.02, 0.10, 0.12, 1), -700, 500)
+    deep = g.vec("Deep", unreal.LinearColor(0.004, 0.022, 0.04, 1), -700, 600)
+    col = g.lerp(shallow, deep, d1, -400, 520)
+    omf = g.n(unreal.MaterialExpressionOneMinus, -600, 800)
+    g.c(d2, omf)
+    foam = g.mul(omf, g.vec("FoamColor", unreal.LinearColor(0.8, 0.85, 0.88, 1), -600, 900), -400, 850)
+    g.prop(g.add(col, foam, -200, 600), unreal.MaterialProperty.MP_BASE_COLOR)
+    op = g.lerp(0.5, 0.97, d1, -400, 700)
+    g.prop(op, unreal.MaterialProperty.MP_OPACITY)
+    g.prop(g.scalar("Rough", 0.06, -300, 300), unreal.MaterialProperty.MP_ROUGHNESS)
+    g.prop(g.scalar("Spec", 0.6, -300, 400), unreal.MaterialProperty.MP_SPECULAR)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+    return m
+
+
+def build_master_pool():
+    m = new_mat("M_Pool")
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    g = G(m)
+    g.prop(g.vec("Color", unreal.LinearColor(0.1, 0.45, 0.8, 1), -600, 0), unreal.MaterialProperty.MP_BASE_COLOR)
+    g.prop(g.vec("Emissive", unreal.LinearColor(0.01, 0.06, 0.12, 1), -600, 200), unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    g.prop(g.scalar("Opacity", 0.45, -600, 400), unreal.MaterialProperty.MP_OPACITY)
+    g.prop(g.scalar("Rough", 0.04, -600, 500), unreal.MaterialProperty.MP_ROUGHNESS)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+    return m
+
+
+# ---------------------------------------------------------------- material instances
+def mi(name, parent):
+    full = MPATH + "/MI_" + name
+    if eal.does_asset_exist(full):
+        eal.delete_asset(full)
+    inst = at.create_asset("MI_" + name, MPATH, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    inst.set_editor_property("parent", parent)
+    return inst
+
+
+def setv(inst, k, v):
+    mel.set_material_instance_vector_parameter_value(inst, k, v)
+
+
+def sets(inst, k, v):
+    mel.set_material_instance_scalar_parameter_value(inst, k, v)
+
+
+def sett(inst, k, v):
+    mel.set_material_instance_texture_parameter_value(inst, k, v)
+
+
+def run():
+    unreal.EditorAssetLibrary.make_directory(TPATH)
+    unreal.EditorAssetLibrary.make_directory(MPATH)
+    tex = {}
+    for s in SETS:
+        tex[s + "_diff"] = import_tex(TEXDIR + "\\" + s + "_diff.jpg", s + "_diff", srgb=True)
+        tex[s + "_nor_gl"] = import_tex(TEXDIR + "\\" + s + "_nor_gl.jpg", s + "_nor_gl", normal=True)
+        tex[s + "_rough"] = import_tex(TEXDIR + "\\" + s + "_rough.jpg", s + "_rough", mask=True)
+    for s in GEN:
+        tex[s] = import_tex(GENDIR + "\\" + s + ".png", s, srgb=True)
+    tex["water_normal"] = import_tex(GENDIR + "\\water_normal.png", "water_normal", normal=True)
+    P("textures", len(tex), [k for k, v in tex.items() if v is None])
+    def_norm = unreal.load_asset("/Engine/EngineMaterials/DefaultNormal")
+    def_diff = unreal.load_asset("/Engine/EngineMaterials/DefaultDiffuse")
+    macro_tex = tex["concrete_wall_008_rough"]
+    detail_nor = tex["concrete_wall_008_nor_gl"]
+    M_Tex = build_master_tex(macro_tex, def_norm, def_diff)
+    M_Flat = build_master_flat(macro_tex, detail_nor)
+    M_Fol = build_master_foliage(macro_tex, def_diff)
+    M_Ter = build_master_terrain(tex)
+    M_Wat = build_master_water(tex["water_normal"])
+    M_Pool = build_master_pool()
+    P("masters ok")
+
+    def textured(name, key, tile, tint=(1, 1, 1), rough_mul=1.0, metal=0.0, use_rough=1.0, rough_base=0.6):
+        i = mi(name, M_Tex)
+        sett(i, "Base", tex[key + "_diff"])
+        sett(i, "Normal", tex[key + "_nor_gl"])
+        sett(i, "Rough", tex[key + "_rough"])
+        sets(i, "Tile", tile)
+        setv(i, "Tint", unreal.LinearColor(tint[0], tint[1], tint[2], 1))
+        sets(i, "RoughMul", rough_mul)
+        sets(i, "Metal", metal)
+        sets(i, "UseRough", use_rough)
+        sets(i, "RoughBase", rough_base)
+        return i
+
+    def textured_gen(name, key, tile, rough=0.6, metal=0.0, tint=(1, 1, 1)):
+        i = mi(name, M_Tex)
+        sett(i, "Base", tex[key])
+        sets(i, "Tile", tile)
+        sets(i, "UseRough", 0.0)
+        sets(i, "RoughBase", rough)
+        sets(i, "Metal", metal)
+        setv(i, "Tint", unreal.LinearColor(tint[0], tint[1], tint[2], 1))
+        return i
+
+    def flat(name, rgb, rough=0.6, metal=0.0, emissive=None, grime=0.22, detail=0.35):
+        i = mi(name, M_Flat)
+        setv(i, "Color", lin(*rgb))
+        sets(i, "Rough", rough)
+        sets(i, "Metal", metal)
+        sets(i, "Grime", grime)
+        sets(i, "DetailStrength", detail)
+        if emissive:
+            setv(i, "Emissive", unreal.LinearColor(emissive[0], emissive[1], emissive[2], 1))
+        return i
+
+    def foliage(name, key, tint=(1, 1, 1)):
+        i = mi(name, M_Fol)
+        sett(i, "Base", tex[key])
+        setv(i, "Tint", unreal.LinearColor(tint[0], tint[1], tint[2], 1))
+        return i
+
+    out = {}
+    out['terrain'] = mi("terrain", M_Ter)
+    # textured
+    out['concrete'] = textured("concrete", "concrete_wall_008", 0.16, (0.95, 0.95, 0.93), 1.0, 0.0)
+    out['concrete_worn'] = textured("concrete_worn", "concrete_floor_worn_001", 0.22, (0.85, 0.85, 0.85))
+    out['concrete_new'] = textured("concrete_new", "concrete_floor_worn_001", 0.25, (1.2, 1.2, 1.18))
+    out['concrete_rough'] = textured("concrete_rough", "concrete_wall_008", 0.3, (0.7, 0.7, 0.7))
+    out['asphalt'] = textured("asphalt", "asphalt_02", 0.28, (0.8, 0.8, 0.8))
+    out['gravel_white'] = textured("gravel_white", "gravel_embedded_concrete", 0.5, (1.25, 1.25, 1.2))
+    out['corrugated'] = textured("corrugated", "corrugated_iron", 0.3, (0.85, 0.88, 0.92), 1.0, 0.7)
+    out['metal_plate'] = textured("metal_plate", "metal_plate", 0.5, (0.9, 0.9, 0.9), 1.0, 0.9)
+    out['brick'] = textured("brick", "brick_wall_005", 0.5)
+    out['grass'] = textured("grass", "aerial_grass_rock", 0.25, (0.8, 0.95, 0.7))
+    out['rock'] = textured("rock", "rock_boulder_cracked", 0.2)
+    out['rock_dark'] = textured("rock_dark", "rock_boulder_cracked", 0.18, (0.55, 0.55, 0.57))
+    out['tile_roof'] = textured_gen("tile_roof", "tile_roof", 0.12, 0.55)
+    out['solar'] = textured_gen("solar", "solar_cells", 0.3, 0.15, 0.2)
+    # foliage
+    out['leaf_oak'] = foliage("leaf_oak", "leaf_oak")
+    out['leaf_olive'] = foliage("leaf_olive", "leaf_olive")
+    out['leaf_pine'] = foliage("leaf_pine", "leaf_pine")
+    out['leaf_palm'] = foliage("leaf_palm", "leaf_palm")
+    out['grass_blade'] = foliage("grass_blade", "grass_blade", (1.1, 1.1, 0.8))
+    ch = foliage("chainlink", "chainlink")
+    out['chainlink'] = ch
+    # flat materials (sRGB colour, rough, metal)
+    F = {
+        'steel': ((185, 190, 197), 0.42, 0.9), 'steel_dark': ((62, 64, 68), 0.5, 0.8), 'steel_galv': ((175, 180, 185), 0.4, 0.9),
+        'steel_rail': ((120, 115, 110), 0.5, 0.9), 'steel_insulation': ((205, 208, 212), 0.32, 0.92),
+        'steel_paint_blue': ((28, 66, 148), 0.45, 0.0), 'steel_paint_green': ((46, 112, 72), 0.45, 0.0),
+        'paint_white': ((228, 228, 222), 0.5, 0.0), 'paint_red': ((172, 30, 28), 0.5, 0.0), 'paint_yellow': ((238, 188, 20), 0.5, 0.0),
+        'paint_black': ((20, 20, 22), 0.6, 0.0), 'paint_blue': ((36, 76, 160), 0.5, 0.0), 'paint_green': ((40, 120, 60), 0.5, 0.0),
+        'glass': ((18, 30, 38), 0.04, 0.0), 'glass_blue': ((30, 72, 98), 0.04, 0.0), 'car_glass': ((14, 20, 26), 0.03, 0.0),
+        'rubber': ((18, 18, 18), 0.92, 0.0), 'wood': ((122, 86, 52), 0.6, 0.0), 'wood_dark': ((60, 44, 30), 0.7, 0.0),
+        'cardboard': ((172, 138, 92), 0.85, 0.0), 'carpet': ((72, 78, 90), 0.96, 0.0), 'fabric_grey': ((92, 94, 98), 0.95, 0.0),
+        'fabric_blue': ((42, 62, 104), 0.95, 0.0), 'tile_floor': ((206, 206, 200), 0.22, 0.0), 'tile_blue': ((88, 150, 190), 0.15, 0.0),
+        'plaster_white': ((228, 225, 218), 0.85, 0.0), 'plaster_tan': ((208, 182, 142), 0.85, 0.0), 'plaster_pink': ((222, 172, 162), 0.85, 0.0),
+        'plaster_blue': ((152, 178, 202), 0.85, 0.0), 'plaster_grey': ((168, 168, 164), 0.85, 0.0), 'plaster_yellow': ((226, 202, 124), 0.85, 0.0),
+        'shingle': ((72, 66, 62), 0.92, 0.0), 'cable': ((16, 16, 16), 0.6, 0.0), 'insulator': ((142, 92, 52), 0.12, 0.0),
+        'razor': ((155, 155, 155), 0.4, 1.0), 'road_line_white': ((236, 236, 230), 0.55, 0.0), 'road_line_yellow': ((242, 192, 20), 0.55, 0.0),
+        'bark': ((72, 54, 40), 0.95, 0.0), 'palm_trunk': ((112, 96, 76), 0.95, 0.0), 'billboard_ad': ((236, 206, 42), 0.4, 0.0),
+        'car_white': ((236, 236, 236), 0.22, 0.35), 'car_black': ((14, 14, 16), 0.22, 0.35), 'car_blue': ((22, 46, 122), 0.22, 0.35),
+        'car_red': ((142, 12, 16), 0.22, 0.35), 'car_silver': ((172, 174, 178), 0.25, 0.5), 'car_grey': ((90, 92, 96), 0.25, 0.4),
+        'car_green': ((32, 82, 52), 0.22, 0.35), 'car_yellow': ((240, 190, 10), 0.3, 0.2),
+        'container_blue': ((30, 70, 130), 0.55, 0.2), 'container_red': ((150, 36, 30), 0.55, 0.2), 'container_green': ((40, 110, 70), 0.55, 0.2),
+        'container_grey': ((120, 126, 128), 0.55, 0.2),
+    }
+    for k, (rgb, r, mt) in F.items():
+        out[k] = flat(k, rgb, r, mt)
+    E = {
+        'lamp': (14.0, 12.5, 10.0), 'screen': (0.15, 0.65, 1.6), 'screen_green': (0.25, 1.2, 0.4), 'led_green': (0.1, 4.0, 0.4),
+        'led_red': (4.0, 0.15, 0.1), 'led_blue': (0.3, 1.0, 4.0), 'led_red_big': (40.0, 2.0, 2.0),
+    }
+    for k, e in E.items():
+        out[k] = flat(k, (10, 10, 10), 0.4, 0.0, emissive=e, grime=0.0, detail=0.0)
+    # water family
+    ow = mi("water", M_Wat)
+    out['water'] = ow
+    pw = mi("pool_water", M_Pool)
+    out['pool_water'] = pw
+    for k, v in out.items():
+        eal.save_loaded_asset(v)
+    P("MI count", len(out))
+    open(PROJ + r"\tmp\ue_mat.txt", "w").write("\n".join(LOG))
+
+
+try:
+    run()
+except Exception:
+    P("ERR", traceback.format_exc())
+    open(PROJ + r"\tmp\ue_mat.txt", "w").write("\n".join(LOG))
