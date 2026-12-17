@@ -38,7 +38,8 @@ log("props", len(PROPS))
 
 manifest = dict(files=[], instances={}, lights=[], notes={})
 
-# ================================================================ TERRAIN (real DEM)
+# ================================================================ TERRAIN (real DEM) with graded road / rail corridors
+log("corridors", geo_world.plan_corridors(), "cells", hf.bake_stamps())
 terr = terrain.build_terrain()
 log("terrain", len(terr), "tiles")
 
@@ -174,8 +175,11 @@ for i in range(int(400.0 / 3.2)):
 log("site buildings", len(SB.F))
 
 # parking lots (north strip) + plant roads
-world.parking_lot(ASP, MRK, -72.0, -200.0, -32.0, -173.0, rng, z=Z, fill=0.75, carports=True)
-world.parking_lot(ASP, MRK, 2.0, -200.0, 26.0, -173.0, rng, z=Z, fill=0.6)
+# visitor / employee lots: one double-stall block each, clear of the rail spur (x = -76) and of the arrival plaza
+world.DRIVABLE = True
+world.parking_lot(ASP, MRK, -68.0, -199.0, -30.0, -181.0, rng, z=Z, fill=0.5, lights=False)
+world.parking_lot(ASP, MRK, 2.0, -199.0, 26.0, -181.0, rng, z=Z, fill=0.4, lights=False)
+world.DRIVABLE = False
 
 
 def proad(pts, w=9.0, kind='plant', flat=Z, sidewalk=False):
@@ -183,16 +187,31 @@ def proad(pts, w=9.0, kind='plant', flat=Z, sidewalk=False):
 
 
 # graded access road from the mesa service road down to the plant (follows the hf.CUTS corridor)
-world.road(ASP, MRK, [(-162.0, -250.0), (-120.0, -238.0), (-100.0, -215.0), (-88.0, -190.0), (-84.0, -168.0)], 8.0, 'plant', 5.0, 0.12, flat=None, sidewalk=False)
+world.road(ASP, MRK, [(-162.0, -250.0), (-120.0, -238.0), (-100.0, -215.0), (-88.0, -190.0), (-84.0, -168.0)], 8.0, 'plant', 3.0, 0.16, flat=None, sidewalk=False, swin=1)
 proad([(-84.0, -168.0), (-60.0, -165.0), (-40.0, -165.0), (40.0, -166.0), (104.0, -166.0)], 9.0)
 proad([(-40.0, -165.0), (-40.0, -150.0)], 7.0)
+# turn-around bulbs + closed plant AI loop (eastbound on the south kerb, westbound on the north)
+BULB_W, BULB_E = (-63.0, -165.0), (100.0, -166.0)
+for (bx_, by_) in (BULB_W, BULB_E):
+    cyl(ASP, bx_, by_, Z + 0.0, 10.5, 0.05, 40, 'asphalt', top_mat='asphalt')
+    for k_ in range(24):
+        a_ = 2 * math.pi * k_ / 24
+        box(MRK, bx_ + 10.2 * math.cos(a_), by_ + 10.2 * math.sin(a_), Z + 0.05, 0.9, 0.14, 0.01, 'road_line_white', rot=a_ + math.pi / 2)
+_xs = list(np_.arange(BULB_W[0] + 2.0, BULB_E[0] - 1.0, 4.0))
+_east = [(x, -166.0 - 2.25) for x in _xs]
+_west = [(x, -166.0 + 2.25) for x in reversed(_xs)]
+_e_bulb = [(BULB_E[0] + 7.0 * math.cos(a), BULB_E[1] + 7.0 * math.sin(a)) for a in np_.linspace(-math.pi / 2, math.pi / 2, 10)]
+_w_bulb = [(BULB_W[0] + 7.0 * math.cos(a), BULB_W[1] + 7.0 * math.sin(a)) for a in np_.linspace(math.pi / 2, 3 * math.pi / 2, 10)]
+PLANT_LOOP = [(round(x, 2), round(y, 2), Z + 0.05) for (x, y) in (_east + _e_bulb + _west + _w_bulb)]
 # on-site rail spur along the inland side of the plant (real: x = -77..-68, y = -100..160)
-geo_world.plant_spur()
 log("roads")
 
-# street lighting, hydrants, bits
-for x in range(-70, 100, 30):
-    place('lamp_post', x, -163.0, Z, 90.0)
+# street lighting, hydrants, bits (everything sits on the footways, nothing in the carriageway)
+for x in range(-60, 100, 30):
+    place('lamp_post', x, -173.0, Z, -90.0)           # north footway, arms over the road
+    place('lamp_post', x + 15.0, -157.5, Z, 90.0)
+for x in (-60.0, -36.0, -12.0, 14.0):
+    place('lamp_post', x, -182.0, Z, 90.0)            # lot lighting on the lot edge
 for x in range(-60, 91, 24):
     place('lamp_post', x, PAY + 3.5, Z, 90.0)
     place('lamp_post', x, -PAY - 4.0, Z, -90.0)
@@ -200,15 +219,30 @@ for y in range(-140, 141, 24):
     place('lamp_post', PAX0 - 3.0, y, Z, 0.0)
 for k in range(22):
     place('hydrant', -60.0 + k * 8.0, PAY - 1.0 if k % 2 else -PAY + 1.0, Z, 0.0)
-for k in range(5):
-    place('bench', -66.0 + k * 6.0, -171.0, Z, 0.0)
-place('dumpster', 30.0, -170.0, Z, 0.0)
-place('dumpster', 70.0, -172.0, Z, 90.0)
-for k in range(10):
-    place('palm_' + 'ab'[k % 2], -70.0 + k * 11.0, -168.5, Z, rng.uniform(0, 360), rng.uniform(0.9, 1.2))
-world.place_car(-40.0, -160.0, Z + 0.05, 90.0, rng)
-world.place_car(60.0, -164.0, Z + 0.05, 0.0, rng)
-place('van_white', -70.0, -164.0, Z + 0.05, 0.0)
+# arrival plaza (player spawn): concrete apron, kerb, flags, entrance monument, benches, planters
+PLX0, PLX1, PLY0, PLY1 = -66.0, -40.0, -180.0, -171.5
+box2(ASP, PLX0, PLY0, PLX1, PLY1, Z + 0.02, Z + 0.10, 'concrete_new', top='concrete_new', bottom=False)
+for (ax_, ay_, bx_, by_) in ((PLX0, PLY0, PLX1, PLY0 + 0.25), (PLX0, PLY1 - 0.25, PLX1, PLY1), (PLX0, PLY0, PLX0 + 0.25, PLY1), (PLX1 - 0.25, PLY0, PLX1, PLY1)):
+    box2(ASP, ax_, ay_, bx_, by_, Z + 0.10, Z + 0.28, 'concrete')
+mx_ = 0.5 * (PLX0 + PLX1)
+# monument wall with the plant name (readable from the spawn point, which looks +y)
+box2(SB, mx_ - 5.5, PLY1 - 1.6, mx_ + 5.5, PLY1 - 0.6, Z + 0.10, Z + 0.35, 'concrete')
+box2(SB, mx_ - 5.0, PLY1 - 1.3, mx_ + 5.0, PLY1 - 0.9, Z + 0.35, Z + 2.2, 'concrete_new', top='concrete')
+sign(SB, "SAN ONOFRE", mx_, PLY1 - 1.3, Z + 1.30, 8.4, 0.62, -90.0, bg='steel_dark', fg='paint_white')
+sign(SB, "NUCLEAR GENERATING STATION", mx_, PLY1 - 1.3, Z + 0.62, 8.4, 0.46, -90.0, bg='steel_dark', fg='paint_white')
+for k, fx in enumerate((-63.5, -62.0, -60.5)):
+    cyl(SB, fx, PLY0 + 1.2, Z + 0.1, 0.07, 9.0, 8, 'steel')
+    box(SB, fx + 0.55, PLY0 + 1.2, Z + 7.3, 1.1, 0.02, 0.7, ('paint_red', 'paint_white', 'paint_blue')[k])
+for bx in (-57.0, -49.0):
+    place('bench', bx, PLY0 + 1.6, Z + 0.1, 90.0)
+for k in range(3):
+    box2(SB, PLX1 + 0.2, PLY0 + 1.0 + k * 3.2, PLX1 + 1.6, PLY0 + 2.6 + k * 3.2, Z, Z + 0.5, 'concrete')
+    place('palm_' + 'ab'[k % 2], PLX1 + 0.9, PLY0 + 1.8 + k * 3.2, Z + 0.45, rng.uniform(0, 360), 0.9)
+for k in range(12):
+    px_ = -34.0 + k * 11.0
+    if abs(px_ - (-48.0)) < 10:
+        continue
+    place('palm_' + 'ab'[k % 2], px_, -174.5, Z, rng.uniform(0, 360), rng.uniform(0.95, 1.15))
 
 # ================================================================ REAL WORLD AROUND THE PLANT (OSM + DEM)
 res = geo_world.build_all(random.Random(5))
@@ -279,7 +313,7 @@ if water:
     export_fbx(water, "pwr_water")
 # props
 pobjs = []
-used = set(INST.keys()) | {k for k in PROPS if k.startswith('car_')}
+used = set(INST.keys()) | {k for k in PROPS if k.startswith(('car_', 'carb_', 'wheel_'))}
 for name, mbp in PROPS.items():
     if name not in used:
         continue
@@ -296,7 +330,11 @@ manifest['materials'] = sorted(mats)
 manifest['instances'] = {k: v for k, v in INST.items()}
 manifest['lights'] = LIGHTS
 manifest['traffic'] = [dict(pts=[[round(p[0], 2), round(p[1], 2), round(p[2], 2)] for p in tr['pts']], v=round(tr['v'], 2), gap=round(tr['gap'], 1)) for tr in geo_world.TRAFFIC]
-manifest['car_meshes'] = sorted(k for k in PROPS if k.startswith('car_'))
+manifest['car_meshes'] = sorted(k for k in PROPS if k.startswith('car_') and 'carb_' not in k and not k.startswith('wheel_'))
+manifest['vehicles'] = [dict(x=round(v['x'], 2), y=round(v['y'], 2), z=round(v['z'], 2), rot=round(v['rot'], 1), color=v['color'], kind=v['kind']) for v in world.VEHICLES]
+import cars as _cars
+manifest['vehicle_kinds'] = {k: _cars.vehicle_info(k) for k in _cars.KINDS}
+manifest['plant_routes'] = [dict(pts=[[round(p[0], 2), round(p[1], 2), round(p[2], 2)] for p in PLANT_LOOP], v=7.0, gap=55.0)]
 manifest['files'] = terr_files + [
     dict(file='pwr_core', meshes=[o.name for o in core], collision='complex', nanite=True),
     dict(file='pwr_support', meshes=[o.name for o in support], collision='complex', nanite=True),
@@ -305,8 +343,8 @@ manifest['files'] = terr_files + [
     dict(file='pwr_props', meshes=[o.name for o in pobjs], collision='none', nanite=False),
 ]
 # player spawn: outside the north SAF on the access road, facing the Unit 2 dome
-sx0, sy0 = -60.0, -176.0
-manifest['spawn'] = dict(x=sx0, y=sy0, z=Z, yaw=math.degrees(math.atan2(C2[1] - sy0, C2[0] - sx0)))
+sx0, sy0 = -53.0, -178.0
+manifest['spawn'] = dict(x=sx0, y=sy0, z=Z + 0.1, yaw=90.0)
 manifest['frame'] = dict(DY=DY, HX=HX, C1=C1, C2=C2, sea_level=hf.SEA_LEVEL)
 json.dump(manifest, open(os.path.join(OUT, "manifest.json"), "w"))
 log("DONE materials:", sorted(mats))
@@ -328,6 +366,9 @@ if os.environ.get("PWR_PREVIEW"):
         "in_fuel": ((10.0, DY + 36, 26.0), (30.0, DY + 44, 25.0), 22),
         "in_aux": ((6.0, DY - 2, 12.0), (28.0, DY, 12.0), 22),
         "gate": ((-110.0, -200.0, 25.0), (-30.0, -160.0, 12.0), 30),
+        "gate_top": ((-60.0, -200.0, 260.0), (-60.0, -200.0, 10.0), 40),
+        "gate_back": ((-30.0, -150.0, 18.0), (-90.0, -200.0, 8.0), 34),
+        "yard_top": ((10.0, 0.0, 420.0), (10.0, 0.0, 10.0), 40),
         "switchyard": ((-60.0, 0.0, 60.0), (-130.0, 5.0, 33.0), 28),
         "isfsi": ((-80.0, -380.0, 25.0), (-3.0, -314.0, 8.0), 30),
     }

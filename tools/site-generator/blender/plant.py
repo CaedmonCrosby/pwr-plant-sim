@@ -30,6 +30,9 @@ def build_aux(mb, cx, cy, rng, mirror=1, name='AUX'):
         ops.append(O('S', -8 + k * 5, 1.4, 0.6, sill=7.0 + 9 * (k % 3)))
         ops.append(O('N', -8 + k * 5, 1.4, 0.6, sill=7.0 + 9 * (k % 3)))
     shell(mb, mx, my, sx, sy, Z, H, 0.6, 'concrete', 0.0, ops=ops, floors=holes, parapet=1.2, floor_mat='concrete_worn')
+    uname = 'UNIT 3' if mirror > 0 else 'UNIT 2'
+    sign(mb, "AUXILIARY BUILDING", mx, y0 - 0.05, Z + 5.5, 16.0, 1.0, -90.0, bg='steel_dark', fg='paint_white')
+    sign(mb, uname, mx, y0 - 0.05, Z + 4.3, 6.0, 0.7, -90.0, bg='steel_dark', fg='paint_yellow')
     # parapet cap & roof equipment
     for i in range(5):
         box(mb, x0 + 8 + i * 8, cy + (6 if i % 2 else -6), Z + H, 3.0, 2.0, 1.8, 'steel_paint_blue')
@@ -43,6 +46,10 @@ def build_aux(mb, cx, cy, rng, mirror=1, name='AUX'):
         ['elec', 'hvac', 'battery', 'elec', 'valves', 'storage'],
         ['hvac', 'tanks', 'hx', 'hvac', 'elec', 'storage'],
     ]
+    LABELS = {
+        'pumps': 'PUMP ROOM', 'hx': 'HEAT EXCHANGERS', 'tanks': 'TANKS', 'valves': 'VALVE GALLERY',
+        'elec': 'ELECTRICAL', 'hvac': 'HVAC', 'battery': 'BATTERY', 'storage': 'STORAGE',
+    }
     bx0 = xs + 15.0
     bw = (x1 - 0.8 - bx0) / 3.0
     for st in range(3):
@@ -67,9 +74,13 @@ def build_aux(mb, cx, cy, rng, mirror=1, name='AUX'):
                 else:
                     ya, yb = cy + 1.95, cy + sy / 2 - 0.7
                 fill_room(mb, kind, xa, ya, xb, yb, zf, 9.0, rng)
+                # plaque on the corridor side of each room
+                room_label(mb, LABELS.get(kind, kind.upper()), (xa + xb) / 2, cy + side * 1.85, zf + 2.1, 90.0 if side < 0 else -90.0, "L%d" % st, w=min(2.8, xb - xa - 0.4))
         # west equipment room (between stair and containment): penetration room
         fill_room(mb, 'valves', x0 + 0.9, cy + 2.5, xs + 14.0, y1 - 0.8, zf, 9.0, rng)
         fill_room(mb, 'elec', x0 + 0.9, y0 + 0.8, xs + 14.0, cy - 2.5, zf, 9.0, rng)
+        room_label(mb, "PENETRATION / VALVES", (x0 + 0.9 + xs + 14.0) / 2, cy + 2.4, zf + 2.1, -90.0, "L%d" % st, w=4.0)
+        room_label(mb, "MCC / ELECTRICAL", (x0 + 0.9 + xs + 14.0) / 2, cy - 2.4, zf + 2.1, 90.0, "L%d" % st, w=4.0)
         # corridor furniture
         pipe_rack_run(mb, bx0, cy, x1 - 1.0, cy, zf + 7.4, 3)
         ceiling_lights(mb, bx0, cy - 0.5, x1 - 1.0, cy + 0.5, zf + 8.6, 6, 1, i=1800.0, r=900.0, every=2)
@@ -87,10 +98,15 @@ def build_fuel(mb, wmb, cx, cy, rng):
         ops.append(O('N', -18 + k * 7, 1.6, 0.7, sill=22.0))
     holes = [(14.0, [(-sx / 2 + 7.4, -sy / 2 + 1.1, -sx / 2 + 25.8, -sy / 2 + 3.1), (-6.0, -4.5, 8.0, 4.5)])]
     shell(mb, cx, cy, sx, sy, Z, H, 0.9, 'concrete', 0.0, ops=ops, floors=holes, parapet=1.5)
+    sign(mb, "FUEL HANDLING BUILDING", cx, y0 - 0.05, Z + 6.0, 14.0, 1.0, -90.0, bg='steel_dark', fg='paint_white')
+    sign(mb, "SPENT FUEL POOL", cx, y0 - 0.05, Z + 4.8, 8.0, 0.7, -90.0, bg='steel_dark', fg='paint_yellow')
     # ground floor equipment: pool cooling pumps + HX in the south half
     fill_room(mb, 'pumps', x0 + 1.0, y0 + 1.0, cx - 2, cy - 3, Z, 14.0, rng)
     fill_room(mb, 'hx', cx + 1.0, y0 + 1.0, x1 - 1, cy - 3, Z, 14.0, rng)
     fill_room(mb, 'valves', x0 + 1.0, cy + 3.0, cx - 2, y1 - 1.0, Z, 14.0, rng)
+    room_label(mb, "POOL COOLING PUMPS", (x0 + 1.0 + cx - 2) / 2, cy - 3.1, Z + 2.2, -90.0)
+    room_label(mb, "POOL HEAT EXCHANGERS", (cx + 1.0 + x1 - 1) / 2, cy - 3.1, Z + 2.2, -90.0)
+    room_label(mb, "FUEL TRANSFER VALVES", (x0 + 1.0 + cx - 2) / 2, cy + 2.9, Z + 2.2, 90.0)
     # stairs (ground -> operating floor 14 m)
     straight_stairs(mb, x0 + 4.0, y0 + 2.1, Z, Z + 14.0, 2.0, 0.0)
     # operating floor Z+14: pool structure
@@ -141,8 +157,15 @@ def build_fuel(mb, wmb, cx, cy, rng):
     return (x0, y0, x1, y1)
 
 
+def room_label(mb, title, x, y, z, facing_yaw, sub=None, w=3.6):
+    """Door / wall plaque so a room is obvious from the corridor."""
+    sign(mb, title, x, y, z + 0.55, w, 0.42, facing_yaw, bg='paint_black', fg='paint_white', border='paint_yellow')
+    if sub:
+        sign(mb, sub, x, y, z + 0.18, w, 0.28, facing_yaw, bg='paint_black', fg='paint_yellow')
+
+
 def build_control(mb, cx, cy, rng):
-    """Control building with a full main control room on level 2."""
+    """Control building with a full main control room on level 2 (SONGS-style shared Unit 2/3)."""
     sx, sy = 56.0, 36.0
     z0 = Z
     x0, x1, y0, y1 = cx - sx / 2, cx + sx / 2, cy - sy / 2, cy + sy / 2
@@ -153,16 +176,27 @@ def build_control(mb, cx, cy, rng):
         ops.append(O('N', -22 + k * 7.5, 1.5, 1.2, sill=11.5, glass=True, mull=1))
     holes = [(5.5, (-sx / 2 + 1.5 + 3.4, -1.2, -sx / 2 + 1.5 + 8.6, 1.2)), (11.0, (-sx / 2 + 1.5 + 3.4, -1.2, -sx / 2 + 1.5 + 8.6, 1.2))]
     shell(mb, cx, cy, sx, sy, z0, H, 0.7, 'concrete', 0.0, ops=ops, floors=holes, parapet=1.0)
+    # exterior building ID
+    sign(mb, "CONTROL BUILDING", cx - sx / 2 - 0.05, cy, z0 + 4.2, 14.0, 1.1, 180.0, bg='steel_dark', fg='paint_white')
+    sign(mb, "UNITS 2 & 3", cx - sx / 2 - 0.05, cy, z0 + 3.0, 8.0, 0.7, 180.0, bg='steel_dark', fg='paint_yellow')
     xs = x0 + 1.5
     for zr in (0.0, 5.5):
         straight_stairs(mb, xs, cy, z0 + zr, z0 + zr + 5.5, 2.0, 0.0)
+    # lobby plaque + corridor stripe
+    box2(mb, x0 + 1.0, cy - 2.0, x0 + 14.0, cy + 2.0, z0, z0 + 0.04, 'tile_floor')
+    sign(mb, "LOBBY / ACCESS", x0 + 8.0, cy - 2.0, z0 + 2.4, 5.0, 0.45, -90.0, bg='paint_black', fg='paint_white')
     # level 0: lobby / switchgear / battery
     fill_room(mb, 'elec', x0 + 1.0, y0 + 1.0, cx - 2.0, cy - 3.5, z0, 5.5, rng)
+    room_label(mb, "480V SWITCHGEAR", cx - 2.2, (y0 + 1.0 + cy - 3.5) / 2, z0 + 2.0, 0.0, "LEVEL 0")
     fill_room(mb, 'battery', cx + 1.0, y0 + 1.0, x1 - 1.0, cy - 3.5, z0, 5.5, rng)
+    room_label(mb, "BATTERY ROOM", (cx + 1.0 + x1 - 1.0) / 2, cy - 3.6, z0 + 2.0, -90.0, "125 VDC")
     fill_room(mb, 'elec', x0 + 17.0, cy + 3.0, x1 - 1.0, y1 - 1.0, z0, 5.5, rng)
+    room_label(mb, "4.16 kV SWITCHGEAR", (x0 + 17.0 + x1 - 1.0) / 2, cy + 2.9, z0 + 2.0, 90.0, "LEVEL 0")
     # level 1: cable spreading + relay/computer rooms
     fill_room(mb, 'elec', x0 + 17.0, y0 + 1.0, x1 - 1.0, cy - 3.0, z0 + 5.5, 5.5, rng)
+    room_label(mb, "RELAY / COMPUTER", (x0 + 17.0 + x1 - 1.0) / 2, cy - 3.1, z0 + 7.5, -90.0, "LEVEL 1")
     fill_room(mb, 'elec', x0 + 17.0, cy + 3.0, x1 - 1.0, y1 - 1.0, z0 + 5.5, 5.5, rng)
+    room_label(mb, "CABLE SPREADING", (x0 + 17.0 + x1 - 1.0) / 2, cy + 2.9, z0 + 7.5, 90.0, "LEVEL 1")
     for k in range(10):
         cable_tray(mb, x0 + 18.0 + k * 3.6, y0 + 1.0, x0 + 18.0 + k * 3.6, y1 - 1.0, z0 + 10.3, 0.6)
     # level 2 : MAIN CONTROL ROOM  (z0+11 .. z0+17)
@@ -179,28 +213,36 @@ def build_control(mb, cx, cy, rng):
             light(crx0 + 2.5 + ix * 5.0, cry0 + 3.0 + iy * 5.6, zc + 3.6, 3000.0, 1300.0, (1.0, 0.97, 0.92))
     cxm = (crx0 + crx1) / 2
     cym = (cry0 + cry1) / 2
-    # horseshoe main control board (curved)
+    # entry banner + floor zone paint so the room reads instantly
+    sign(mb, "MAIN CONTROL ROOM", crx0 + 0.08, cym, zc + 3.2, 10.0, 0.7, 0.0, bg='paint_black', fg='paint_white', border='paint_yellow')
+    sign(mb, "UNITS 2 & 3  —  AUTHORIZED PERSONNEL ONLY", crx0 + 0.08, cym, zc + 2.4, 10.0, 0.4, 0.0, bg='paint_black', fg='paint_yellow')
+    box2(mb, crx0, cry0, crx0 + 0.35, cry1, zc + 0.05, zc + 0.07, 'paint_yellow')
+    box2(mb, crx1 - 0.35, cry0, crx1, cry1, zc + 0.05, zc + 0.07, 'paint_yellow')
+    # horseshoe main control board (curved) — Unit 2 south / Unit 3 north
     R = 9.0
     for a in range(-80, 81, 8):
-        ar = math.radians(a + 180)
-        px, py = crx1 - 3.0 + R * 0.0 + R * math.cos(ar) * 0.0, cym + R * math.sin(math.radians(a))
         px = crx0 + 4.5 + R * (1 - math.cos(math.radians(a))) * 0.9
-        rot = math.radians(a) * -0.0 + math.radians(-a) * 0.5
-        box(mb, px, py, zc, 1.1, 1.3, 1.0, 'steel_paint_green', rot=rot)                 # desk part
-        box(mb, px - 0.3, py, zc + 1.0, 0.9, 1.4, 1.2, 'steel_paint_green', rot=rot)       # sloped panel approximated
+        py = cym + R * math.sin(math.radians(a))
+        rot = math.radians(-a) * 0.5
+        box(mb, px, py, zc, 1.1, 1.3, 1.0, 'steel_paint_green', rot=rot)
+        box(mb, px - 0.3, py, zc + 1.0, 0.9, 1.4, 1.2, 'steel_paint_green', rot=rot)
         box(mb, px - 0.55, py, zc + 1.2, 0.08, 1.1, 0.4, 'screen' if a % 16 else 'screen_green', rot=rot)
-        box(mb, px - 1.0, py, zc, 0.8, 1.2, 2.4, 'steel_paint_green', rot=rot)               # vertical board
+        box(mb, px - 1.0, py, zc, 0.8, 1.2, 2.4, 'steel_paint_green', rot=rot)
         for q in range(4):
             box(mb, px - 1.42, py - 0.45 + q * 0.3, zc + 1.2 + (q % 2) * 0.5, 0.04, 0.12, 0.12, ['led_green', 'led_red', 'led_green', 'paint_yellow'][q])
         box(mb, px - 1.43, py, zc + 2.0, 0.04, 1.0, 0.35, 'screen')
+    sign(mb, "UNIT 2", crx0 + 6.0, cry0 + 2.5, zc + 2.6, 2.4, 0.35, -90.0, bg='steel_paint_green', fg='paint_white')
+    sign(mb, "UNIT 3", crx0 + 6.0, cry1 - 2.5, zc + 2.6, 2.4, 0.35, 90.0, bg='steel_paint_green', fg='paint_white')
     # back panels: reactor protection & safeguards cabinets
     cabinet_row(mb, crx0 + 0.6, cry0 + 0.8, zc, 14, 0.0, 0.9, 0.8, 2.3, 'steel_paint_blue', screens=True)
     cabinet_row(mb, crx0 + 0.6, cry1 - 1.0, zc, 14, 0.0, 0.9, 0.8, 2.3, 'steel_paint_blue', screens=True)
+    sign(mb, "RPS / ESFAS", crx0 + 0.7, cry0 + 0.8, zc + 2.5, 4.0, 0.3, -90.0, bg='steel_paint_blue', fg='paint_white')
     # large overview display wall at the east side
     box(mb, crx1 - 0.3, cym, zc + 1.5, 0.15, 12.0, 2.2, 'screen')
     box(mb, crx1 - 0.2, cym, zc + 1.4, 0.05, 12.2, 2.4, 'steel_dark')
     for k in range(6):
         box(mb, crx1 - 0.35, cym - 5.0 + k * 2.0, zc + 3.4, 0.05, 1.7, 0.5, 'screen_green' if k % 2 else 'screen')
+    sign(mb, "PLANT OVERVIEW", crx1 - 0.4, cym, zc + 3.9, 6.0, 0.35, 180.0, bg='steel_dark', fg='paint_white')
     # operator desks (4) & shift supervisor office with glass
     for k in range(4):
         dx = crx0 + 11.0
@@ -209,15 +251,17 @@ def build_control(mb, cx, cy, rng):
         box(mb, dx - 0.3, dy, zc + 0.75, 0.5, 0.9, 0.45, 'screen')
         box(mb, dx - 0.9, dy, zc, 0.5, 0.5, 0.5, 'steel_dark')
         cyl(mb, dx + 1.2, dy, zc, 0.28, 0.9, 10, 'paint_black')
+        sign(mb, "RO %d" % (k + 1), dx, dy + 1.15, zc + 0.78, 1.2, 0.18, -90.0, bg='paint_black', fg='paint_white')
     # shift supervisor glass office
     box2(mb, crx1 - 6.0, cry0 + 0.3, crx1 - 0.5, cry0 + 6.0, zc, zc + 0.05, 'carpet')
     partition(mb, crx1 - 6.0, cry0 + 6.0, crx1 - 0.5, cry0 + 6.0, zc, 3.0, 0.1, 'glass', [(2.0, 1.2, 2.1)])
     partition(mb, crx1 - 6.0, cry0 + 0.3, crx1 - 6.0, cry0 + 6.0, zc, 3.0, 0.1, 'glass')
     box(mb, crx1 - 3.0, cry0 + 3.0, zc, 2.0, 0.9, 0.75, 'wood')
+    sign(mb, "SHIFT SUPERVISOR", crx1 - 6.0, cry0 + 3.0, zc + 2.6, 3.2, 0.35, 180.0, bg='paint_black', fg='paint_white')
     # lounge / kitchenette
     box(mb, crx1 - 3.0, cry1 - 2.0, zc, 4.0, 0.7, 0.9, 'steel')
     box(mb, crx1 - 6.0, cry1 - 3.5, zc, 1.6, 1.6, 0.75, 'wood')
-    # control room doors/sign strips
+    sign(mb, "KITCHENETTE", crx1 - 3.0, cry1 - 1.5, zc + 1.1, 2.4, 0.25, 90.0, bg='steel', fg='paint_black')
     wall_stripe(mb, crx0, cry0, crx1, cry0, zc + 2.7, 0.4, 'paint_yellow')
     return (x0, y0, x1, y1)
 

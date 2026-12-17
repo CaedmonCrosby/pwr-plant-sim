@@ -405,6 +405,66 @@ def ribbon(mb, pts, width, mat, z_off=0.0, uvs=1.0, widths=None, smooth=False, v
         run += seglen
 
 
+_glyph_cache = {}
+
+
+def _glyphs(s):
+    """Flat outline-filled mesh of a text string in Blender's bundled font: (verts[(x,y)], faces[[idx]]), 1 unit tall caps ~0.7."""
+    g = _glyph_cache.get(s)
+    if g is not None:
+        return g
+    cu = bpy.data.curves.new('txt', 'FONT')
+    cu.body = s
+    cu.size = 1.0
+    cu.align_x = 'LEFT'
+    ob = bpy.data.objects.new('txt', cu)
+    bpy.context.scene.collection.objects.link(ob)
+    dg = bpy.context.evaluated_depsgraph_get()
+    oe = ob.evaluated_get(dg)
+    me = oe.to_mesh()
+    V = [(v.co.x, v.co.y) for v in me.vertices]
+    F = [[me.loops[i].vertex_index for i in range(p.loop_start, p.loop_start + p.loop_total)] for p in me.polygons]
+    oe.to_mesh_clear()
+    bpy.data.objects.remove(ob)
+    bpy.data.curves.remove(cu)
+    g = (V, F)
+    _glyph_cache[s] = g
+    return g
+
+
+def text(mb, s, x, y, z, size, rot_deg, mat, align='center', lift=0.012, bold=0.0):
+    """Lettering on a vertical surface at (x,y,z) whose outward normal points along yaw rot_deg (0 = +X).  z is the text baseline."""
+    V, F = _glyphs(s)
+    if not V:
+        return 0.0
+    xs = [v[0] for v in V]
+    x0, x1 = min(xs), max(xs)
+    w = (x1 - x0) * size
+    sh = {'center': -(x0 + x1) / 2, 'left': -x0, 'right': -x1}[align]
+    a = math.radians(rot_deg)
+    nx, ny = math.cos(a), math.sin(a)
+    rx, ry = -ny, nx
+    P = [(x + rx * (v[0] + sh) * size + nx * lift, y + ry * (v[0] + sh) * size + ny * lift, z + v[1] * size) for v in V]
+    for f in F:
+        mb.face([P[i] for i in f], mat, uvs=[(0.0, 0.0)] * len(f))
+    return w
+
+
+def sign(mb, s, x, y, z, w, h, rot_deg, bg='paint_black', fg='paint_white', border=None, size=None, depth=0.06):
+    """Wall sign: panel (w x h, bottom at z) centred on (x,y) facing yaw rot_deg, with centred text."""
+    a = math.radians(rot_deg)
+    nx, ny = math.cos(a), math.sin(a)
+    box(mb, x + nx * depth / 2, y + ny * depth / 2, z, depth, w, h, bg, rot=a)
+    if border:
+        for sg in (-1, 1):
+            box(mb, x + nx * (depth + 0.002), y + ny * (depth + 0.002), z + (h - 0.04 if sg > 0 else 0.0), 0.004, w - 0.04, 0.04, border, rot=a)
+    V, F = _glyphs(s)
+    xs = [v[0] for v in V] or [0, 1]
+    tw = max(0.05, max(xs) - min(xs))
+    sz = size or min(h * 0.62, (w * 0.9) / tw)
+    text(mb, s, x + nx * (depth + 0.004), y + ny * (depth + 0.004), z + h * 0.5 - sz * 0.35, sz, rot_deg, fg)
+
+
 def polyline_len(pts):
     return sum(math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]) for i in range(len(pts) - 1))
 

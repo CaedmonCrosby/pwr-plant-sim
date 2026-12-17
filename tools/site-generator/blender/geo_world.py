@@ -117,41 +117,99 @@ ROADW = {
 }
 
 
+def _road_prep(r):
+    t = r['t']
+    hw = t.get('highway')
+    if hw not in ROADW or t.get('tunnel') == 'yes':
+        return None
+    P0 = [(p[0], p[1]) for p in r['pts']]
+    if not any(inside(x, y) for x, y in P0):
+        return None
+    if all(inbox(x, y, PLANT) for x, y in P0):
+        return None
+    w = ROADW[hw]
+    lanes = int(t.get('lanes', '2')) if str(t.get('lanes', '2')).isdigit() else 2
+    oneway = t.get('oneway') == 'yes' or hw == 'motorway'
+    if hw == 'motorway':
+        w = lanes * 3.65 + 4.2
+    elif hw in ('tertiary', 'unclassified') and lanes >= 3:
+        w = lanes * 3.4 + 1.0
+    elif hw == 'service' and t.get('service') == 'parking_aisle':
+        w = 6.0
+    paved = hw not in ('track', 'path') and t.get('surface') not in ('unpaved', 'dirt', 'ground', 'gravel', 'sand', 'compacted', 'fine_gravel')
+    if len(P0) > 2 and polyline_len(P0) / (len(P0) - 1) > 22:
+        P0 = [(p[0], p[1]) for p in catmull(P0, 5)]
+    P = dens(P0, 4.0)
+    # hand-built plant ground (pad, switchyard bench, ISFSI) is never touched by the OSM roads
+    P = [p for p in P if inside(*p) and not inbox(p[0], p[1], PLANT) and not inbox(p[0], p[1], BENCH)]
+    if len(P) < 2:
+        return None
+    return dict(P=P, w=w, hw=hw, lanes=lanes, oneway=oneway, paved=paved, bridge=t.get('bridge') == 'yes', t=t)
+
+
+ROAD_PREP = []
+RAIL_SKIP = {6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17}     # OSM yard / spur fragments that overlapped each other and the plant roads
+RAIL_MAIN_TAIL = [(-74.0, -240.0), (-76.0, -200.0), (-76.0, -150.0), (-76.0, -60.0), (-76.0, 40.0), (-76.0, 154.0)]
+
+
+def _rail_prep(i, r):
+    t = r['t']
+    if i in RAIL_SKIP or t.get('railway') not in ('rail', 'abandoned', 'disused', None):
+        return None
+    P0 = [(p[0], p[1]) for p in r['pts']]
+    if i == 2:
+        # single clean spur entering the plant along its inland edge
+        k = [j for j, p in enumerate(P0) if p[1] > -290.0][0]
+        P0 = P0[:k] + [(-75.0, -277.0)] + RAIL_MAIN_TAIL
+    if not any(inside(x, y) for x, y in P0):
+        return None
+    if len(P0) > 2 and polyline_len(P0) / (len(P0) - 1) > 30:
+        P0 = [(p[0], p[1]) for p in catmull(P0, 5)]
+    P = [p for p in dens(P0, 3.0) if inside(*p) and not inbox(p[0], p[1], BENCH)]
+    if len(P) < 3:
+        return None
+    return dict(P=P, bridge=t.get('bridge') == 'yes', t=t)
+
+
+def plan_corridors():
+    """Register every road / rail corridor with the height field so the ground is graded under it."""
+    n = 0
+    ROAD_PREP.clear()
+    for r in W['roads']:
+        d = _road_prep(r)
+        if d is None:
+            continue
+        ROAD_PREP.append(d)
+        if d['bridge']:
+            continue
+        P = d['P']
+        z = smooth(hz(P), 8 if d['w'] > 9 else 6)
+        small = d['hw'] in ('path', 'track', 'cycleway')
+        hf.add_corridor(P, z, d['w'] / 2 + (0.6 if small else 1.4), flat=3.0, blend=6.0 if small else 11.0)
+        d['zprof'] = z
+        n += 1
+    # the graded access road into the plant
+    ac = dens([(-162.0, -250.0), (-120.0, -238.0), (-100.0, -215.0), (-88.0, -190.0), (-84.0, -168.0)], 3.0)
+    hf.add_corridor(ac, smooth(hz(ac), 3), 5.0, flat=3.0, blend=8.0)
+    for i, r in enumerate(W['rails']):
+        d = _rail_prep(i, r)
+        if d is None or d['bridge']:
+            continue
+        P = d['P']
+        hf.add_corridor(P, smooth(hz(P), 12), 3.0, flat=3.0, blend=12.0, kind='rail')
+        n += 1
+    return n
+
+
 def build_roads(rng):
     nroad = 0
-    for r in W['roads']:
-        t = r['t']
-        hw = t.get('highway')
-        if hw not in ROADW or t.get('tunnel') == 'yes':
-            continue
-        P0 = [(p[0], p[1]) for p in r['pts']]
-        if not any(inside(x, y) for x, y in P0):
-            continue
-        if all(inbox(x, y, PLANT) for x, y in P0):
-            continue
-        w = ROADW[hw]
-        lanes = int(t.get('lanes', '2')) if str(t.get('lanes', '2')).isdigit() else 2
-        oneway = t.get('oneway') == 'yes' or hw == 'motorway'
-        if hw == 'motorway':
-            w = lanes * 3.65 + 4.2
-        elif hw in ('tertiary', 'unclassified') and lanes >= 3:
-            w = lanes * 3.4 + 1.0
-        elif hw == 'service' and t.get('service') == 'parking_aisle':
-            w = 6.0
-        paved = hw not in ('track', 'path') and t.get('surface') not in ('unpaved', 'dirt', 'ground', 'gravel', 'sand', 'compacted', 'fine_gravel')
+    for d in ROAD_PREP:
+        t = d['t']
+        hw, w, lanes, oneway, paved, bridge, P = d['hw'], d['w'], d['lanes'], d['oneway'], d['paved'], d['bridge'], d['P']
         mat = 'asphalt' if paved else 'dirt'
         if hw == 'cycleway':
             mat = 'concrete_new'
-        if len(P0) > 2 and polyline_len(P0) / (len(P0) - 1) > 22:
-            P0 = [(p[0], p[1]) for p in catmull(P0, 5)]
-        P = dens(P0, 4.0)
-        if len(P) < 2:
-            continue
-        P = [p for p in P if inside(*p)] or []
-        if len(P) < 2:
-            continue
         zt = hz(P)
-        bridge = t.get('bridge') == 'yes'
         if bridge:
             n = len(P)
             za = float(zt[:3].mean())
@@ -160,7 +218,7 @@ def build_roads(rng):
             z = np.maximum(z, zt)
         else:
             z = smooth(zt, 2)
-        z = z + 0.14
+        z = z + 0.16
         P3 = [(P[i][0], P[i][1], float(z[i])) for i in range(len(P))]
         emit('GRoad', P3, w, mat)
         OCC.line(P, w / 2 + 2.5)
@@ -247,32 +305,45 @@ def put_traffic(rng, P3, w, hw, oneway, lanes):
 # ------------------------------------------------------------------ railways
 def build_rails(rng):
     n = 0
-    for r in W['rails']:
-        t = r['t']
-        if t.get('railway') not in ('rail', 'abandoned', 'disused', None):
+    # road centrelines for level crossings (rails stop short of the asphalt)
+    roads = [(np.asarray(d['P']), d['w'] / 2 + 2.0) for d in ROAD_PREP if not d['bridge']]
+    for i, r in enumerate(W['rails']):
+        d = _rail_prep(i, r)
+        if d is None:
             continue
-        P0 = [(p[0], p[1]) for p in r['pts']]
-        if not any(inside(x, y) for x, y in P0):
-            continue
-        # the on-site spur is rebuilt with the plant
-        if all(inbox(x, y, CORE) for x, y in P0):
-            continue
-        P0 = [(x, y) for (x, y) in P0 if not inbox(x, y, (-90.0, 135.0, -176.0, 176.0))] if False else P0
-        if len(P0) > 2 and polyline_len(P0) / (len(P0) - 1) > 30:
-            P0 = [(p[0], p[1]) for p in catmull(P0, 5)]
-        P = [p for p in dens(P0, 3.0) if inside(*p) and not inbox(p[0], p[1], CORE)]
-        if len(P) < 3:
-            continue
+        P, t, bridge = d['P'], d['t'], d['bridge']
         zt = hz(P)
-        bridge = t.get('bridge') == 'yes'
         if bridge:
             za, zb = float(zt[:3].mean()), float(zt[-3:].mean())
             z = np.maximum(za + (zb - za) * np.linspace(0, 1, len(P)), zt)
         else:
-            z = smooth(zt, 3)
-        P3 = [(P[i][0], P[i][1], float(z[i]) + 0.10) for i in range(len(P))]
-        build_track(P3)
+            z = smooth(zt, 12)
+        P3all = [(P[k][0], P[k][1], float(z[k]) + 0.14) for k in range(len(P))]
+        # drop the samples that fall on a road, split into runs
+        keep = []
+        for (x, y, zz) in P3all:
+            on_road = False
+            for (RP, rw) in roads:
+                if RP[:, 0].min() - rw > x or RP[:, 0].max() + rw < x or RP[:, 1].min() - rw > y or RP[:, 1].max() + rw < y:
+                    continue
+                if np.min(np.hypot(RP[:, 0] - x, RP[:, 1] - y)) < rw:
+                    on_road = True
+                    break
+            keep.append(not on_road)
+        runs, cur = [], []
+        for p, k in zip(P3all, keep):
+            if k:
+                cur.append(p)
+            else:
+                if len(cur) > 2:
+                    runs.append(cur)
+                cur = []
+        if len(cur) > 2:
+            runs.append(cur)
+        for run in runs:
+            build_track(run)
         OCC.line(P, 6.0)
+        P3 = P3all
         if bridge:
             for i in range(0, len(P3) - 1, 2):
                 a, b = P3[i], P3[min(i + 2, len(P3) - 1)]

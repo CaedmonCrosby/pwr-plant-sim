@@ -44,6 +44,8 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "PWR") void SetFirstPerson(bool bFirst);
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsMantling() const { return bMantling; }
+	/** Knock the player into a physics ragdoll for DurationSec, then recover standing. */
+	UFUNCTION(BlueprintCallable, Category = "PWR") void PWRRagdoll(FVector Impulse, float DurationSec = 6.f);
 
 	// ---- console commands (open with ` in -game)
 	/** Teleport using Blender plant coordinates in metres (x east, y north, z up). */
@@ -109,4 +111,7 @@ protected:
 	float MantleCooldown = 0.f;
 	FRotator MantleFace;
 	float TargetFov = 90.f;
+
+	bool bRagdoll = false;
+	float RagdollLeft = 0.f;
 };

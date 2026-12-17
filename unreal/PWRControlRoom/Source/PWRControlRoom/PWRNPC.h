@@ -61,10 +61,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PWR") FString GetSpeech() const;
 	UFUNCTION(BlueprintPure, Category = "PWR") FString GetRoleTitle() const;
 	UFUNCTION(BlueprintPure, Category = "PWR") FString GetActivity() const;
+	UFUNCTION(BlueprintCallable, Category = "PWR") void PWRRagdoll(FVector Impulse, float DurationSec = 6.f);
 
 protected:
 	void ApplyLook();
 	void UpdateTag();
+	bool bRagdoll = false;
+	float RagdollLeft = 0.f;
 
 	UPROPERTY() TObjectPtr<UTextRenderComponent> Tag;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Hat;

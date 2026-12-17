@@ -22,13 +22,13 @@ def smooth_z(pts, win=5, off=0.05):
 ROAD_LIST = []   # for markings/other use
 
 
-def road(asph, mark, pts, width, kind='street', step=6.0, zoff=0.05, flat=None, sidewalk=False, swmat='concrete_new'):
+def road(asph, mark, pts, width, kind='street', step=6.0, zoff=0.05, flat=None, sidewalk=False, swmat='concrete_new', swin=4):
     pts = catmull(pts, 6) if len(pts) > 2 else pts
     pts = resample(pts, step)
     if flat is not None:
         P3 = [(p[0], p[1], flat + zoff) for p in pts]
     else:
-        P3 = smooth_z([(p[0], p[1]) for p in pts], 4, zoff)
+        P3 = smooth_z([(p[0], p[1]) for p in pts], swin, zoff)
     ribbon(asph, P3, width, 'asphalt', uvs=1.0)
     ROAD_LIST.append((P3, width, kind))
     zm = 0.025
@@ -203,19 +203,37 @@ def car(color='car_white', kind='sedan'):
 CAR_COLORS = ['car_white', 'car_black', 'car_silver', 'car_red', 'car_blue', 'car_grey', 'car_green']
 
 
+VEHICLES = []          # drivable vehicles registered for the game: dict(x,y,z,rot,color,kind)
+DRIVABLE = False       # when True, place_car registers a drivable vehicle instead of a static prop
+CAR_KINDS = ('sedan', 'hatch', 'suv', 'pickup')
+
+
 def make_cars():
+    import cars
+    wheels = {k: cars.wheel(k) for k in cars.KINDS}
+    for k, w in wheels.items():
+        PROPS['wheel_' + k] = w
     for c in CAR_COLORS:
-        for k in ('sedan', 'suv', 'pickup'):
-            PROPS['car_%s_%s' % (c, k)] = car(c, k)
+        for k in CAR_KINDS:
+            body = cars.car_body(c, k)
+            PROPS['carb_%s_%s' % (c, k)] = body
+            full = MB('car_%s_%s' % (c, k))
+            full.merge(body)
+            for (x, y, z, st) in cars.wheel_positions(k):
+                full.merge(wheels[k], x, y, z, rot=0.0 if y > 0 else math.pi)
+            PROPS['car_%s_%s' % (c, k)] = full
     PROPS['bus'] = car('car_yellow', 'bus')
-    PROPS['van_white'] = car('car_white', 'van')
+    PROPS['van_white'] = cars.car_full('car_white', 'van')
+    PROPS['carb_car_white_van'] = cars.car_body('car_white', 'van')
 
 
-def place_car(x, y, z, rot_deg, rng, kinds=('sedan', 'suv', 'pickup')):
+def place_car(x, y, z, rot_deg, rng, kinds=CAR_KINDS, force_static=False):
     c = rng.choice(CAR_COLORS)
-    k = rng.choices(kinds, weights=[5, 3, 2][:len(kinds)])[0]
-    place('car_%s_%s' % (c, k), x, y, z, rot_deg)
-
+    k = rng.choices(kinds, weights=[4, 3, 3, 2][:len(kinds)])[0]
+    if DRIVABLE and not force_static:
+        VEHICLES.append(dict(x=x, y=y, z=z, rot=rot_deg, color=c, kind=k))
+    else:
+        place('car_%s_%s' % (c, k), x, y, z, rot_deg)
 
 def parking_lot(asph, mark, x0, y0, x1, y1, rng, rows_ax='y', fill=0.7, z=Z, carports=False, lights=True):
     box2(asph, x0, y0, x1, y1, z + 0.03, z + 0.05, 'asphalt', top='asphalt', bottom=False)

@@ -269,42 +269,87 @@ def make_props():
         cyl(mb, 1.65 * math.cos(a), 1.65 * math.sin(a), 0.0, 0.22, 0.45, 8, 'steel_dark')
         cyl(mb, 1.55 * math.cos(a), 1.55 * math.sin(a), 5.2, 0.16, 0.5, 8, 'steel_dark')
     P['cask'] = mb
-    mb = MB('transformer')     # main step-up transformer (single-phase 400 MVA class)
-    box(mb, 0, 0, 0.6, 8.0, 4.5, 6.0, 'steel_paint_green')
-    box(mb, 0, 0, 0.0, 8.4, 4.9, 0.6, 'concrete')
-    for k in range(10):
-        box(mb, -3.6 + k * 0.8, 3.0, 1.0, 0.15, 1.2, 4.5, 'steel_paint_green')
-        box(mb, -3.6 + k * 0.8, -3.0, 1.0, 0.15, 1.2, 4.5, 'steel_paint_green')
+    mb = MB('transformer')     # GSU: tank, radiator banks, HV bushings, conservator, OLTC
+    box(mb, 0, 0, 0.0, 9.2, 5.4, 0.55, 'concrete')                         # pad
+    box(mb, 0, 0, 0.55, 7.6, 4.2, 5.4, 'steel_paint_green')                 # main tank
+    # corrugated radiator banks (both long sides)
+    for sy_ in (-1, 1):
+        for k in range(14):
+            x = -3.4 + k * 0.52
+            box(mb, x, sy_ * 2.55, 1.0, 0.08, 0.85, 4.4, 'steel_paint_green')
+            box(mb, x, sy_ * 2.95, 1.1, 0.06, 0.08, 4.2, 'steel_dark')
+        # header pipes top/bottom of radiators
+        tube(mb, [(-3.5, sy_ * 2.55, 1.15), (3.5, sy_ * 2.55, 1.15)], 0.08, 6, 'steel')
+        tube(mb, [(-3.5, sy_ * 2.55, 5.2), (3.5, sy_ * 2.55, 5.2)], 0.08, 6, 'steel')
+    # HV bushings (3) with petticoat sheds
     for k in range(3):
-        cyl(mb, -2.2 + k * 2.2, 0, 6.6, 0.3, 3.4, 10, 'insulator', r_top=0.2, cap_top=True)
-        for q in range(8):
-            cyl(mb, -2.2 + k * 2.2, 0, 6.8 + q * 0.38, 0.45 - 0.01 * q, 0.1, 10, 'insulator')
-    cyl(mb, 3.2, 0, 6.6, 0.55, 1.8, 14, 'steel_paint_green', cap_top=True)
+        bx = -2.0 + k * 2.0
+        cyl(mb, bx, 0, 5.95, 0.22, 0.35, 10, 'steel_dark', cap_top=True)
+        cyl(mb, bx, 0, 6.3, 0.18, 3.6, 10, 'insulator', r_top=0.12, cap_top=True)
+        for q in range(10):
+            cyl(mb, bx, 0, 6.45 + q * 0.32, 0.42 - 0.015 * q, 0.08, 12, 'insulator')
+        cyl(mb, bx, 0, 9.9, 0.08, 0.25, 8, 'steel', cap_top=True)          # corona ring tip
+        tube(mb, [(bx, 0, 10.1), (bx, 0, 10.1), (bx, 0.9, 11.2)], 0.03, 5, 'steel', caps=False)
+    # LV bushings on the short end
+    for k in range(3):
+        by = -1.0 + k * 1.0
+        cyl(mb, 3.9, by, 4.8, 0.14, 1.6, 8, 'insulator', r_top=0.1, cap_top=True)
+        for q in range(4):
+            cyl(mb, 3.9, by, 5.0 + q * 0.28, 0.28 - 0.02 * q, 0.06, 8, 'insulator')
+    # conservator tank + breather
+    cyl(mb, -2.8, 0, 6.6, 0.55, 3.2, 14, 'steel_paint_green', cap_top=True, cap_bot=True)
+    tube(mb, [(-2.8, 0, 6.6), (-1.5, 0, 6.0), (-0.5, 0, 5.95)], 0.08, 6, 'steel')
+    box(mb, -4.0, 0, 5.95, 0.35, 0.35, 0.7, 'steel_dark')                  # silica gel breather
+    # OLTC cabinet + cooling fans
+    box(mb, 4.0, 0, 0.55, 1.4, 2.4, 3.2, 'steel_paint_green')
+    for k in range(3):
+        cyl(mb, 2.6, -1.4 + k * 1.4, 1.2, 0.55, 0.25, 12, 'steel_dark', cap_top=True)
+        box(mb, 2.6, -1.4 + k * 1.4, 1.45, 1.1, 1.1, 0.08, 'steel')
+    # bund wall + oil pit
+    box2(mb, -5.0, -3.5, 5.0, 3.5, 0.0, 0.55, 'concrete', sides=(True, True, True, True), top=None, bottom=False)
     P['transformer'] = mb
-    mb = MB('breaker')
-    box(mb, 0, 0, 0, 1.2, 1.2, 0.8, 'concrete')
+    mb = MB('breaker')   # SF6 dead-tank breaker, 3 poles
+    box(mb, 0, 0, 0, 1.6, 5.6, 0.5, 'concrete')
     for k in range(3):
-        cyl(mb, 0, -2.0 + k * 2.0, 0.8, 0.28, 3.6, 10, 'insulator')
-        cyl(mb, 0, -2.0 + k * 2.0, 4.4, 0.35, 0.4, 10, 'steel')
-    box(mb, 0, 0, 0.8, 0.8, 4.4, 0.3, 'steel_dark')
+        y = -2.0 + k * 2.0
+        cyl(mb, 0, y, 0.5, 0.42, 2.8, 14, 'steel_paint_green', cap_top=True)
+        cyl(mb, 0, y, 3.3, 0.22, 1.8, 10, 'insulator', r_top=0.16)
+        for q in range(5):
+            cyl(mb, 0, y, 3.45 + q * 0.28, 0.36 - 0.02 * q, 0.07, 10, 'insulator')
+        cyl(mb, 0, y, 5.1, 0.28, 0.35, 10, 'steel', cap_top=True)
+        # CT / support posts
+        for dx in (-0.7, 0.7):
+            cyl(mb, dx, y, 0.5, 0.12, 2.6, 8, 'insulator')
+            strut(mb, (dx, y, 3.1), (0, y, 3.3), 0.06, 'steel')
+    box(mb, 0, 0, 2.6, 0.5, 5.0, 0.25, 'steel_dark')
     P['breaker'] = mb
-    mb = MB('disconnect')
+    mb = MB('disconnect')   # vertical-break disconnect, 3 poles
     for k in range(3):
-        for dy in (-0.9, 0.9):
-            cyl(mb, 0, -2.0 + k * 2.0 + dy * 0.5, 0, 0.18, 3.8, 8, 'insulator')
-        strut(mb, (0, -2.0 + k * 2.0 - 0.45, 3.9), (0, -2.0 + k * 2.0 + 0.45, 3.9), 0.1, 'steel')
+        y = -2.0 + k * 2.0
+        for dy in (-0.55, 0.55):
+            cyl(mb, 0, y + dy, 0, 0.14, 3.6, 8, 'insulator')
+            for q in range(4):
+                cyl(mb, 0, y + dy, 0.4 + q * 0.7, 0.26 - 0.02 * q, 0.07, 8, 'insulator')
+        strut(mb, (0, y - 0.55, 3.7), (0, y + 0.55, 3.7), 0.08, 'steel')
+        # open blade (tilted)
+        strut(mb, (0, y - 0.4, 3.7), (0.15, y + 0.5, 5.4), 0.06, 'steel')
     P['disconnect'] = mb
-    mb = MB('gantry')   # switchyard portal frame
+    mb = MB('gantry')   # lattice portal frame with insulator strings
     for s_ in (-1, 1):
-        box(mb, 0, s_ * 6.0, 0, 0.5, 0.5, 14.0, 'steel')
-        for k in range(5):
-            strut(mb, (0, s_ * 6.0, 1 + k * 2.6), (0, s_ * 6.0 + s_ * 0.0, 1 + (k + 1) * 2.6), 0.05, 'steel')
-    strut(mb, (0, -6.0, 13.0), (0, 6.0, 13.0), 0.35, 'steel')
-    strut(mb, (0, -6.0, 11.2), (0, 6.0, 11.2), 0.3, 'steel')
+        box(mb, 0, s_ * 6.0, 0, 0.55, 0.55, 14.2, 'steel')
+        for k in range(6):
+            strut(mb, (-0.2, s_ * 6.0, 0.8 + k * 2.2), (0.2, s_ * 6.0, 2.0 + k * 2.2), 0.05, 'steel')
+            strut(mb, (0.2, s_ * 6.0, 0.8 + k * 2.2), (-0.2, s_ * 6.0, 2.0 + k * 2.2), 0.05, 'steel')
+    strut(mb, (0, -6.0, 13.4), (0, 6.0, 13.4), 0.4, 'steel')
+    strut(mb, (0, -6.0, 11.4), (0, 6.0, 11.4), 0.32, 'steel')
+    strut(mb, (0, -6.0, 13.4), (0, -6.0, 11.4), 0.12, 'steel')
+    strut(mb, (0, 6.0, 13.4), (0, 6.0, 11.4), 0.12, 'steel')
     for k in range(3):
-        for dy in (-1.0, 1.0):
-            cyl(mb, 0, -3.0 + k * 3.0, 11.2, 0.12, -1.8 if False else 0.01, 6, 'insulator')
-        tube(mb, [(0, -3.0 + k * 3.0, 13.0), (0, -3.0 + k * 3.0, 11.0)], 0.13, 8, 'insulator')
+        y = -3.0 + k * 3.0
+        tube(mb, [(0, y, 13.4), (0, y, 11.0)], 0.12, 8, 'insulator')
+        for q in range(6):
+            cyl(mb, 0, y, 11.2 + q * 0.35, 0.28 - 0.015 * q, 0.08, 8, 'insulator')
+        cyl(mb, 0, y, 10.9, 0.35, 0.12, 10, 'steel', cap_top=True)         # corona ring
     P['gantry'] = mb
     mb = MB('tank_small')
     tank_v(mb, 0, 0, 0, 3.0, 8.0, 'steel_paint_green', base=True, ladder=True)
@@ -395,6 +440,7 @@ def switchyard(mb, cx, cy, sx, sy, rng):
                 tube(mb, pts, 0.04, 5, 'steel', caps=False)
     # control house
     shell(mb, cx - sx / 2 + 10, cy + sy / 2 - 8, 14.0, 7.0, Z, 3.6, 0.25, 'concrete', 0.0, ops=[O('S', 0, 1.2, 2.2)], parapet=0.4, floor_mat='tile_floor')
+    sign(mb, "SWITCHYARD CONTROL", cx - sx / 2 + 10, cy + sy / 2 - 8 - 3.55, Z + 2.6, 8.0, 0.55, -90.0, bg='steel_dark', fg='paint_white')
     cabinet_row(mb, cx - sx / 2 + 4.5, cy + sy / 2 - 8, Z, 8, 0.0, 0.9, 0.8, 2.1, 'steel_paint_green', screens=True)
     ceiling_lights(mb, cx - sx / 2 + 4, cy + sy / 2 - 10, cx - sx / 2 + 16, cy + sy / 2 - 6, Z + 3.5, 3, 1, i=1800.0, r=700.0, every=1)
     for k in range(4):

@@ -152,9 +152,56 @@ void APWRNPC::UpdateTag()
 	Tag->SetText(FText::FromString(FString::Printf(TEXT("%s\n%s\n%s"), *PersonName, *GetRoleTitle(), *GetActivity())));
 }
 
+void APWRNPC::PWRRagdoll(FVector Impulse, float DurationSec)
+{
+	if (bRagdoll)
+	{
+		return;
+	}
+	bRagdoll = true;
+	RagdollLeft = DurationSec;
+	GetCharacterMovement()->DisableMovement();
+	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	if (USkeletalMeshComponent* M = GetMesh())
+	{
+		M->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		M->SetAllBodiesSimulatePhysics(true);
+		M->SetAllBodiesPhysicsBlendWeight(1.f);
+		M->AddImpulse(Impulse, NAME_None, true);
+	}
+	if (Tag)
+	{
+		Tag->SetVisibility(false);
+	}
+}
+
 void APWRNPC::Tick(float Dt)
 {
 	Super::Tick(Dt);
+	if (bRagdoll)
+	{
+		RagdollLeft -= Dt;
+		if (RagdollLeft <= 0.f)
+		{
+			bRagdoll = false;
+			USkeletalMeshComponent* M = GetMesh();
+			FVector Loc = GetActorLocation();
+			if (M)
+			{
+				Loc = M->GetComponentLocation() + FVector(0, 0, 96.f);
+				M->SetAllBodiesSimulatePhysics(false);
+				M->SetAllBodiesPhysicsBlendWeight(0.f);
+				M->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+				M->AttachToComponent(GetCapsuleComponent(), FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+				M->SetRelativeLocation(FVector(0, 0, -96.f));
+				M->SetRelativeRotation(FRotator(0, -90.f, 0));
+			}
+			SetActorLocation(Loc);
+			GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+			GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+		}
+		return;
+	}
 
 	// face the camera with the tag, hide when far
 	if (APlayerCameraManager* PCM = UGameplayStatics::GetPlayerCameraManager(this, 0))

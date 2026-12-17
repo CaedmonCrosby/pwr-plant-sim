@@ -1,6 +1,7 @@
 // Copyright Caedmon Crosby. PWR plant simulator.
 #include "PWRCharacter.h"
 #include "PWRNPC.h"
+#include "PWRVehicle.h"
 #include "PWRWeather.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -294,9 +295,33 @@ void APWRCharacter::SetFirstPerson(bool bFirst)
 
 void APWRCharacter::OnInteract()
 {
-	// find the nearest NPC in front within 3 m and let them speak
+	if (bRagdoll)
+	{
+		return;
+	}
+	// prefer entering a nearby parked / AI car
+	APWRVehicle* BestCar = nullptr;
+	float BestD = 280.f;
+	for (TActorIterator<APWRVehicle> It(GetWorld()); It; ++It)
+	{
+		if (It->IsOccupied())
+		{
+			continue;
+		}
+		const float D = FVector::Dist(It->GetActorLocation(), GetActorLocation());
+		if (D < BestD)
+		{
+			BestD = D;
+			BestCar = *It;
+		}
+	}
+	if (BestCar)
+	{
+		BestCar->Enter(this);
+		return;
+	}
 	APWRNPC* Best = nullptr;
-	float BestD = 300.f;
+	BestD = 300.f;
 	for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
 	{
 		const float D = FVector::Dist(It->GetActorLocation(), GetActorLocation());
@@ -310,6 +335,48 @@ void APWRCharacter::OnInteract()
 	{
 		GEngine->AddOnScreenDebugMessage(-1, 6.f, FColor::White, Best->GetSpeech());
 	}
+}
+
+void APWRCharacter::PWRRagdoll(FVector Impulse, float DurationSec)
+{
+	if (bRagdoll)
+	{
+		return;
+	}
+	bRagdoll = true;
+	RagdollLeft = DurationSec;
+	GetCharacterMovement()->DisableMovement();
+	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	if (USkeletalMeshComponent* M = GetMesh())
+	{
+		M->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		M->SetAllBodiesSimulatePhysics(true);
+		M->SetAllBodiesPhysicsBlendWeight(1.f);
+		M->AddImpulse(Impulse, NAME_None, true);
+	}
+}
+
+static void PWRRecoverRagdoll(ACharacter* C)
+{
+	if (!C)
+	{
+		return;
+	}
+	USkeletalMeshComponent* M = C->GetMesh();
+	FVector Loc = C->GetActorLocation();
+	if (M)
+	{
+		Loc = M->GetComponentLocation() + FVector(0, 0, 96.f);
+		M->SetAllBodiesSimulatePhysics(false);
+		M->SetAllBodiesPhysicsBlendWeight(0.f);
+		M->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		M->AttachToComponent(C->GetCapsuleComponent(), FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		M->SetRelativeLocation(FVector(0, 0, -96.f));
+		M->SetRelativeRotation(FRotator(0, -90.f, 0));
+	}
+	C->SetActorLocation(Loc);
+	C->GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	C->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 }
 
 // ------------------------------------------------------------------ mantle / climb
@@ -442,6 +509,16 @@ void APWRCharacter::Tick(float Dt)
 {
 	Super::Tick(Dt);
 	MantleCooldown = FMath::Max(0.f, MantleCooldown - Dt);
+	if (bRagdoll)
+	{
+		RagdollLeft -= Dt;
+		if (RagdollLeft <= 0.f)
+		{
+			bRagdoll = false;
+			PWRRecoverRagdoll(this);
+		}
+		return;
+	}
 	if (bMantling)
 	{
 		TickMantle(Dt);
@@ -498,14 +575,17 @@ void APWRCharacter::PWRGo(const FString& Place)
 	struct FP { const TCHAR* N; float X, Y, Z, Yaw; };
 	static const FP Places[] = {
 		// Blender-frame metres (+x toward the Pacific, +y toward Unit 3); Yaw is UE yaw (= -Blender yaw)
-		{TEXT("gate"), -60.f, -176.f, 10.f, -70.f},
-		{TEXT("control"), -60.f, 0.f, 12.f, 0.f},
-		{TEXT("cont1"), -50.f, 65.88f, 11.f, 0.f},
-		{TEXT("cont2"), -50.f, -65.88f, 11.f, 0.f},
-		{TEXT("turb1"), 60.f, 65.88f, 11.f, 0.f},
-		{TEXT("turb2"), 60.f, -65.88f, 11.f, 0.f},
-		{TEXT("fuel1"), 10.f, 109.88f, 11.f, 0.f},
-		{TEXT("fuel2"), 10.f, -109.88f, 11.f, 0.f},
+		{TEXT("gate"), -53.f, -178.f, 10.1f, -90.f},
+		{TEXT("control"), -42.f, 0.f, 22.6f, 0.f},           // MCR L2, west of horseshoe looking toward overview wall
+		{TEXT("ctrlobby"), -55.f, 0.f, 11.f, 0.f},
+		{TEXT("cont1"), -37.f, 65.88f, 12.5f, 0.f},
+		{TEXT("cont2"), -37.f, -65.88f, 12.5f, 0.f},
+		{TEXT("turb1"), 55.f, 45.f, 14.f, -90.f},
+		{TEXT("turb2"), 55.f, -45.f, 14.f, 90.f},
+		{TEXT("fuel1"), 10.f, 100.f, 12.f, -90.f},
+		{TEXT("fuel2"), 10.f, -100.f, 12.f, 90.f},
+		{TEXT("aux1"), 40.f, 65.88f, 12.f, 180.f},
+		{TEXT("aux2"), 40.f, -65.88f, 12.f, 180.f},
 		{TEXT("switchyard"), -104.f, 5.f, 31.5f, 180.f},
 		{TEXT("isfsi"), -3.f, -278.f, 9.f, 90.f},
 		{TEXT("beach"), 104.f, -172.f, 10.f, -130.f},

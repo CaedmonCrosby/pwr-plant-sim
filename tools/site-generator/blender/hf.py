@@ -168,7 +168,88 @@ def height(x, y):
         h = h * (1 - m2) + p['z'] * m2
     h = apply_cuts(h, x, y)
     m = pad_mask(x, y)
-    return h * (1 - m) + PAD['z'] * m
+    h = h * (1 - m) + PAD['z'] * m
+    if _ST is not None:
+        w, wz = _stamp(x, y)
+        h = h * (1 - w) + wz
+    return h
+
+
+# ------------------------------------------------------------------ road / rail corridors stamped into the ground
+# Roads and tracks are ribbons draped on the terrain.  On a coarse grid the ground used to poke through them (or they
+# floated), so every corridor is flattened across its width (a graded bench) along a smoothed longitudinal profile, and
+# the ribbons are then built exactly on that profile.
+_ST = None
+_CORR = []
+ST_RES = 3.0           # raster step, must divide STEP so terrain vertices land on raster nodes
+
+
+def add_corridor(P, z, hw, flat=3.0, blend=10.0, kind='road'):
+    P = np.asarray(P, dtype=np.float64).reshape(-1, 2)
+    if len(P) >= 2:
+        _CORR.append((P, np.asarray(z, dtype=np.float64), float(hw), float(flat), float(blend), kind))
+
+
+def bake_stamps():
+    global _ST
+    res = ST_RES
+    nx = int((GX1 - GX0) / res) + 2
+    ny = int((GY1 - GY0) / res) + 2
+    M = np.full(ny * nx, 1e9)
+    Zf = np.zeros(ny * nx)
+    FL = np.full(ny * nx, 3.0)
+    BL = np.full(ny * nx, 10.0)
+    for P, z, hw, flat, blend, kind in _CORR:
+        d = np.hypot(np.diff(P[:, 0]), np.diff(P[:, 1]))
+        cum = np.concatenate([[0.0], np.cumsum(d)])
+        if cum[-1] < 1e-3:
+            continue
+        n = max(2, int(cum[-1] / 1.5) + 1)
+        s = np.linspace(0.0, cum[-1], n)
+        px = np.interp(s, cum, P[:, 0])
+        py = np.interp(s, cum, P[:, 1])
+        pz = np.interp(s, cum, z)
+        R = hw + flat + blend
+        k = int(math.ceil(R / res))
+        ci = np.round((px - GX0) / res).astype(int)
+        cj = np.round((py - GY0) / res).astype(int)
+        for dj in range(-k, k + 1):
+            for di in range(-k, k + 1):
+                ii = ci + di
+                jj = cj + dj
+                ok = (ii >= 0) & (ii < nx) & (jj >= 0) & (jj < ny)
+                m = np.hypot(GX0 + ii * res - px, GY0 + jj * res - py) - hw
+                ok &= m < flat + blend
+                if not ok.any():
+                    continue
+                m, idx, zz = m[ok], (jj * nx + ii)[ok], pz[ok]
+                o = np.argsort(-m)
+                m, idx, zz = m[o], idx[o], zz[o]
+                bt = m < M[idx]
+                if bt.any():
+                    M[idx[bt]] = m[bt]
+                    Zf[idx[bt]] = zz[bt]
+                    FL[idx[bt]] = flat
+                    BL[idx[bt]] = blend
+    t = np.clip((M - FL) / BL, 0.0, 1.0)
+    w = 1.0 - t * t * (3 - 2 * t)
+    w[M > 1e8] = 0.0
+    _ST = (w.reshape(ny, nx), (w * Zf).reshape(ny, nx), nx, ny)
+    return int((w > 0.5).sum())
+
+
+def _stamp(x, y):
+    W_, WZ, nx, ny = _ST
+    fx = np.clip((x - GX0) / ST_RES, 0, nx - 1.001)
+    fy = np.clip((y - GY0) / ST_RES, 0, ny - 1.001)
+    ix = np.floor(fx).astype(int)
+    iy = np.floor(fy).astype(int)
+    tx = fx - ix
+    ty = fy - iy
+
+    def bl(a):
+        return a[iy, ix] * (1 - tx) * (1 - ty) + a[iy, ix + 1] * tx * (1 - ty) + a[iy + 1, ix] * (1 - tx) * ty + a[iy + 1, ix + 1] * tx * ty
+    return bl(W_), bl(WZ)
 
 
 def h1(x, y):

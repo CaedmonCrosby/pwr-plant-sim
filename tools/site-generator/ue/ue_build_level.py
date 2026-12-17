@@ -298,6 +298,45 @@ try:
     except Exception:
         log("TRAFFIC EXC", traceback.format_exc())
 
+    # ---------- drivable plant vehicles (APWRVehicle) ----------
+    try:
+        kinds = man.get("vehicle_kinds", {})
+        routes = man.get("plant_routes", [])
+        route_pts = []
+        if routes:
+            route_pts = [V(q[0], q[1], q[2]) for q in routes[0]["pts"]]
+        n_ai = 0
+        for i, v in enumerate(man.get("vehicles", [])):
+            kind = v.get("kind", "sedan")
+            color = v.get("color", "car_white")
+            body = load("carb_%s_%s" % (color, kind)) or load("car_%s_%s" % (color, kind))
+            wheel = load("wheel_%s" % kind) or load("wheel_sedan")
+            if body is None:
+                log("MISSING VEHICLE BODY", color, kind); continue
+            info = kinds.get(kind, {})
+            a = spawn(unreal.PWRVehicle, V(v["x"], v["y"], v["z"]), unreal.Rotator(0, 0, -float(v.get("rot", 0.0))),
+                      label="Car_%03d_%s" % (i, kind), folder="Vehicles")
+            a.body.set_static_mesh(body)
+            a.set_editor_property("kind", kind)
+            a.set_editor_property("mass_kg", float(info.get("mass", 1500)))
+            fx = float(info.get("front_x", 1.4)) * 100.0
+            rx = float(info.get("rear_x", -1.4)) * 100.0
+            ty = float(info.get("track", 1.55)) * 50.0
+            rr = float(info.get("R", 0.34)) * 100.0
+            a.configure_wheels(fx, rx, ty, rr, wheel)
+            # every 4th parked car becomes an AI driver on the plant loop
+            if route_pts and i % 4 == 0:
+                a.set_editor_property("ai_path", route_pts)
+                a.set_editor_property("ai_speed", float(routes[0].get("v", 7.0)) * 100.0)
+                try:
+                    a.set_editor_property("ai_drive", True)
+                except Exception:
+                    a.b_ai_drive = True
+                n_ai += 1
+        log("vehicles", len(man.get("vehicles", [])), "AI", n_ai)
+    except Exception:
+        log("VEHICLE EXC", traceback.format_exc())
+
     # ---------- game mode (C++ character: third person, sprint, climb) + workers ----------
     try:
         ws = unreal.EditorLevelLibrary.get_editor_world().get_world_settings()
