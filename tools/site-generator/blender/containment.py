@@ -3,12 +3,16 @@ import math, random
 from lib import *
 from kit import *
 from kit2 import *
+import ce_nsss
 
 Z = 10.0
-RI, RO = 21.9, 23.2
-SPRING = 46.0          # cylinder height above pad
+RI, RO = 22.86, 24.06
+SPRING = 44.0          # cylinder height above pad
 DECK = 22.0            # operating floor
 MEZ = 11.0
+DOORS = (0, 180, 40, 320)
+SGR = 11.4
+SGH = 4.1
 SEG = 48
 
 
@@ -42,9 +46,9 @@ def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
         bx, by = cx + (RO + 0.0) * math.cos(a), cy + (RO + 0.0) * math.sin(a)
         box(ext, bx, by, Z, 3.4, 1.8, SPRING + 3.0, 'concrete', rot=a + math.pi / 2)
     # exterior dome
-    dome(ext, cx, cy, Z + SPRING, RO, SEG, 12, 'concrete', squash=0.95)
-    dome(inn, cx, cy, Z + SPRING, RI, SEG, 12, 'plaster_grey', squash=0.95, inward=True)
-    top = Z + SPRING + RO * 0.95
+    dome(ext, cx, cy, Z + SPRING, RO, SEG, 12, 'concrete', squash=0.55)
+    dome(inn, cx, cy, Z + SPRING, RI, SEG, 12, 'plaster_grey', squash=0.55, inward=True)
+    top = Z + SPRING + RO * 0.55
     # lightning rods + dome vent + aviation light
     for dx, dy in ((0, 0), (3, 2), (-3, 2), (0, -4)):
         strut(ext, (cx + dx, cy + dy, top - 0.4), (cx + dx, cy + dy, top + 4.5), 0.06, 'steel')
@@ -61,11 +65,6 @@ def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
     hx, hy = cx + (RO + 0.0) * math.cos(ah), cy + (RO + 0.0) * math.sin(ah)
     tube(ext, [(hx, hy, Z + 8.0), (hx + 1.4 * math.cos(ah), hy + 1.4 * math.sin(ah), Z + 8.0)], 3.2, 24, 'steel_paint_green')
     tube(ext, [(hx + 1.4 * math.cos(ah), hy + 1.4 * math.sin(ah), Z + 8.0), (hx + 1.6 * math.cos(ah), hy + 1.6 * math.sin(ah), Z + 8.0)], 2.7, 24, 'steel_dark')
-    # main steam / feed penetrations facing east
-    for k, zz in enumerate((14.0, 17.5, 21.0, 24.5)):
-        yy = cy + (k - 1.5) * 3.4
-        xx = cx + math.sqrt(max(0.0, RO ** 2 - (yy - cy) ** 2))
-        tube(ext, [(xx - 0.3, yy, Z + zz), (xx + 3.5, yy, Z + zz)], 0.55, 14, 'steel_dark')
     # ======================================================================= INTERIOR
     # crane wall (secondary shield), doors at 0,90,180,270 deg
     CR_IN, CR_OUT = 15.5, 16.7
@@ -74,28 +73,28 @@ def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
         a0 = 2 * math.pi * i / n
         a1 = 2 * math.pi * (i + 1) / n
         am = (a0 + a1) / 2
-        door = any(abs(((math.degrees(am) - d + 180) % 360) - 180) < 5.2 for d in (0, 90, 180, 270))
+        door = any(abs(((math.degrees(am) - d + 180) % 360) - 180) < 5.2 for d in DOORS)
         if door:
             ring_seg(inn, cx, cy, Z + 3.0, CR_IN, CR_OUT, DECK - 3.0, a0, a1, 'concrete', cap_bot=True, in_mat='concrete')
         else:
             ring_seg(inn, cx, cy, Z, CR_IN, CR_OUT, DECK, a0, a1, 'concrete', in_mat='concrete')
-    for d in (0, 90, 180, 270):
+    for d in DOORS:
         for sgn in (-1, 1):
             a = ang(d + sgn * 5.5)
             ring_seg(inn, cx, cy, Z, CR_IN, CR_OUT, 3.2, a, a + 1e-4, 'concrete', cap0=True, cap1=True, cap_top=False)
     # operating deck with holes
-    loops = [45, 135, 225, 315]
+    loops = [90, 270]
     S = []
     for d in loops:
         u = (math.cos(ang(d)), math.sin(ang(d)))
-        S.append((cx + 10.6 * u[0], cy + 10.6 * u[1]))
+        S.append((cx + SGR * u[0], cy + SGR * u[1]))
     PZR = (cx - 8.0 * 1.0 if mirror > 0 else cx + 8.0, cy)   # pressurizer location
     stair_a0, stair_a1 = 248.0, 352.0
     def excl(x, y):
         if abs(x - cx) < 5.2 and abs(y - cy) < 4.6:
             return True
         for (sx_, sy_) in S:
-            if abs(x - sx_) < 3.4 and abs(y - sy_) < 3.4:
+            if abs(x - sx_) < SGH and abs(y - sy_) < SGH:
                 return True
         r = math.hypot(x - cx, y - cy)
         a = math.degrees(math.atan2(y - cy, x - cx)) % 360
@@ -126,7 +125,7 @@ def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
     # deck rails around holes (SG holes / cavity)
     rail_line(inn, [(cx - 5.2, cy - 4.6), (cx + 5.2, cy - 4.6), (cx + 5.2, cy + 4.6), (cx - 5.2, cy + 4.6)], Z + DECK, closed=True)
     for (sx_, sy_) in S:
-        rail_line(inn, [(sx_ - 3.4, sy_ - 3.4), (sx_ + 3.4, sy_ - 3.4), (sx_ + 3.4, sy_ + 3.4), (sx_ - 3.4, sy_ + 3.4)], Z + DECK, closed=True)
+        rail_line(inn, [(sx_ - SGH, sy_ - SGH), (sx_ + SGH, sy_ - SGH), (sx_ + SGH, sy_ + SGH), (sx_ - SGH, sy_ + SGH)], Z + DECK, closed=True)
     # stair-side deck guard
     arc = [(cx + 17.2 * math.cos(ang(a)), cy + 17.2 * math.sin(ang(a))) for a in range(int(stair_a0) - 2, int(stair_a1) + 3, 4)]
     rail_line(inn, arc, Z + DECK, post=2.5)
@@ -141,84 +140,8 @@ def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
     box2(inn, cx - 5.2, cy - 4.6, cx + 5.2, cy - 4.0, Z + 13, Z + DECK, 'concrete')
     box2(inn, cx - 5.2, cy + 4.0, cx + 5.2, cy + 4.6, Z + 13, Z + DECK, 'concrete')
     box2(inn, cx - 5.2, cy - 4.6, cx + 5.2, cy + 4.6, Z + 12.8, Z + 13.0, 'concrete', bottom=True)
-    # shield plug blocks on deck
-    for ix in range(3):
-        for iy in range(2):
-            box(inn, cx - 3.4 + ix * 3.4, cy - 2.0 + iy * 3.9, Z + DECK, 3.35, 3.8, 0.9, 'concrete_worn')
-            box(inn, cx - 3.4 + ix * 3.4, cy - 2.0 + iy * 3.9, Z + DECK + 0.9, 0.5, 0.5, 0.2, 'steel_dark')
-    # ---- reactor pressure vessel (with insulation look), CRDMs under plugs
-    rp = Z
-    cyl(inn, cx, cy, rp + 3.6, 2.5, 9.6, 28, 'steel_insulation', cap_top=False)
-    dome(inn, cx, cy, rp + 3.6, 2.5, 28, 5, 'steel_insulation', squash=-0.0001 if False else 0.9)
-    cyl(inn, cx, cy, rp + 13.0, 2.95, 0.55, 28, 'steel_dark', cap_top=True)
-    dome(inn, cx, cy, rp + 13.55, 2.5, 28, 5, 'steel_insulation', squash=0.9)
-    for ix in range(-4, 5):
-        for iy in range(-4, 5):
-            px, py = ix * 0.38, iy * 0.38
-            if math.hypot(px, py) < 1.8:
-                cyl(inn, cx + px, cy + py, rp + 15.4, 0.075, 4.2 + 0.4 * ((ix + iy) % 3), 6, 'steel')
-    # vessel nozzles + loops
-    for k, d in enumerate(loops):
-        ua = ang(d)
-        u = (math.cos(ua), math.sin(ua))
-        t = (-math.sin(ua), math.cos(ua))
-        sx_, sy_ = S[k]
-        zN = rp + 9.3
-        # hot leg: vessel -> SG inlet (z const, slight arc)
-        hot = [(cx + u[0] * 2.5 + t[0] * -0.6, cy + u[1] * 2.5 + t[1] * -0.6, zN),
-               (cx + u[0] * 6.0 + t[0] * -0.7, cy + u[1] * 6.0 + t[1] * -0.7, zN),
-               (sx_ - u[0] * 1.9 + t[0] * -0.8, sy_ - u[1] * 1.9 + t[1] * -0.8, zN)]
-        tube(inn, hot, 0.5, 14, 'steel_insulation')
-        # SG: channel head + lower shell + cone + upper shell + steam dome
-        dome(inn, sx_, sy_, rp + 7.0, 1.7, 20, 4, 'steel_dark', squash=-1) if False else None
-        cyl(inn, sx_, sy_, rp + 7.0, 1.7, 3.0, 22, 'steel_dark', cap_bot=True)
-        cyl(inn, sx_, sy_, rp + 10.0, 1.7, 9.0, 22, 'steel_insulation', cap_top=False)
-        cyl(inn, sx_, sy_, rp + 19.0, 1.7, 2.5, 22, 'steel_insulation', r_top=2.25, cap_top=False)
-        cyl(inn, sx_, sy_, rp + 21.5, 2.25, 6.0, 22, 'steel_insulation', cap_top=False)
-        dome(inn, sx_, sy_, rp + 27.5, 2.25, 22, 5, 'steel_insulation', squash=0.7)
-        # steam outlet nozzle at the top + feed nozzle
-        tube(inn, [(sx_, sy_, rp + 28.8), (sx_, sy_, rp + 31.5), (sx_ + u[0] * 4, sy_ + u[1] * 4, rp + 32.5)], 0.45, 12, 'steel_dark')
-        tube(inn, [(sx_ + 2.2 * t[0], sy_ + 2.2 * t[1], rp + 25.0), (sx_ + 4.2 * t[0] + u[0] * 2, sy_ + 4.2 * t[1] + u[1] * 2, rp + 25.0)], 0.3, 10, 'steel')
-        # SG support columns & snubbers
-        for q in range(4):
-            qa = q * math.pi / 2 + math.pi / 4
-            cyl(inn, sx_ + 1.35 * math.cos(qa), sy_ + 1.35 * math.sin(qa), rp, 0.3, 7.0, 8, 'steel_dark', cap_top=True)
-        # secondary shield around SG
-        # crossover leg: SG outlet (bottom) -> RCP suction
-        px_, py_ = sx_ + 5.4 * t[0], sy_ + 5.4 * t[1]
-        cross = [(sx_ + 0.9 * t[0], sy_ + 0.9 * t[1], rp + 7.0), (sx_ + 0.9 * t[0], sy_ + 0.9 * t[1], rp + 3.0),
-                 (px_ - 1.5 * t[0], py_ - 1.5 * t[1], rp + 2.0), (px_, py_, rp + 1.8)]
-        tube(inn, catmull(cross, 3), 0.55, 14, 'steel_insulation')
-        # RCP: casing + vertical motor
-        cyl(inn, px_, py_, rp + 0.6, 1.25, 2.6, 18, 'steel_dark', cap_top=True)
-        cyl(inn, px_, py_, rp + 3.2, 0.7, 1.6, 14, 'steel')
-        cyl(inn, px_, py_, rp + 4.8, 1.05, 5.0, 18, 'steel_paint_blue', cap_top=True)
-        cyl(inn, px_, py_, rp + 9.8, 0.8, 1.6, 14, 'steel_paint_blue', cap_top=True)
-        for q in range(3):
-            qa = q * 2 * math.pi / 3
-            strut(inn, (px_ + 0.9 * math.cos(qa), py_ + 0.9 * math.sin(qa), rp + 0.6), (px_ + 1.5 * math.cos(qa), py_ + 1.5 * math.sin(qa), rp + 6.0), 0.12, 'steel_dark')
-        # cold leg: RCP discharge -> vessel inlet
-        cold = [(px_ - 0.8 * u[0], py_ - 0.8 * u[1], rp + 2.0), (cx + u[0] * 6.2 + t[0] * 3.6, cy + u[1] * 6.2 + t[1] * 3.6, rp + 4.5),
-                (cx + u[0] * 3.4 + t[0] * 1.5, cy + u[1] * 3.4 + t[1] * 1.5, rp + 9.0), (cx + u[0] * 2.5 + t[0] * 1.0, cy + u[1] * 2.5 + t[1] * 1.0, zN)]
-        tube(inn, catmull(cold, 3), 0.45, 12, 'steel_insulation')
-    # pressurizer
-    zr = rp
-    pp = (cx - 8.5, cy + (4.5 if mirror > 0 else -4.5))
-    cyl(inn, pp[0], pp[1], zr + 3.0, 1.25, 12.0, 20, 'steel_insulation', cap_top=False)
-    dome(inn, pp[0], pp[1], zr + 15.0, 1.25, 20, 4, 'steel_insulation', squash=0.7)
-    dome(inn, pp[0], pp[1], zr + 3.0, 1.25, 20, 4, 'steel_insulation', squash=-1) if False else None
-    for q in range(6):
-        qa = q * math.pi / 3
-        cyl(inn, pp[0] + 1.0 * math.cos(qa), pp[1] + 1.0 * math.sin(qa), zr, 0.12, 3.0, 6, 'steel_dark')
-    tube(inn, catmull([(pp[0], pp[1], zr + 3.0), (pp[0] + 2, pp[1], zr + 1.8), (cx - 3.5, cy + 0.0, zr + 6.0), (cx - 2.3, cy - 0.5, zr + 9.3)], 3), 0.18, 8, 'steel_insulation')
-    # accumulators (SI tanks)
-    for d in (30, 105, 150, 215):
-        a = ang(d)
-        x_, y_ = cx + 19.3 * math.cos(a), cy + 19.3 * math.sin(a)
-        cyl(inn, x_, y_, Z, 1.7, 8.0, 18, 'steel_paint_green', cap_top=False)
-        dome(inn, x_, y_, Z + 8.0, 1.7, 18, 3, 'steel_paint_green', squash=0.6)
-        tube(inn, [(x_, y_, Z + 9.0), (x_ - 3.0 * math.cos(a), y_ - 3.0 * math.sin(a), Z + 11.2), (x_ - 5.0 * math.cos(a), y_ - 5.0 * math.sin(a), Z + 11.2)], 0.22, 8, 'steel')
-        valve(inn, x_ - 4.0 * math.cos(a), y_ - 4.0 * math.sin(a), Z + 11.3, 'paint_red', 1.4)
+    # ---- Combustion Engineering 2x4 NSSS (RPV head, 2 SGs, 4 RCPs, pressurizer, SITs)
+    ce_nsss.build(inn, ext, cx, cy, Z, DECK, RI, mirror)
     # fan coolers & ductwork in annulus
     for d in (60, 120, 200, 240, 285 if False else 20):
         a = ang(d)

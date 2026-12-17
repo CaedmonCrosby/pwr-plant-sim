@@ -16,7 +16,7 @@ def straight_stairs(mb, x0, y0, z0, z1, w, ang_, mat='concrete'):
 
 def build_aux(mb, cx, cy, rng, mirror=1, name='AUX'):
     """Auxiliary building: 3 storeys, corridor + equipment rooms, stairs, outside doors. Returns bounds."""
-    x0, x1 = cx + 23.4, cx + 23.4 + 46.0
+    x0, x1 = cx + 24.9, cx + 23.4 + 46.0
     y0, y1 = cy - 26.0, cy + 26.0
     H = 27.0
     sx, sy = x1 - x0, y1 - y0

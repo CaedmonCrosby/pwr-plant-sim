@@ -1,0 +1,595 @@
+// Copyright Caedmon Crosby. PWR plant simulator.
+#include "PWRCharacter.h"
+#include "PWRNPC.h"
+#include "PWRWeather.h"
+#include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/SpringArmComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/Engine.h"
+#include "Engine/SkeletalMesh.h"
+#include "Animation/AnimInstance.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "InputMappingContext.h"
+#include "InputAction.h"
+#include "InputModifiers.h"
+#include "InputActionValue.h"
+#include "InputCoreTypes.h"
+#include "UObject/ConstructorHelpers.h"
+#include "Kismet/GameplayStatics.h"
+#include "EngineUtils.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogPWRChar, Log, All);
+
+void PWRApplyMannequin(ACharacter* C, bool bQuinn)
+{
+	if (!C || !C->GetMesh())
+	{
+		return;
+	}
+	const TCHAR* MeshPath = bQuinn ? TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple")
+	                               : TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple");
+	USkeletalMesh* SK = LoadObject<USkeletalMesh>(nullptr, MeshPath);
+	UClass* Abp = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed.ABP_Unarmed_C"));
+	USkeletalMeshComponent* M = C->GetMesh();
+	if (SK)
+	{
+		M->SetSkeletalMesh(SK);
+	}
+	if (Abp)
+	{
+		M->SetAnimationMode(EAnimationMode::AnimationBlueprint);
+		M->SetAnimInstanceClass(Abp);
+	}
+	if (!SK || !Abp)
+	{
+		UE_LOG(LogPWRChar, Warning, TEXT("Mannequin assets missing (mesh=%d anim=%d)"), SK != nullptr, Abp != nullptr);
+	}
+	M->SetRelativeLocation(FVector(0, 0, -96.f));
+	M->SetRelativeRotation(FRotator(0, -90.f, 0));
+}
+
+APWRCharacter::APWRCharacter()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	GetCapsuleComponent()->InitCapsuleSize(38.f, 92.f);
+	bUseControllerRotationPitch = bUseControllerRotationYaw = bUseControllerRotationRoll = false;
+
+	UCharacterMovementComponent* Mv = GetCharacterMovement();
+	Mv->bOrientRotationToMovement = true;
+	Mv->RotationRate = FRotator(0, 540.f, 0);
+	Mv->JumpZVelocity = JumpVelocity;
+	Mv->AirControl = 0.4f;
+	Mv->MaxWalkSpeed = WalkSpeed;
+	Mv->MaxWalkSpeedCrouched = CrouchSpeed;
+	Mv->BrakingDecelerationWalking = 2200.f;
+	Mv->GroundFriction = 8.f;
+	Mv->MaxAcceleration = 1800.f;
+	Mv->GravityScale = 1.35f;
+	Mv->SetWalkableFloorAngle(50.f);
+	Mv->MaxStepHeight = 48.f;
+	Mv->NavAgentProps.bCanCrouch = true;
+	Mv->GetNavAgentPropertiesRef().bCanCrouch = true;
+	Mv->MaxFlySpeed = 4000.f;
+	Mv->BrakingDecelerationFlying = 4000.f;
+
+	Boom = CreateDefaultSubobject<USpringArmComponent>(TEXT("Boom"));
+	Boom->SetupAttachment(RootComponent);
+	Boom->SetRelativeLocation(FVector(0, 0, 62.f));
+	Boom->TargetArmLength = ThirdPersonArm;
+	Boom->bUsePawnControlRotation = true;
+	Boom->bDoCollisionTest = true;
+	Boom->ProbeSize = 14.f;
+	Boom->SocketOffset = FVector(0, 55.f, 25.f);
+	Boom->bEnableCameraLag = true;
+	Boom->CameraLagSpeed = 18.f;
+
+	Cam = CreateDefaultSubobject<UCameraComponent>(TEXT("Cam"));
+	Cam->SetupAttachment(Boom, USpringArmComponent::SocketName);
+	Cam->bUsePawnControlRotation = false;
+	Cam->FieldOfView = 90.f;
+}
+
+void APWRCharacter::PostInitializeComponents()
+{
+	Super::PostInitializeComponents();
+	PWRApplyMannequin(this, true);
+}
+
+void APWRCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
+	GetCharacterMovement()->JumpZVelocity = JumpVelocity;
+	SetFirstPerson(false);
+}
+
+void APWRCharacter::BuildInput()
+{
+	if (IMC)
+	{
+		return;
+	}
+	IMC = NewObject<UInputMappingContext>(this, TEXT("PWR_IMC"));
+	auto MakeAction = [this](const TCHAR* Name, EInputActionValueType Type) {
+		UInputAction* A = NewObject<UInputAction>(this, Name);
+		A->ValueType = Type;
+		return A;
+	};
+	IA_Move = MakeAction(TEXT("PWR_Move"), EInputActionValueType::Axis2D);
+	IA_Look = MakeAction(TEXT("PWR_Look"), EInputActionValueType::Axis2D);
+	IA_Jump = MakeAction(TEXT("PWR_Jump"), EInputActionValueType::Boolean);
+	IA_Sprint = MakeAction(TEXT("PWR_Sprint"), EInputActionValueType::Boolean);
+	IA_Crouch = MakeAction(TEXT("PWR_Crouch"), EInputActionValueType::Boolean);
+	IA_Cam = MakeAction(TEXT("PWR_Cam"), EInputActionValueType::Boolean);
+	IA_Interact = MakeAction(TEXT("PWR_Interact"), EInputActionValueType::Boolean);
+
+	auto Swizzle = [this]() {
+		UInputModifierSwizzleAxis* S = NewObject<UInputModifierSwizzleAxis>(this);
+		S->Order = EInputAxisSwizzle::YXZ;
+		return S;
+	};
+	auto Negate = [this](bool bX, bool bY) {
+		UInputModifierNegate* N = NewObject<UInputModifierNegate>(this);
+		N->bX = bX;
+		N->bY = bY;
+		N->bZ = false;
+		return N;
+	};
+	// WASD: X = right, Y = forward
+	IMC->MapKey(IA_Move, EKeys::W).Modifiers.Add(Swizzle());
+	{
+		FEnhancedActionKeyMapping& S = IMC->MapKey(IA_Move, EKeys::S);
+		S.Modifiers.Add(Swizzle());
+		S.Modifiers.Add(Negate(true, true));
+	}
+	IMC->MapKey(IA_Move, EKeys::D);
+	IMC->MapKey(IA_Move, EKeys::A).Modifiers.Add(Negate(true, true));
+	IMC->MapKey(IA_Move, EKeys::Gamepad_Left2D);
+	// look
+	IMC->MapKey(IA_Look, EKeys::Mouse2D).Modifiers.Add(Negate(false, true));
+	IMC->MapKey(IA_Look, EKeys::Gamepad_Right2D).Modifiers.Add(Negate(false, true));
+	// buttons
+	IMC->MapKey(IA_Jump, EKeys::SpaceBar);
+	IMC->MapKey(IA_Jump, EKeys::Gamepad_FaceButton_Bottom);
+	IMC->MapKey(IA_Sprint, EKeys::LeftShift);
+	IMC->MapKey(IA_Sprint, EKeys::Gamepad_LeftThumbstick);
+	IMC->MapKey(IA_Crouch, EKeys::C);
+	IMC->MapKey(IA_Crouch, EKeys::LeftControl);
+	IMC->MapKey(IA_Cam, EKeys::V);
+	IMC->MapKey(IA_Cam, EKeys::Gamepad_FaceButton_Top);
+	IMC->MapKey(IA_Interact, EKeys::E);
+	IMC->MapKey(IA_Interact, EKeys::Gamepad_FaceButton_Left);
+}
+
+void APWRCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+{
+	Super::SetupPlayerInputComponent(PlayerInputComponent);
+	BuildInput();
+	UEnhancedInputComponent* E = Cast<UEnhancedInputComponent>(PlayerInputComponent);
+	if (!E)
+	{
+		UE_LOG(LogPWRChar, Error, TEXT("Enhanced Input component missing"));
+		return;
+	}
+	E->BindAction(IA_Move, ETriggerEvent::Triggered, this, &APWRCharacter::OnMove);
+	E->BindAction(IA_Look, ETriggerEvent::Triggered, this, &APWRCharacter::OnLook);
+	E->BindAction(IA_Jump, ETriggerEvent::Started, this, &APWRCharacter::OnJumpPressed);
+	E->BindAction(IA_Jump, ETriggerEvent::Completed, this, &APWRCharacter::OnJumpReleased);
+	E->BindAction(IA_Sprint, ETriggerEvent::Started, this, &APWRCharacter::OnSprintOn);
+	E->BindAction(IA_Sprint, ETriggerEvent::Completed, this, &APWRCharacter::OnSprintOff);
+	E->BindAction(IA_Crouch, ETriggerEvent::Started, this, &APWRCharacter::OnCrouchPressed);
+	E->BindAction(IA_Cam, ETriggerEvent::Started, this, &APWRCharacter::OnToggleCamera);
+	E->BindAction(IA_Interact, ETriggerEvent::Started, this, &APWRCharacter::OnInteract);
+}
+
+void APWRCharacter::PawnClientRestart()
+{
+	Super::PawnClientRestart();
+	BuildInput();
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		if (UEnhancedInputLocalPlayerSubsystem* Sub = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
+		{
+			Sub->ClearAllMappings();
+			Sub->AddMappingContext(IMC, 0);
+		}
+	}
+}
+
+void APWRCharacter::OnMove(const FInputActionValue& V)
+{
+	if (bMantling || !Controller)
+	{
+		return;
+	}
+	const FVector2D M = V.Get<FVector2D>();
+	const FRotator Yaw(0, Controller->GetControlRotation().Yaw, 0);
+	if (bFlying)
+	{
+		const FRotator Full = Controller->GetControlRotation();
+		AddMovementInput(FRotationMatrix(Full).GetUnitAxis(EAxis::X), M.Y);
+		AddMovementInput(FRotationMatrix(Full).GetUnitAxis(EAxis::Y), M.X);
+		return;
+	}
+	AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::X), M.Y);
+	AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::Y), M.X);
+}
+
+void APWRCharacter::OnLook(const FInputActionValue& V)
+{
+	const FVector2D L = V.Get<FVector2D>();
+	AddControllerYawInput(L.X);
+	AddControllerPitchInput(L.Y);
+}
+
+void APWRCharacter::OnJumpPressed()
+{
+	bJumpHeld = true;
+	if (bMantling || bFlying)
+	{
+		return;
+	}
+	if (!TryMantle())
+	{
+		Jump();
+	}
+}
+
+void APWRCharacter::OnJumpReleased()
+{
+	bJumpHeld = false;
+	StopJumping();
+}
+
+void APWRCharacter::OnCrouchPressed()
+{
+	if (bMantling || bFlying)
+	{
+		return;
+	}
+	if (bIsCrouched)
+	{
+		UnCrouch();
+	}
+	else
+	{
+		Crouch();
+	}
+}
+
+void APWRCharacter::OnToggleCamera()
+{
+	SetFirstPerson(!bFirstPerson);
+}
+
+void APWRCharacter::SetFirstPerson(bool bFirst)
+{
+	bFirstPerson = bFirst;
+	if (bFirst)
+	{
+		Boom->TargetArmLength = 0.f;
+		Boom->SocketOffset = FVector::ZeroVector;
+		Boom->bEnableCameraLag = false;
+		Boom->SetRelativeLocation(FVector(10.f, 0, 62.f));
+		GetMesh()->SetOwnerNoSee(true);
+		GetCharacterMovement()->bOrientRotationToMovement = false;
+		bUseControllerRotationYaw = true;
+	}
+	else
+	{
+		Boom->TargetArmLength = ThirdPersonArm;
+		Boom->SocketOffset = FVector(0, 55.f, 25.f);
+		Boom->bEnableCameraLag = true;
+		Boom->SetRelativeLocation(FVector(0, 0, 62.f));
+		GetMesh()->SetOwnerNoSee(false);
+		GetCharacterMovement()->bOrientRotationToMovement = true;
+		bUseControllerRotationYaw = false;
+	}
+}
+
+void APWRCharacter::OnInteract()
+{
+	// find the nearest NPC in front within 3 m and let them speak
+	APWRNPC* Best = nullptr;
+	float BestD = 300.f;
+	for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
+	{
+		const float D = FVector::Dist(It->GetActorLocation(), GetActorLocation());
+		if (D < BestD)
+		{
+			BestD = D;
+			Best = *It;
+		}
+	}
+	if (Best && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 6.f, FColor::White, Best->GetSpeech());
+	}
+}
+
+// ------------------------------------------------------------------ mantle / climb
+
+bool APWRCharacter::FindLedge(FVector& OutTarget, float& OutHeight, FVector& OutFacing) const
+{
+	const UCapsuleComponent* Cap = GetCapsuleComponent();
+	const float R = Cap->GetScaledCapsuleRadius();
+	const float HH = Cap->GetScaledCapsuleHalfHeight();
+	FVector Dir = GetLastMovementInputVector();
+	Dir.Z = 0;
+	if (Dir.SizeSquared() < 0.01f)
+	{
+		Dir = GetActorForwardVector();
+		Dir.Z = 0;
+	}
+	Dir = Dir.GetSafeNormal();
+	const FVector Feet = GetActorLocation() - FVector(0, 0, HH);
+
+	FCollisionQueryParams P(SCENE_QUERY_STAT(PWRMantle), true, this);
+	P.bReturnPhysicalMaterial = false;
+	const float Reach = R + 70.f;
+
+	// 1) find a near-vertical wall in front at one of several heights
+	FHitResult Wall;
+	bool bWall = false;
+	for (float H : {55.f, 110.f, 170.f, 230.f, MaxClimbHeight - 25.f})
+	{
+		const FVector S = Feet + FVector(0, 0, H);
+		FHitResult Hit;
+		if (GetWorld()->SweepSingleByChannel(Hit, S, S + Dir * Reach, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(14.f), P)
+			&& !Hit.bStartPenetrating && FMath::Abs(Hit.ImpactNormal.Z) < 0.4f)
+		{
+			Wall = Hit;
+			bWall = true;
+			break;
+		}
+	}
+	if (!bWall)
+	{
+		return false;
+	}
+
+	// 2) find the top surface just past the wall face
+	const FVector Into = -Wall.ImpactNormal.GetSafeNormal2D();
+	const FVector Probe = Wall.ImpactPoint + Into * (R + 10.f);
+	const FVector Top0 = FVector(Probe.X, Probe.Y, Feet.Z + MaxClimbHeight + 40.f);
+	const FVector Top1 = FVector(Probe.X, Probe.Y, Feet.Z + 10.f);
+	FHitResult Up;
+	if (!GetWorld()->LineTraceSingleByChannel(Up, Top0, Top1, ECC_Visibility, P) || Up.bStartPenetrating)
+	{
+		return false;
+	}
+	if (Up.ImpactNormal.Z < 0.6f)
+	{
+		return false;
+	}
+	const float H = Up.ImpactPoint.Z - Feet.Z;
+	if (H < 45.f || H > MaxClimbHeight)
+	{
+		return false;
+	}
+
+	// 3) room to stand on top
+	const FVector Stand(Up.ImpactPoint.X, Up.ImpactPoint.Y, Up.ImpactPoint.Z + HH + 3.f);
+	FCollisionQueryParams P2(SCENE_QUERY_STAT(PWRMantleStand), false, this);
+	if (GetWorld()->OverlapBlockingTestByChannel(Stand, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeCapsule(R - 2.f, HH - 2.f), P2))
+	{
+		return false;
+	}
+	OutTarget = Stand;
+	OutHeight = H;
+	OutFacing = Into;
+	return true;
+}
+
+bool APWRCharacter::TryMantle()
+{
+	if (bMantling || MantleCooldown > 0.f || GetCharacterMovement()->IsFlying())
+	{
+		return false;
+	}
+	FVector Target, Face;
+	float H;
+	if (!FindLedge(Target, H, Face))
+	{
+		return false;
+	}
+	bMantling = true;
+	MantleT = 0.f;
+	MantleDur = FMath::Clamp(0.42f + H / 520.f, 0.45f, 1.0f);
+	MantleStart = GetActorLocation();
+	MantleEnd = Target;
+	MantleFace = Face.Rotation();
+	UnCrouch();
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->SetMovementMode(MOVE_Flying);
+	GetCharacterMovement()->bOrientRotationToMovement = false;
+	return true;
+}
+
+void APWRCharacter::TickMantle(float Dt)
+{
+	MantleT += Dt;
+	const float A = FMath::Clamp(MantleT / MantleDur, 0.f, 1.f);
+	const float ZA = FMath::InterpEaseOut(0.f, 1.f, FMath::Clamp(A / 0.65f, 0.f, 1.f), 2.f);
+	const float XA = FMath::InterpEaseInOut(0.f, 1.f, FMath::Clamp((A - 0.35f) / 0.65f, 0.f, 1.f), 2.f);
+	FVector L;
+	L.X = FMath::Lerp(MantleStart.X, MantleEnd.X, XA);
+	L.Y = FMath::Lerp(MantleStart.Y, MantleEnd.Y, XA);
+	L.Z = FMath::Lerp(MantleStart.Z, MantleEnd.Z, ZA);
+	SetActorLocation(L, false, nullptr, ETeleportType::TeleportPhysics);
+	SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0, MantleFace.Yaw, 0), Dt, 14.f));
+	if (A >= 1.f)
+	{
+		EndMantle();
+	}
+}
+
+void APWRCharacter::EndMantle()
+{
+	bMantling = false;
+	MantleCooldown = 0.25f;
+	GetCharacterMovement()->Velocity = FVector::ZeroVector;
+	GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+	GetCharacterMovement()->bOrientRotationToMovement = !bFirstPerson;
+}
+
+void APWRCharacter::Tick(float Dt)
+{
+	Super::Tick(Dt);
+	MantleCooldown = FMath::Max(0.f, MantleCooldown - Dt);
+	if (bMantling)
+	{
+		TickMantle(Dt);
+		return;
+	}
+	UCharacterMovementComponent* Mv = GetCharacterMovement();
+	// speed selection
+	const bool bMovingIn = !GetLastMovementInputVector().IsNearlyZero();
+	const bool bWantSprint = bSprintHeld && bMovingIn && !bIsCrouched && !bFlying;
+	float Goal = bIsCrouched ? CrouchSpeed : (bWantSprint ? SprintSpeed : WalkSpeed);
+	if (bFlying)
+	{
+		Goal = bSprintHeld ? 9000.f : 3500.f;
+		Mv->MaxFlySpeed = Goal;
+	}
+	Mv->MaxWalkSpeed = FMath::FInterpTo(Mv->MaxWalkSpeed, Goal, Dt, 6.f);
+	// FOV kick when sprinting
+	TargetFov = bWantSprint && Mv->Velocity.Size2D() > WalkSpeed + 50.f ? 100.f : 90.f;
+	Cam->SetFieldOfView(FMath::FInterpTo(Cam->FieldOfView, TargetFov, Dt, 5.f));
+	// airborne + jump held near a ledge -> grab it (lets you "jump walls")
+	if (!bFlying && Mv->IsFalling() && bJumpHeld && MantleCooldown <= 0.f)
+	{
+		TryMantle();
+	}
+}
+
+// ------------------------------------------------------------------ console helpers
+
+void APWRCharacter::PWRTp(float X, float Y, float Z)
+{
+	// Blender metres -> UE cm (x, -y, z)
+	SetActorLocation(FVector(X * 100.f, -Y * 100.f, Z * 100.f + 100.f), false, nullptr, ETeleportType::TeleportPhysics);
+	GetCharacterMovement()->Velocity = FVector::ZeroVector;
+}
+
+void APWRCharacter::PWRTpv(float X, float Y, float Z, float Yaw, float Pitch)
+{
+	UE_LOG(LogPWRChar, Display, TEXT("PWRTpv %.1f %.1f %.1f yaw %.0f pitch %.0f (from %s)"), X, Y, Z, Yaw, Pitch, *GetActorLocation().ToString());
+	PWRTp(X, Y, Z);
+	PWRLook(Yaw, Pitch);
+}
+
+void APWRCharacter::PWRLook(float Yaw, float Pitch)
+{
+	if (Controller)
+	{
+		Controller->SetControlRotation(FRotator(Pitch, Yaw, 0));
+	}
+	SetActorRotation(FRotator(0, Yaw, 0));
+}
+
+void APWRCharacter::PWRGo(const FString& Place)
+{
+	struct FP { const TCHAR* N; float X, Y, Z, Yaw; };
+	static const FP Places[] = {
+		{TEXT("gate"), -258.f, -40.f, 10.f, 0.f},
+		{TEXT("control"), -60.f, 0.f, 12.f, 0.f},
+		{TEXT("cont1"), -50.f, 80.f, 11.f, 0.f},
+		{TEXT("cont2"), -50.f, -80.f, 11.f, 0.f},
+		{TEXT("turb1"), 70.f, 80.f, 11.f, 0.f},
+		{TEXT("turb2"), 70.f, -80.f, 11.f, 0.f},
+		{TEXT("fuel1"), 10.f, 124.f, 11.f, 0.f},
+		{TEXT("fuel2"), 10.f, -124.f, 11.f, 0.f},
+		{TEXT("switchyard"), 70.f, 175.f, 11.f, 0.f},
+		{TEXT("beach"), 290.f, 0.f, 4.f, 180.f},
+		{TEXT("aerial"), -200.f, -150.f, 80.f, 40.f},
+	};
+	for (const FP& P : Places)
+	{
+		if (Place.Equals(P.N, ESearchCase::IgnoreCase))
+		{
+			SetActorLocation(FVector(P.X * 100.f, -P.Y * 100.f, P.Z * 100.f + 100.f), false, nullptr, ETeleportType::TeleportPhysics);
+			PWRLook(P.Yaw, 0.f);
+			if (GEngine)
+			{
+				GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Green, FString::Printf(TEXT("Teleported to %s"), *Place));
+			}
+			return;
+		}
+	}
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, TEXT("Unknown place. Try: gate control cont1 cont2 turb1 turb2 fuel1 fuel2 switchyard beach aerial"));
+	}
+}
+
+void APWRCharacter::PWRCam(int32 First)
+{
+	SetFirstPerson(First != 0);
+}
+
+static APWRWeather* FindWeather(UWorld* W)
+{
+	for (TActorIterator<APWRWeather> It(W); It; ++It)
+	{
+		return *It;
+	}
+	return nullptr;
+}
+
+void APWRCharacter::PWRTime(float Hours)
+{
+	if (APWRWeather* W = FindWeather(GetWorld()))
+	{
+		W->TimeOfDay = FMath::Fmod(FMath::Max(0.f, Hours), 24.f);
+	}
+}
+
+void APWRCharacter::PWRTimeSpeed(float MinutesPerSecond)
+{
+	if (APWRWeather* W = FindWeather(GetWorld()))
+	{
+		W->TimeSpeed = MinutesPerSecond;
+	}
+}
+
+void APWRCharacter::PWRWeather(const FString& Preset)
+{
+	if (APWRWeather* W = FindWeather(GetWorld()))
+	{
+		W->SetPreset(Preset);
+	}
+}
+
+void APWRCharacter::PWRWeatherNow(const FString& Preset)
+{
+	if (APWRWeather* W = FindWeather(GetWorld()))
+	{
+		W->SetPreset(Preset);
+		W->SnapWeather();
+	}
+}
+
+void APWRCharacter::PWRFly()
+{
+	bFlying = !bFlying;
+	GetCharacterMovement()->SetMovementMode(bFlying ? MOVE_Flying : MOVE_Falling);
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Yellow, bFlying ? TEXT("Fly ON (Shift = fast)") : TEXT("Fly OFF"));
+	}
+}
+
+void APWRCharacter::PWRPos()
+{
+	const FVector L = GetActorLocation();
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 8.f, FColor::Cyan, FString::Printf(TEXT("Blender m: x=%.1f y=%.1f z=%.1f"), L.X / 100.f, -L.Y / 100.f, L.Z / 100.f));
+	}
+}

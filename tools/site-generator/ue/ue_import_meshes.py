@@ -77,13 +77,27 @@ try:
             elif bs:
                 bs.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_DEFAULT)
             # nanite
-            if f["nanite"]:
+            if f["nanite"] and os.environ.get("PWR_NANITE") == "1":
                 try:
                     ns = mesh.get_editor_property("nanite_settings")
                     ns.enabled = True
+                    # GPUs without Nanite support (integrated / older) render the fallback mesh: keep it full-detail
+                    for k, v in (("fallback_target", unreal.NaniteFallbackTarget.PERCENT_TRIANGLES),
+                                 ("fallback_percent_triangles", 1.0), ("fallback_relative_error", 0.0)):
+                        try:
+                            ns.set_editor_property(k, v)
+                        except Exception as e2:
+                            log("  nanite prop", k, str(e2)[:60])
                     mesh.set_editor_property("nanite_settings", ns)
                 except Exception as e:
                     log("  nanite fail", e)
+            else:
+                try:
+                    ns = mesh.get_editor_property("nanite_settings")
+                    ns.enabled = False
+                    mesh.set_editor_property("nanite_settings", ns)
+                except Exception as e:
+                    log("  nanite off fail", e)
             try:
                 mesh.set_editor_property("max_lumen_mesh_cards", 32)
             except Exception as e:

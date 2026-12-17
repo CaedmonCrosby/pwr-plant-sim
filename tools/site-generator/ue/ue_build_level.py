@@ -35,8 +35,10 @@ def load(name):
 
 try:
     lel = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
-    lel.new_level("/Game/PWRSite/PWRSite")
-    log("new level ok")
+    ok = lel.new_level("/Game/PWRSite/PWRSite")
+    log("new level", ok)
+    if not ok:
+        raise RuntimeError("could not create /Game/PWRSite/PWRSite; aborting so no other map is modified")
 
     # ---------- static chunks ----------
     for f in man["files"]:
@@ -187,6 +189,27 @@ try:
     ov("film_grain_intensity", 0.05)
     ov("scene_fringe_intensity", 0.3)
     pp.set_editor_property("settings", s)
+
+    # ---------- game mode (C++ character: third person, sprint, climb) + workers ----------
+    try:
+        ws = unreal.EditorLevelLibrary.get_editor_world().get_world_settings()
+        ws.set_editor_property("default_game_mode", unreal.PWRGameMode)
+        log("game mode override set")
+    except Exception as e:
+        log("game mode fail", e)
+    try:
+        exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ue_npcs.py")).read())
+    except Exception:
+        log("NPC EXC", traceback.format_exc())
+
+    # ---------- dynamic weather / time of day ----------
+    try:
+        wx = spawn(unreal.PWRWeather, V(0, 0, 0), label="Weather", folder="Sky")
+        wx.set_editor_property("time_of_day", 10.5)
+        wx.set_editor_property("overcast", 0.15)
+        log("weather spawned")
+    except Exception:
+        log("WEATHER EXC", traceback.format_exc())
 
     # ---------- player start ----------
     sp = man["spawn"]

@@ -151,6 +151,7 @@ def new_mat(name):
         eal.delete_asset(full)
     mm = at.create_asset(name, MPATH, unreal.Material, unreal.MaterialFactoryNew())
     mm.set_editor_property("used_with_instanced_static_meshes", True)
+    mm.set_editor_property("used_with_skeletal_mesh", True)  # NPC uniforms are skeletal
     return mm
 
 

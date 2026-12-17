@@ -3,6 +3,14 @@
 	"EngineAssociation": "5.8",
 	"Category": "",
 	"Description": "",
+	"Modules": [
+		{
+			"Name": "PWRControlRoom",
+			"Type": "Runtime",
+			"LoadingPhase": "Default",
+			"AdditionalDependencies": [ "Engine", "AIModule", "UMG" ]
+		}
+	],
 	"Plugins": [
 		{
 			"Name": "DatasmithImporter",
