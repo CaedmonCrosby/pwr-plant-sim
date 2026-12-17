@@ -118,7 +118,12 @@ try:
     cube = unreal.load_asset("/Engine/BasicShapes/Cube")
     SEA_Z = float(man["frame"].get("sea_level", 0.9))
     # Plane is 100 uu square -> scale = size_in_metres (1 m = 100 uu).  Terrain tiles cover x -2200..900, y +-2400.
-    for nm, cx, cy, sx, sy in (("OceanNear", 450, 0, 900, 4800), ("OceanFar", 30900, 0, 60000, 120000)):
+    # one giant plane is dropped from Lumen (rendered dark), so the far sea is tiled in 8 km squares out to ~40 km
+    sea_tiles = [("OceanNear", 450, 0, 900, 4800)]
+    for i_ in range(5):
+        for j_ in range(-3, 4):
+            sea_tiles.append(("OceanFar_%d_%d" % (i_, j_ + 3), 4900 + 8000 * i_, 8000 * j_, 8000, 8000))
+    for nm, cx, cy, sx, sy in sea_tiles:
         ow = spawn(unreal.StaticMeshActor, V(cx, cy, SEA_Z), label=nm, folder="Env")
         ow.static_mesh_component.set_static_mesh(plane)
         ow.static_mesh_component.set_material(0, unreal.load_asset(MATS + "MI_sea") or unreal.load_asset(MATS + "MI_sea"))
