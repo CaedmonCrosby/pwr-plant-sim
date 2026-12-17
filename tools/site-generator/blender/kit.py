@@ -204,7 +204,7 @@ def wall_stripe(mb, x0, y0, x1, y1, z, h, mat):
 
 
 # ----------------------------------------------------------------- equipment
-def pump_h(mb, x, y, z, rot=0.0, scale=1.0, body='steel_paint_blue', motor='steel_paint_green', L=2.6):
+def pump_h(mb, x, y, z, rot=0.0, scale=1.0, body='steel', motor='steel_dark', L=2.6):
     s = scale
     c, sn = math.cos(rot), math.sin(rot)
     P = lambda dx, dy: (x + dx * c - dy * sn, y + dx * sn + dy * c)
@@ -221,7 +221,7 @@ def pump_h(mb, x, y, z, rot=0.0, scale=1.0, body='steel_paint_blue', motor='stee
     tube(mb, [(a[0], a[1], z + 0.6 * s), (p2[0], p2[1], z + 0.6 * s)], 0.16 * s, 8, 'steel')
 
 
-def tank_v(mb, x, y, z, r, h, mat='steel_paint_green', dome_top=True, seg=20, ladder=True, base=True):
+def tank_v(mb, x, y, z, r, h, mat='steel', dome_top=True, seg=20, ladder=True, base=True):
     if base:
         cyl(mb, x, y, z, r + 0.3, 0.3, seg, 'concrete', cap_top=True)
         z += 0.3
@@ -235,7 +235,7 @@ def tank_v(mb, x, y, z, r, h, mat='steel_paint_green', dome_top=True, seg=20, la
         strut(mb, (x + r + 0.08, y + 0.3, z), (x + r + 0.08, y + 0.3, z + h), 0.04, 'steel')
 
 
-def tank_h(mb, x, y, z, r, L, rot=0.0, mat='steel_paint_green'):
+def tank_h(mb, x, y, z, r, L, rot=0.0, mat='steel'):
     c, s = math.cos(rot), math.sin(rot)
     a = (x - c * L / 2, y - s * L / 2, z + r)
     b = (x + c * L / 2, y + s * L / 2, z + r)
@@ -272,7 +272,7 @@ def cable_tray(mb, x0, y0, x1, y1, z, w=0.6):
     box(mb, (x0 + x1) / 2, (y0 + y1) / 2, z + 0.04, d, w * 0.85, 0.1, 'cable', rot=math.atan2(y1 - y0, x1 - x0))
 
 
-def cabinet_row(mb, x, y, z, n, rot=0.0, w=0.9, d=0.9, h=2.2, mat='steel_paint_green', screens=False):
+def cabinet_row(mb, x, y, z, n, rot=0.0, w=0.9, d=0.9, h=2.2, mat='steel_dark', screens=False):
     c, s = math.cos(rot), math.sin(rot)
     for i in range(n):
         px, py = x + c * w * i, y + s * w * i

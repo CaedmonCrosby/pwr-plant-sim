@@ -62,6 +62,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") float Grip = 1.15f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") float HitSpeedForRagdoll = 350.f; // cm/s
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") FString Kind = TEXT("sedan");
+	/** Persisted so BeginPlay can rebuild wheel meshes (editor-created comps often don't serialize). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") TObjectPtr<UStaticMesh> WheelMeshAsset;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") float WheelFrontX = 140.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") float WheelRearX = -140.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") float WheelTrackY = 77.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") float WheelRadiusCm = 34.f;
 
 	/** Closed AI path in UE cm. Empty = parked (player can still drive). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|AI") TArray<FVector> AIPath;

@@ -283,13 +283,13 @@ def turbine_set(mb, x, cy, zc, rng, mirror=1):
         # bearing pedestals & couplings
         tube(mb, [(xx + 8.2, cy, zc), (xx + 10.5, cy, zc)], 0.55, 12, 'steel')
         xx += 10.5
-    # generator
-    tube(mb, [(xx, cy, zc), (xx + 13.0, cy, zc)], 2.35, 28, 'steel_paint_blue')
+    # generator — industrial grey steel body (not toy blue)
+    tube(mb, [(xx, cy, zc), (xx + 13.0, cy, zc)], 2.35, 28, 'steel')
     for k in range(5):
         tube(mb, [(xx + 1.2 + k * 2.6, cy, zc), (xx + 1.4 + k * 2.6, cy, zc)], 2.5, 24, 'steel_dark')
     box(mb, xx + 6.5, cy, zc + 2.3, 11.0, 2.4, 0.8, 'steel_dark')   # terminal box
     # exciter
-    tube(mb, [(xx + 13.0, cy, zc), (xx + 17.0, cy, zc)], 1.3, 18, 'steel_paint_green')
+    tube(mb, [(xx + 13.0, cy, zc), (xx + 17.0, cy, zc)], 1.3, 18, 'steel_dark')
     return lp, xx + 17.0
 
 
@@ -342,12 +342,12 @@ def build_turbine(mb, cx, cy, rng, mirror=1, steam=True):
     lp, xend = turbine_set(mb, tx, cy, zc + 0.5, rng, mirror)
     # condensers under LP turbines
     for lx in lp:
-        box2(mb, lx - 6.0, cy - 5.2, lx + 6.0, cy + 5.2, Z + 1.0, Z + 8.0, 'steel_paint_blue')
+        box2(mb, lx - 6.0, cy - 5.2, lx + 6.0, cy + 5.2, Z + 1.0, Z + 8.0, 'steel')
         for k in range(8):
             tube(mb, [(lx - 6.0, cy - 4.2 + k * 1.2, Z + 3.0), (lx - 8.0, cy - 4.2 + k * 1.2, Z + 3.0)], 0.9, 12, 'steel_dark') if False else None
-        # CW pipes (big)
-        tube(mb, [(lx - 5.0, cy - 5.2, Z + 2.5), (lx - 5.0, cy - 12.0, Z + 2.5), (lx - 5.0, cy - 17.0, Z + 1.8)], 1.1, 16, 'steel_paint_green')
-        tube(mb, [(lx + 5.0, cy + 5.2, Z + 2.5), (lx + 5.0, cy + 12.0, Z + 2.5), (lx + 5.0, cy + 17.0, Z + 1.8)], 1.1, 16, 'steel_paint_green')
+        # CW pipes (big) — shop steel, not toy paint
+        tube(mb, [(lx - 5.0, cy - 5.2, Z + 2.5), (lx - 5.0, cy - 12.0, Z + 2.5), (lx - 5.0, cy - 17.0, Z + 1.8)], 1.1, 16, 'steel_dark')
+        tube(mb, [(lx + 5.0, cy + 5.2, Z + 2.5), (lx + 5.0, cy + 12.0, Z + 2.5), (lx + 5.0, cy + 17.0, Z + 1.8)], 1.1, 16, 'steel_dark')
         # water boxes
         box2(mb, lx - 6.5, cy - 5.2, lx - 6.0, cy + 5.2, Z + 1.0, Z + 8.0, 'steel_dark')
         box2(mb, lx + 6.0, cy - 5.2, lx + 6.5, cy + 5.2, Z + 1.0, Z + 8.0, 'steel_dark')
@@ -360,16 +360,16 @@ def build_turbine(mb, cx, cy, rng, mirror=1, steam=True):
             tube(mb, [(lx, cy + sy_ * 0.95, zc + 2.4), (lx, cy + 2.0 * (1 if sy_ > 0 else -1), zc + 3.2), (lx, cy + 1.5 * (1 if sy_ > 0 else -1), zc + 1.5)], 0.7, 12, 'steel_insulation')
     # feedwater heaters, deaerator + storage tank on the south deck
     for k in range(4):
-        tank_h(mb, x1 - 18.0 - k * 9.0, y0 + 7.0, Z + dz, 1.1, 8.0, 0.0, 'steel_paint_blue')
-        tank_h(mb, x1 - 18.0 - k * 9.0, y1 - 7.0, Z + dz, 1.1, 8.0, 0.0, 'steel_paint_blue')
+        tank_h(mb, x1 - 18.0 - k * 9.0, y0 + 7.0, Z + dz, 1.1, 8.0, 0.0, 'steel')
+        tank_h(mb, x1 - 18.0 - k * 9.0, y1 - 7.0, Z + dz, 1.1, 8.0, 0.0, 'steel')
     tank_h(mb, mx0 + 8.0, y0 + 5.0, Z + dz + 0.2, 1.8, 18.0, 0.0, 'steel')
     # feed pumps (turbine driven x2) + condensate pumps on ground
     for k in range(2):
         yy = cy + (-1 if k == 0 else 1) * 14.0
         tube(mb, [(x0 + 22.0, yy, Z + 1.3), (x0 + 28.0, yy, Z + 1.3)], 1.1, 16, 'steel_insulation')
-        pump_h(mb, x0 + 31.0, yy, Z + 0.2, 0.0, 1.5, 'steel_paint_blue', 'steel_paint_green')
+        pump_h(mb, x0 + 31.0, yy, Z + 0.2, 0.0, 1.5, 'steel', 'steel_dark')
     for k in range(3):
-        cyl(mb, x1 - 12.0, cy + (k - 1) * 6.0, Z, 0.9, 5.0, 12, 'steel_paint_blue')
+        cyl(mb, x1 - 12.0, cy + (k - 1) * 6.0, Z, 0.9, 5.0, 12, 'steel')
         cyl(mb, x1 - 12.0, cy + (k - 1) * 6.0, Z + 5.0, 0.5, 1.0, 10, 'steel_dark')
     # main steam piping from west wall to HP turbine (4 lines @ deck) + valves
     for k in range(4 if steam else 0):
@@ -381,8 +381,8 @@ def build_turbine(mb, cx, cy, rng, mirror=1, steam=True):
     straight_stairs(mb, x1 - 25.0, y1 - 3.0, Z, Z + dz, 2.0, math.pi)
     hx0, hx1, hy0, hy1 = cx + hole[0], cx + hole[2], cy + hole[1], cy + hole[3]
     rail_line(mb, [(hx0, hy0), (hx1, hy0), (hx1, hy1), (hx0, hy1)], Z + dz, closed=True)
-    # bridge crane (250t) at +26
-    crane_bridge(mb, x0 + 1.5, x1 - 1.5, y0 + 2.0, y1 - 2.0, Z + 25.0, span_mat='paint_yellow')
+    # bridge crane (250t) at +26 — muted industrial yellow, not toy
+    crane_bridge(mb, x0 + 1.5, x1 - 1.5, y0 + 2.0, y1 - 2.0, Z + 25.0, span_mat='steel_galv')
     # lighting
     ceiling_lights(mb, x0 + 4.0, y0 + 4.0, x1 - 4.0, y1 - 4.0, Z + dz + 11.0, 12, 4, strip=False, i=9000.0, r=2400.0, every=2)
     ceiling_lights(mb, x0 + 4.0, y0 + 4.0, x1 - 4.0, y1 - 4.0, Z + 11.5, 10, 4, strip=True, i=2500.0, r=1100.0, every=3)
@@ -399,15 +399,15 @@ def build_diesel(mb, cx, cy, rng):
     for k in range(2):
         xx = cx - 7.0 + k * 11.0
         box(mb, xx, cy, Z, 7.0, 2.6, 0.8, 'concrete')
-        tube(mb, [(xx - 2.5, cy, Z + 2.0), (xx + 1.0, cy, Z + 2.0)], 1.0, 16, 'steel_paint_green')
+        tube(mb, [(xx - 2.5, cy, Z + 2.0), (xx + 1.0, cy, Z + 2.0)], 1.0, 16, 'steel')
         for q in range(8):
             box(mb, xx - 2.3 + q * 0.6, cy, Z + 3.0, 0.25, 1.8, 0.8, 'steel_dark')
-        tube(mb, [(xx + 1.0, cy, Z + 2.0), (xx + 3.4, cy, Z + 2.0)], 1.35, 20, 'steel_paint_blue')
+        tube(mb, [(xx + 1.0, cy, Z + 2.0), (xx + 3.4, cy, Z + 2.0)], 1.35, 20, 'steel_dark')
         for q in range(4):
             tube(mb, [(xx - 2.0 + q * 0.7, cy + 1.0, Z + 3.4), (xx - 2.0 + q * 0.7, cy + 1.0, Z + 5.0), (xx - 2.0 + q * 0.7, cy + 4.0, Z + 5.0)], 0.12, 6, 'steel')
         tube(mb, [(xx + 0.5, cy - 1.2, Z + 3.0), (xx + 0.5, cy - 4.5, Z + 3.0), (xx + 0.5, cy - 4.5, Z + H + 4.5)], 0.45, 12, 'steel_dark')   # exhaust stack through roof
     # day tanks, air start, switchgear
-    tank_v(mb, cx + 10.5, cy + 3.5, Z, 0.8, 2.5, 'steel_paint_green', base=False, ladder=False)
+    tank_v(mb, cx + 10.5, cy + 3.5, Z, 0.8, 2.5, 'steel', base=False, ladder=False)
     cabinet_row(mb, cx + 9.0, cy - 5.5, Z, 4, 0.0, 0.9, 0.8, 2.2)
     ceiling_lights(mb, cx - 13.0, cy - 5.0, cx + 13.0, cy + 5.0, Z + H - 0.1, 5, 2, i=2500.0, r=1000.0, every=2)
 
@@ -430,8 +430,8 @@ def build_intake(mb, cx_pump=252.0, cy_c=116.0, dx=0.0):
     # pump motors (vertical) inside house
     for k in range(4):
         xx = px0 + 5.0 + k * 7.5
-        cyl(mb, xx, cy_c, Z + 0.2, 1.1, 3.4, 16, 'steel_paint_blue', cap_top=True)
-        cyl(mb, xx, cy_c, Z + 3.6, 0.7, 1.4, 12, 'steel_paint_blue', cap_top=True)
+        cyl(mb, xx, cy_c, Z + 0.2, 1.1, 3.4, 16, 'steel', cap_top=True)
+        cyl(mb, xx, cy_c, Z + 3.6, 0.7, 1.4, 12, 'steel_dark', cap_top=True)
         cyl(mb, xx, cy_c, Z + 2.0, 1.5, 0.3, 16, 'steel_dark')
         tube(mb, [(xx, cy_c, Z + 0.2), (xx, cy_c - 7.0, Z + 0.2), (xx, cy_c - 7.0, Z - 4.0)], 0.7, 12, 'steel_dark') if False else None
     # gantry crane over screens + railings

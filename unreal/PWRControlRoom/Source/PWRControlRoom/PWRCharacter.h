@@ -9,6 +9,7 @@ class USpringArmComponent;
 class UCameraComponent;
 class UInputMappingContext;
 class UInputAction;
+class UStaticMeshComponent;
 struct FInputActionValue;
 
 /** Applies the shared mannequin mesh + animation blueprint to a character (player and NPCs). */
@@ -89,6 +90,10 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<USpringArmComponent> Boom;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UCameraComponent> Cam;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> Hat;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> Hair;
+
+	void ApplyPlayerLook();
 
 	UPROPERTY() TObjectPtr<UInputMappingContext> IMC;
 	UPROPERTY() TObjectPtr<UInputAction> IA_Move;

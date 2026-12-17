@@ -324,6 +324,14 @@ try:
             ty = float(info.get("track", 1.55)) * 50.0
             rr = float(info.get("R", 0.34)) * 100.0
             a.configure_wheels(fx, rx, ty, rr, wheel)
+            try:
+                a.set_editor_property("wheel_mesh_asset", wheel)
+                a.set_editor_property("wheel_front_x", fx)
+                a.set_editor_property("wheel_rear_x", rx)
+                a.set_editor_property("wheel_track_y", ty)
+                a.set_editor_property("wheel_radius_cm", rr)
+            except Exception:
+                pass
             # every 4th parked car becomes an AI driver on the plant loop
             if route_pts and i % 4 == 0:
                 a.set_editor_property("ai_path", route_pts)

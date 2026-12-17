@@ -6,6 +6,9 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -93,12 +96,64 @@ APWRCharacter::APWRCharacter()
 	Cam->SetupAttachment(Boom, USpringArmComponent::SocketName);
 	Cam->bUsePawnControlRotation = false;
 	Cam->FieldOfView = 90.f;
+
+	Hat = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Hat"));
+	Hat->SetupAttachment(GetMesh());
+	Hat->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Hair = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Hair"));
+	Hair->SetupAttachment(GetMesh());
+	Hair->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+}
+
+void APWRCharacter::ApplyPlayerLook()
+{
+	auto LoadMI = [](const TCHAR* Name) -> UMaterialInterface*
+	{
+		return LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("/Game/PWRSite/Materials/%s.%s"), Name, Name));
+	};
+	auto LoadMesh = [](const TCHAR* Name) -> UStaticMesh*
+	{
+		return LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/PWRSite/Meshes/%s.%s"), Name, Name));
+	};
+	USkeletalMeshComponent* M = GetMesh();
+	UMaterialInterface* Skin = LoadMI(TEXT("MI_skin_med"));
+	UMaterialInterface* Cloth = LoadMI(TEXT("MI_cloth_khaki"));
+	if (M && Skin)
+	{
+		const int32 N = M->GetNumMaterials();
+		for (int32 i = 0; i < N; ++i)
+		{
+			M->SetMaterial(i, (i == 0) ? Skin : (Cloth ? Cloth : Skin));
+		}
+	}
+	// mesh is rotated -90 yaw and offset -96 Z; place hat/hair at head height in mesh space
+	if (Hat)
+	{
+		if (UStaticMesh* HM = LoadMesh(TEXT("hardhat_white")))
+		{
+			Hat->SetStaticMesh(HM);
+			Hat->SetRelativeLocation(FVector(-8.f, 0.f, 168.f));
+			Hat->SetRelativeRotation(FRotator(0, 90.f, 0));
+			Hat->SetRelativeScale3D(FVector(1.2f));
+		}
+	}
+	if (Hair)
+	{
+		if (UStaticMesh* Hs = LoadMesh(TEXT("hair_short_brown")))
+		{
+			Hair->SetStaticMesh(Hs);
+			Hair->SetRelativeLocation(FVector(-4.f, 0.f, 162.f));
+			Hair->SetRelativeRotation(FRotator(0, 90.f, 0));
+			Hair->SetRelativeScale3D(FVector(1.1f));
+		}
+	}
 }
 
 void APWRCharacter::PostInitializeComponents()
 {
 	Super::PostInitializeComponents();
 	PWRApplyMannequin(this, true);
+	ApplyPlayerLook();
 }
 
 void APWRCharacter::BeginPlay()
@@ -106,6 +161,7 @@ void APWRCharacter::BeginPlay()
 	Super::BeginPlay();
 	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
 	GetCharacterMovement()->JumpZVelocity = JumpVelocity;
+	ApplyPlayerLook();
 	SetFirstPerson(false);
 }
 
@@ -331,9 +387,13 @@ void APWRCharacter::OnInteract()
 			Best = *It;
 		}
 	}
-	if (Best && GEngine)
+	if (Best)
 	{
-		GEngine->AddOnScreenDebugMessage(-1, 6.f, FColor::White, Best->GetSpeech());
+		const FString Line = Best->TalkToPlayer(this);
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 7.f, FColor::White, Line);
+		}
 	}
 }
 

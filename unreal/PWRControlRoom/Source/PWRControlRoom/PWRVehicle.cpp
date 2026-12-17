@@ -58,6 +58,10 @@ APWRVehicle::APWRVehicle()
 void APWRVehicle::BeginPlay()
 {
 	Super::BeginPlay();
+	if (Wheels.Num() == 0 && WheelMeshAsset)
+	{
+		ConfigureWheels(WheelFrontX, WheelRearX, WheelTrackY, WheelRadiusCm, WheelMeshAsset);
+	}
 	HitBox->OnComponentBeginOverlap.AddDynamic(this, &APWRVehicle::OnHitBoxOverlap);
 	if (AIPath.Num() >= 2)
 	{
@@ -74,7 +78,23 @@ void APWRVehicle::BeginPlay()
 
 void APWRVehicle::ConfigureWheels(float FrontX, float RearX, float TrackY, float RadiusCm, UStaticMesh* WheelMesh)
 {
+	WheelFrontX = FrontX;
+	WheelRearX = RearX;
+	WheelTrackY = TrackY;
+	WheelRadiusCm = RadiusCm;
+	WheelMeshAsset = WheelMesh;
+	for (FPWRWheel& Old : Wheels)
+	{
+		if (Old.Mesh)
+		{
+			Old.Mesh->DestroyComponent();
+		}
+	}
 	Wheels.Reset();
+	if (!WheelMesh)
+	{
+		return;
+	}
 	const FVector Offs[4] = {
 		FVector(FrontX, TrackY, RadiusCm), FVector(FrontX, -TrackY, RadiusCm),
 		FVector(RearX, TrackY, RadiusCm), FVector(RearX, -TrackY, RadiusCm),

@@ -89,7 +89,7 @@ def partition(mb, x0, y0, x1, y1, z, h, t, mat, doors=(), ceil=False):
         box(mb, x0 + c * m, y0 + s * m, z, L - cur, t, h, mat, rot=ang)
 
 
-def pipe_rack_run(mb, x0, y0, x1, y1, z, n=3, spacing=0.9, r=0.18, mats=('steel', 'paint_yellow', 'steel_paint_green')):
+def pipe_rack_run(mb, x0, y0, x1, y1, z, n=3, spacing=0.9, r=0.18, mats=('steel', 'steel_insulation', 'steel_dark')):
     ang = math.atan2(y1 - y0, x1 - x0)
     nx, ny = -math.sin(ang), math.cos(ang)
     for k in range(n):
@@ -113,34 +113,34 @@ def fill_room(mb, kind, x0, y0, x1, y1, z, H, rng):
         n = max(1, int((w - 2) // 4.2))
         for i in range(n):
             px = x0 + 1.5 + i * (w - 3) / max(1, n)
-            pump_h(mb, px, cym - d * 0.15, z, 0.0, 1.0, rng.choice(['steel_paint_blue', 'steel_paint_green']))
-            pump_h(mb, px, cym + d * 0.2, z, math.pi, 1.0, 'steel_paint_blue', 'steel_paint_green')
+            pump_h(mb, px, cym - d * 0.15, z, 0.0, 1.0, 'steel')
+            pump_h(mb, px, cym + d * 0.2, z, math.pi, 1.0, 'steel_dark', 'steel')
         # headers
         for (yy, r) in ((cym - d * 0.38, 0.22), (cym + d * 0.38, 0.3)):
-            tube(mb, [(x0 + 0.5, yy, z + 2.4), (x1 - 0.5, yy, z + 2.4)], r, 10, 'steel')
+            tube(mb, [(x0 + 0.5, yy, z + 2.4), (x1 - 0.5, yy, z + 2.4)], r, 10, 'steel_insulation')
             for i in range(n):
-                valve(mb, x0 + 1.5 + i * (w - 3) / max(1, n), yy, z + 2.65)
+                valve(mb, x0 + 1.5 + i * (w - 3) / max(1, n), yy, z + 2.65, 'steel_dark')
         cable_tray(mb, x0 + 0.4, y0 + 0.5, x1 - 0.4, y0 + 0.5, z + H - 1.2)
     elif kind == 'tanks':
         n = max(1, int(min(w, d) // 4.5)) if min(w, d) > 4.5 else 1
         r = min(1.6, min(w, d) / 3.2)
         for i in range(max(1, int(w // (2 * r + 1.2)))):
-            tank_v(mb, x0 + r + 0.8 + i * (2 * r + 1.2), cym, z, r, min(H - 2.5, 6.0), rng.choice(['steel_paint_green', 'steel']), base=False, ladder=False)
+            tank_v(mb, x0 + r + 0.8 + i * (2 * r + 1.2), cym, z, r, min(H - 2.5, 6.0), 'steel', base=False, ladder=False)
         pipe_rack_run(mb, x0 + 0.6, y0 + 0.8, x1 - 0.6, y0 + 0.8, z + H - 1.5, 2)
     elif kind == 'hx':
         n = max(1, int(d // 3.2))
         for i in range(n):
             yy = y0 + 1.6 + i * (d - 2.0) / max(1, n)
-            tank_h(mb, cxm, yy, z + 0.5, 0.85, min(w - 2, 9.0), 0.0, 'steel_paint_blue')
-            box(mb, cxm - min(w - 2, 9.0) / 2 - 0.4, yy, z + 0.5, 0.8, 1.9, 1.9, 'steel_paint_blue')
-            valve(mb, cxm, yy, z + 2.4)
+            tank_h(mb, cxm, yy, z + 0.5, 0.85, min(w - 2, 9.0), 0.0, 'steel')
+            box(mb, cxm - min(w - 2, 9.0) / 2 - 0.4, yy, z + 0.5, 0.8, 1.9, 1.9, 'steel_dark')
+            valve(mb, cxm, yy, z + 2.4, 'steel')
         pipe_rack_run(mb, x0 + 0.5, y1 - 0.7, x1 - 0.5, y1 - 0.7, z + H - 1.4, 3)
     elif kind == 'elec':
         rows = max(1, int((d - 2.0) // 3.2))
         for r_ in range(rows):
             yy = y0 + 1.2 + r_ * (d - 2.0) / rows
             n = max(1, int((w - 2.0) // 0.9))
-            cabinet_row(mb, x0 + 1.0, yy, z, min(n, 16), 0.0, 0.9, 1.0, 2.3, rng.choice(['steel_paint_green', 'steel_paint_blue', 'steel']), screens=(r_ % 2 == 0))
+            cabinet_row(mb, x0 + 1.0, yy, z, min(n, 16), 0.0, 0.9, 1.0, 2.3, rng.choice(['steel', 'steel_dark', 'steel_paint_green']), screens=(r_ % 2 == 0))
         cable_tray(mb, x0 + 0.5, cym, x1 - 0.5, cym, z + H - 1.0, 0.9)
         for k in range(int(w // 4)):
             cable_tray(mb, x0 + 1.5 + k * 4, y0 + 0.5, x0 + 1.5 + k * 4, y1 - 0.5, z + H - 0.8, 0.45)
@@ -155,7 +155,7 @@ def fill_room(mb, kind, x0, y0, x1, y1, z, H, rng):
         n = max(1, int(w // 5.5))
         for i in range(n):
             px = x0 + 2.5 + i * (w - 3) / max(1, n)
-            box(mb, px, cym, z, 4.0, min(d - 2.0, 3.0), 2.8, 'steel_paint_blue')
+            box(mb, px, cym, z, 4.0, min(d - 2.0, 3.0), 2.8, 'steel')
             cyl(mb, px, cym, z + 2.8, 0.9, 0.3, 14, 'steel_dark')
             duct(mb, px, cym, px, y1 - 0.3, z + H - 1.6, 1.0, 0.8)
         duct(mb, x0 + 0.5, y1 - 0.8, x1 - 0.5, y1 - 0.8, z + H - 1.0, 1.2, 0.8)
@@ -163,16 +163,17 @@ def fill_room(mb, kind, x0, y0, x1, y1, z, H, rng):
         n = max(1, int(w // 1.6))
         for i in range(n):
             xx = x0 + 1.0 + i * 1.6
-            tube(mb, [(xx, y0 + 0.6, z + 0.3), (xx, y0 + 0.6, z + 3.0), (xx, y1 - 0.6, z + 3.0)], 0.12, 8, rng.choice(['steel', 'paint_yellow', 'steel_paint_green']))
-            valve(mb, xx, y0 + 0.6, z + 1.5, rng.choice(['paint_red', 'paint_blue']), 1.2)
-            valve(mb, xx, cym, z + 3.0, 'paint_red', 1.0)
+            # process lines: insulation or bare steel; safety paint only on a few handwheels
+            tube(mb, [(xx, y0 + 0.6, z + 0.3), (xx, y0 + 0.6, z + 3.0), (xx, y1 - 0.6, z + 3.0)], 0.12, 8, rng.choice(['steel', 'steel_insulation', 'steel_dark']))
+            valve(mb, xx, y0 + 0.6, z + 1.5, rng.choice(['steel_dark', 'steel', 'paint_red' if i % 5 == 0 else 'steel_dark']), 1.2)
+            valve(mb, xx, cym, z + 3.0, 'steel_dark', 1.0)
         catwalk(mb, x0 + 0.3, cym - 1.0, x1 - 0.3, cym + 1.0, z + 2.0, 'SN') if False else None
     else:  # storage
         rows = max(1, int((d - 2.0) // 2.2))
         for r_ in range(rows):
             yy = y0 + 1.2 + r_ * 2.2
             for k in range(int((w - 2) // 1.4)):
-                box(mb, x0 + 1.0 + k * 1.4, yy, z, 0.1, 1.0, 2.4, 'steel_paint_blue')
+                box(mb, x0 + 1.0 + k * 1.4, yy, z, 0.1, 1.0, 2.4, 'steel_dark')
             for lv in range(4):
                 box2(mb, x0 + 0.9, yy - 0.5, x0 + 1.0 + (int((w - 2) // 1.4)) * 1.4, yy + 0.5, z + 0.3 + lv * 0.65, z + 0.36 + lv * 0.65, 'steel')
             for k in range(int((w - 2) // 1.4)):

@@ -34,6 +34,8 @@ if not os.environ.get("PWR_NOTEX"):
 siteb.make_props()
 nature.make_props()
 world.make_cars()
+import humans
+humans.make_human_props()
 log("props", len(PROPS))
 
 manifest = dict(files=[], instances={}, lights=[], notes={})
@@ -177,8 +179,15 @@ log("site buildings", len(SB.F))
 # parking lots (north strip) + plant roads
 # visitor / employee lots: one double-stall block each, clear of the rail spur (x = -76) and of the arrival plaza
 world.DRIVABLE = True
-world.parking_lot(ASP, MRK, -68.0, -199.0, -30.0, -181.0, rng, z=Z, fill=0.5, lights=False)
-world.parking_lot(ASP, MRK, 2.0, -199.0, 26.0, -181.0, rng, z=Z, fill=0.4, lights=False)
+world.parking_lot(ASP, MRK, -68.0, -199.0, -30.0, -181.0, rng, z=Z, fill=0.45, lights=False)
+world.parking_lot(ASP, MRK, 2.0, -199.0, 26.0, -181.0, rng, z=Z, fill=0.35, lights=False)
+# cars the player can see immediately: plant road ahead of the plaza (clear of the monument wall at y~-172.5)
+for (cx_, cy_, ca_) in (
+    (-48.0, -167.0, 0.0), (-30.0, -167.0, 0.0), (-12.0, -167.0, 0.0), (8.0, -167.0, 0.0),
+    (-42.0, -162.0, 180.0), (-20.0, -162.0, 180.0), (0.0, -162.0, 180.0), (24.0, -162.0, 180.0),
+    (-58.0, -169.0, 90.0), (-36.0, -169.0, -90.0),
+):
+    world.place_car(cx_, cy_, Z + 0.05, ca_, rng)
 world.DRIVABLE = False
 
 
@@ -313,7 +322,7 @@ if water:
     export_fbx(water, "pwr_water")
 # props
 pobjs = []
-used = set(INST.keys()) | {k for k in PROPS if k.startswith(('car_', 'carb_', 'wheel_'))}
+used = set(INST.keys()) | {k for k in PROPS if k.startswith(('car_', 'carb_', 'wheel_', 'hardhat_', 'hair_', 'boots_'))}
 for name, mbp in PROPS.items():
     if name not in used:
         continue
