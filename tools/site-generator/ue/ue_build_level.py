@@ -1,4 +1,4 @@
-import unreal, os, json, traceback
+import unreal, os, json, traceback, math
 
 PROJ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.makedirs(PROJ + "/tmp", exist_ok=True); os.makedirs(PROJ + "/out", exist_ok=True); os.makedirs(PROJ + "/shots", exist_ok=True)
@@ -118,10 +118,10 @@ try:
     cube = unreal.load_asset("/Engine/BasicShapes/Cube")
     SEA_Z = float(man["frame"].get("sea_level", 0.9))
     # Plane is 100 uu square -> scale = size_in_metres (1 m = 100 uu).  Terrain tiles cover x -2200..900, y +-2400.
-    for nm, cx, cy, sx, sy in (("OceanNear", 450, 0, 900, 4800), ("OceanFar", 4450, 0, 7100, 12000)):
+    for nm, cx, cy, sx, sy in (("OceanNear", 450, 0, 900, 4800), ("OceanFar", 30900, 0, 60000, 120000)):
         ow = spawn(unreal.StaticMeshActor, V(cx, cy, SEA_Z), label=nm, folder="Env")
         ow.static_mesh_component.set_static_mesh(plane)
-        ow.static_mesh_component.set_material(0, unreal.load_asset(MATS + ("MI_sea_deep" if nm == "OceanFar" else "MI_sea")) or unreal.load_asset(MATS + "MI_sea"))
+        ow.static_mesh_component.set_material(0, unreal.load_asset(MATS + "MI_sea") or unreal.load_asset(MATS + "MI_sea"))
         ow.static_mesh_component.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
         ow.static_mesh_component.set_cast_shadow(False)
         ow.set_actor_scale3d(unreal.Vector(sx, sy, 1))
@@ -167,26 +167,55 @@ try:
 
     # night sky dome (stars + Milky Way); APWRWeather fades it in below the horizon sun
     try:
-        if os.environ.get('PWR_DOME', '0') != '1': raise RuntimeError('dome disabled')
-        dome = spawn(unreal.StaticMeshActor, V(0, 0, 0), unreal.Rotator(0, 0, 0), label="StarDome", folder="Sky")
-        dome.tags = [unreal.Name("Stars")]
-        dc = dome.static_mesh_component
-        dc.set_static_mesh(unreal.load_asset("/Engine/BasicShapes/Sphere"))
-        dc.set_material(0, unreal.load_asset(MATS + "M_Stars"))
+        # instanced emissive points on a 3.6 km sphere (a single huge emissive sphere broke Lumen GI and drew slivers)
+        import random as _rnd
+        rs_ = _rnd.Random(5)
+        R_ = 40000.0
+        sdome = spawn(unreal.Actor, V(0, 0, 0), label="StarField", folder="Sky")
+        sdome.tags = [unreal.Name("Stars")]
+        dc = unreal.new_object(unreal.InstancedStaticMeshComponent, sdome, "StarsISM")
+        sdome.set_editor_property("root_component", dc)
+        dc.set_static_mesh(unreal.load_asset("/Engine/BasicShapes/Cube"))
+        dc.set_material(0, unreal.load_asset(MATS + "M_StarPoint"))
         dc.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
         dc.set_cast_shadow(False)
         for pk, pv in (("affect_dynamic_indirect_lighting", False), ("affect_distance_field_lighting", False),
                        ("visible_in_real_time_sky_captures", False), ("visible_in_reflection_captures", False),
                        ("visible_in_ray_tracing", False), ("receives_decals", False), ("cast_contact_shadow", False)):
             try: dc.set_editor_property(pk, pv)
-            except Exception as e: log("dome prop fail", pk, e)
+            except Exception as e: log("star prop fail", pk, e)
         dc.set_mobility(unreal.ComponentMobility.MOVABLE)
-        dome.set_actor_scale3d(unreal.Vector(8000, 8000, 8000))
-        dome.set_actor_hidden_in_game(True)
-        log("star dome ok")
+        nx_, ny_, nz_ = 0.35, -0.25, 0.90
+        nl_ = math.sqrt(nx_ * nx_ + ny_ * ny_ + nz_ * nz_)
+        nx_, ny_, nz_ = nx_ / nl_, ny_ / nl_, nz_ / nl_
+        stars_ = []
+
+        def rdir():
+            z = rs_.uniform(-1.0, 1.0); ph = rs_.uniform(0, 2 * math.pi); r = math.sqrt(1 - z * z)
+            return r * math.cos(ph), r * math.sin(ph), z
+        for _ in range(3000):                      # real stars, mostly faint, a few bright
+            d = rdir()
+            m_ = rs_.random() ** 4
+            stars_.append((d, 2.7 + 4.6 * m_))
+        n_mw = 0
+        while n_mw < 9000:                        # Milky Way: sub-pixel stars concentrated along a great circle
+            d = rdir(); dist = d[0] * nx_ + d[1] * ny_ + d[2] * nz_
+            if rs_.random() < math.exp(-(dist / 0.17) ** 2):
+                stars_.append((d, rs_.uniform(1.4, 2.3))); n_mw += 1
+        tf_ = [unreal.Transform(unreal.Vector(R_ * d[0], R_ * d[1], R_ * d[2]), unreal.Rotator(rs_.uniform(0, 90), rs_.uniform(0, 90), 0), unreal.Vector(s * 0.19, s * 0.19, s * 0.19)) for (d, s) in stars_]
+        dc.add_instances(tf_, False, False)
+        sdome.set_actor_hidden_in_game(True)
+        log("star field ok", len(tf_))
     except Exception:
         log("STAR EXC", traceback.format_exc())
 
+    # Empirically the instanced star field only renders when a plain static mesh also references M_StarPoint
+    # (forces the material to load/compile); keep a tiny cube buried under the plant pad.
+    tc = spawn(unreal.StaticMeshActor, unreal.Vector(0, 0, -300), label="StarShaderWarmup", folder="Sky")
+    tcc = tc.static_mesh_component
+    tcc.set_static_mesh(unreal.load_asset("/Engine/BasicShapes/Cube"))
+    tcc.set_material(0, unreal.load_asset(MATS + "M_StarPoint"))
+    tc.set_actor_scale3d(unreal.Vector(0.3, 0.3, 0.3))
     spawn(unreal.SkyAtmosphere, label="SkyAtmosphere", folder="Sky")
     sk = spawn(unreal.SkyLight, V(0, 0, 100), label="SkyLight", folder="Sky")
     skc = sk.get_component_by_class(unreal.SkyLightComponent)
@@ -206,6 +235,7 @@ try:
     fc = fog.get_component_by_class(unreal.ExponentialHeightFogComponent)
     sp(fc, "fog_density", 0.006)
     sp(fc, "fog_height_falloff", 0.25)
+    sp(fc, "fog_cutoff_distance", 0.0)
     for k in ("enable_volumetric_fog", "volumetric_fog"):
         try: fc.set_editor_property(k, True); log("vfog via", k); break
         except Exception: pass

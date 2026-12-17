@@ -345,6 +345,36 @@ def build_master_water(wn):
     return m
 
 
+def build_master_sea(wn):
+    """Opaque lit sea (translucent/unlit water does not render on the Iris Xe target) with two panning, renormalised normal maps."""
+    m = new_mat("M_Sea")
+    g = G(m)
+    wp = g.n(unreal.MaterialExpressionWorldPosition, -1700, 0)
+    xy = g.mask(wp, -1500, 0, r=True, g=True)
+    t = g.n(unreal.MaterialExpressionTime, -1700, 300)
+    pa = g.n(unreal.MaterialExpressionPanner, -1100, -100, speed_x=0.010, speed_y=0.003)
+    g.c(g.mul(xy, 0.0016, -1300, -100), pa, 'Coordinate'); g.c(t, pa, 'Time')
+    pb = g.n(unreal.MaterialExpressionPanner, -1100, 200, speed_x=-0.006, speed_y=0.009)
+    g.c(g.mul(xy, 0.0049, -1300, 200), pb, 'Coordinate'); g.c(t, pb, 'Time')
+    pc = g.n(unreal.MaterialExpressionPanner, -1100, 500, speed_x=0.004, speed_y=-0.005)
+    g.c(g.mul(xy, 0.0003, -1300, 500), pc, 'Coordinate'); g.c(t, pc, 'Time')
+    n1 = g.tex("N1", wn, -800, -100, pa, normal=True)
+    n2 = g.tex("N2", wn, -800, 200, pb, normal=True)
+    n3 = g.tex("N3", wn, -800, 500, pc, normal=True)
+    avg = g.mul(g.add(g.add(n1, n2, -600, 50), g.mul(n3, 1.0, -600, 300), -450, 100), 0.34, -300, 100)
+    flat = g.n(unreal.MaterialExpressionConstant3Vector, -500, 400, constant=unreal.LinearColor(0, 0, 1, 0))
+    nl = g.lerp(flat, avg, g.scalar("WaveStrength", 2.2, -500, 480), -150, 200)
+    nz = g.n(unreal.MaterialExpressionNormalize, 0, 200)
+    g.c(nl, nz)
+    g.prop(nz, unreal.MaterialProperty.MP_NORMAL)
+    g.prop(g.vec("Color", unreal.LinearColor(0.01, 0.1, 0.17, 1), -300, -300), unreal.MaterialProperty.MP_BASE_COLOR)
+    g.prop(g.scalar("Rough", 0.09, -300, -150), unreal.MaterialProperty.MP_ROUGHNESS)
+    g.prop(g.vec("Emissive", unreal.LinearColor(0, 0, 0, 1), -300, 600), unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+    return m
+
+
 def build_master_pool():
     m = new_mat("M_Pool")
     m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
@@ -369,6 +399,21 @@ def build_master_stars(st):
     t.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
     gain = g.scalar("Gain", 0.0, -600, 250)
     g.prop(g.mul(t, gain, -300, 0), unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+    return m
+
+
+def build_master_starpoint():
+    """Unlit emissive point for the instanced star field. Gain is driven by APWRWeather (0 by day)."""
+    m = new_mat("M_StarPoint")
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("used_with_instanced_static_meshes", True)
+    g = G(m)    # lit (Unlit does not render on this setup); black base, pure emissive
+    g.prop(g.vec("Base", unreal.LinearColor(0, 0, 0, 1), -300, -200), unreal.MaterialProperty.MP_BASE_COLOR)
+    col = g.vec("Color", unreal.LinearColor(0.85, 0.90, 1.0, 1), -600, 0)
+    gain = g.scalar("Gain", 900.0, -600, 200)
+    g.prop(g.mul(col, gain, -300, 0), unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     mel.recompile_material(m)
     eal.save_loaded_asset(m)
     return m
@@ -419,6 +464,8 @@ def run():
     M_Ter = build_master_terrain(tex)
     M_Wat = build_master_water(tex["water_normal"])
     M_Pool = build_master_pool()
+    M_Sea = build_master_sea(tex["water_normal"])
+    build_master_starpoint()
     try:
         st = import_tex(GENDIR + "\\stars.png", "stars", srgb=True)
         st.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
@@ -481,8 +528,8 @@ def run():
     out['metal_plate'] = textured("metal_plate", "metal_plate", 0.5, (0.9, 0.9, 0.9), 1.0, 0.9)
     out['brick'] = textured("brick", "brick_wall_005", 0.5)
     out['grass'] = textured("grass", "aerial_grass_rock", 0.25, (0.8, 0.95, 0.7))
-    out['rock'] = textured("rock", "rock_boulder_cracked", 0.2, (0.62, 0.60, 0.60))
-    out['rock_dark'] = textured("rock_dark", "rock_boulder_cracked", 0.18, (0.55, 0.55, 0.57))
+    out['rock'] = textured("rock", "rock_boulder_cracked", 0.2, (0.50, 0.58, 0.72))
+    out['rock_dark'] = textured("rock_dark", "rock_boulder_cracked", 0.18, (0.40, 0.47, 0.60))
     out['tile_roof'] = textured_gen("tile_roof", "tile_roof", 0.12, 0.55)
     out['solar'] = textured_gen("solar", "solar_cells", 0.3, 0.15, 0.2)
     # foliage
@@ -515,14 +562,17 @@ def run():
         'container_blue': ((30, 70, 130), 0.55, 0.2), 'container_red': ((150, 36, 30), 0.55, 0.2), 'container_green': ((40, 110, 70), 0.55, 0.2),
         'container_grey': ((120, 126, 128), 0.55, 0.2),
         'dirt': ((148, 122, 90), 0.95, 0.0),
-        'sea': ((22, 92, 118), 0.12, 0.0), 'sea_deep': ((14, 66, 98), 0.10, 0.0),
         'foam': ((226, 234, 236), 0.85, 0.0), 'wet_sand': ((96, 80, 62), 0.35, 0.0), 'riprap': ((78, 80, 82), 0.9, 0.0),
     }
     for k, (rgb, r, mt) in F.items():
         out[k] = flat(k, rgb, r, mt)
+    setv(out['foam'], "Emissive", unreal.LinearColor(0.07, 0.075, 0.08, 1))
     # faint self-glow so the sea reads as deep blue at night (it mirrors the starry sky / city glow)
-    for k in ('sea', 'sea_deep'):
-        setv(out[k], "Emissive", unreal.LinearColor(0.008, 0.024, 0.040, 1))
+    for k, rgb in (('sea', (22, 92, 118)), ('sea_deep', (14, 66, 98))):
+        si = mi(k, M_Sea)
+        setv(si, "Color", lin(*rgb))
+        setv(si, "Emissive", unreal.LinearColor(0.008, 0.024, 0.040, 1))
+        out[k] = si
     E = {
         'lamp': (14.0, 12.5, 10.0), 'screen': (0.05, 0.22, 0.55), 'screen_green': (0.06, 0.30, 0.10), 'led_green': (0.1, 4.0, 0.4),
         'led_red': (4.0, 0.15, 0.1), 'led_blue': (0.3, 1.0, 4.0), 'led_red_big': (40.0, 2.0, 2.0),

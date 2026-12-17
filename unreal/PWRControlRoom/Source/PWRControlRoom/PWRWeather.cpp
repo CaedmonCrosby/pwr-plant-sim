@@ -162,12 +162,14 @@ void APWRWeather::ApplySun()
 	{
 		if (UDirectionalLightComponent* C = Cast<UDirectionalLightComponent>(S->GetLightComponent()))
 		{
-			C->SetWorldRotation(FRotator(-FMath::Max(Elev, -2.f), LightYaw, 0.f));
+			C->SetWorldRotation(FRotator(-FMath::Max(Elev, -12.f), LightYaw, 0.f));
 			// warm/orange near the horizon (Rayleigh reddening), white at noon
 			const float Warm = FMath::Clamp(1.f - Elev / 28.f, 0.f, 1.f);
 			C->SetLightColor(FLinearColor::LerpUsingHSV(FLinearColor(1.f, 0.96f, 0.90f), FLinearColor(1.f, 0.50f, 0.22f), Warm * Warm * 0.95f));
 			const float Air = FMath::Clamp(FMath::Sin(FMath::Max(Elev, 0.f) * Rad) * 2.2f, 0.12f, 1.f); // path-length dimming near horizon
-			C->SetIntensity(SunIntensityNoon * Daylight * Clear * Air);
+			// below the horizon the light points upward, so it lights no ground; a small intensity keeps the twilight sky glow (atmosphere scattering)
+			const float Twi = FMath::Clamp((Elev + 8.f) / 8.f, 0.f, 1.f);
+			C->SetIntensity(FMath::Max(SunIntensityNoon * Daylight * Clear * Air, 0.35f * Twi * Twi * Clear));
 		}
 	}
 	if (ADirectionalLight* M = Moon.Get())
@@ -200,7 +202,9 @@ void APWRWeather::ApplySun()
 		// EV100 limits (extended range): keep night/interior from running away to white
 		P->Settings.bOverride_AutoExposureMinBrightness = true;
 		P->Settings.bOverride_AutoExposureMaxBrightness = true;
-		P->Settings.AutoExposureMinBrightness = FMath::Lerp(ExpMinDay, ExpMinNight, Night);
+		// the eye is most sensitive at dusk/dawn: let the exposure go lower (brighter image) around elevation -3 degrees
+		const float TwiBoost = FMath::Clamp(1.f - FMath::Abs(Elev + 3.f) / 9.f, 0.f, 1.f) * 2.5f;
+		P->Settings.AutoExposureMinBrightness = FMath::Lerp(ExpMinDay, ExpMinNight, Night) - TwiBoost;
 		P->Settings.AutoExposureMaxBrightness = ExpMax;
 	}
 	if (AExponentialHeightFog* F = HFog.Get())
@@ -216,11 +220,12 @@ void APWRWeather::ApplySun()
 	// night sky dome: visible once the sun is well below the horizon; spins about the celestial pole (tilted by latitude)
 	if (AActor* SD = StarDome.Get())
 	{
-		const float StarVis = FMath::Clamp((-Elev - 6.f) / 8.f, 0.f, 1.f) * (1.f - OC);
+		const float StarVis = FMath::Clamp((-Elev - 4.f) / 8.f, 0.f, 1.f) * (1.f - OC);
 		SD->SetActorHiddenInGame(StarVis <= 0.005f);
 		if (StarMID)
 		{
-			StarMID->SetScalarParameterValue(TEXT("Gain"), 3.2f * StarVis);
+			static int StarLog = 0; if (StarLog++ < 3) { float GV = -1.f; StarMID->GetScalarParameterValue(TEXT("Gain"), GV); UE_LOG(LogTemp, Warning, TEXT("PWRW starvis=%.3f oc=%.3f elev=%.1f gainparam=%.1f parent=%s"), StarVis, OC, Elev, GV, StarMID->Parent ? *StarMID->Parent->GetName() : TEXT("none")); }
+			StarMID->SetScalarParameterValue(TEXT("Gain"), 900.f * StarVis);
 		}
 		const float NorthYaw = FMath::DegreesToRadians(-SeaBearing);
 		const float Lat = FMath::DegreesToRadians(Latitude);
@@ -313,6 +318,17 @@ void APWRWeather::Tick(float Dt)
 		ApplySun();
 	}
 	TickRain(Dt);
+	// the star field is a small sphere that follows the camera (geometry far from the camera is overwritten by the sky pass)
+	if (AActor* SD = StarDome.Get())
+	{
+		if (!SD->IsHidden())
+		{
+			if (APlayerCameraManager* PCM = UGameplayStatics::GetPlayerCameraManager(this, 0))
+			{
+				SD->SetActorLocation(PCM->GetCameraLocation());
+			}
+		}
+	}
 	static float Lg = 0.f; Lg += Dt;
-	if (Lg > 1.f) { Lg = 0.f; UE_LOG(LogTemp, Warning, TEXT("PWRW tick tod=%.2f rain=%.2f inst=%d sunI=%.2f"), TimeOfDay, SmoothRain, RainISM->GetInstanceCount(), Sun.IsValid() ? Sun->GetLightComponent()->Intensity : -1.f); }
+	if (Lg > 1.f) { Lg = 0.f; UE_LOG(LogTemp, Warning, TEXT("PWRW tick tod=%.2f rain=%.2f inst=%d sunI=%.2f elev=%.1f stars=%d mid=%d hid=%d"), TimeOfDay, SmoothRain, RainISM->GetInstanceCount(), Sun.IsValid() ? Sun->GetLightComponent()->Intensity : -1.f, SunElevDeg, StarDome.IsValid(), StarMID != nullptr, StarDome.IsValid() ? (int)StarDome->IsHidden() : -1); }
 }
