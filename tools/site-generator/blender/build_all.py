@@ -217,6 +217,31 @@ nat_inst = sum(len(v) for v in INST.values())
 log("instances", nat_inst)
 
 
+# ================================================================ NIGHT LIGHTING (tagged NightLight in the level) + TRAFFIC DATA
+def nlight(x, y, z, i, r, c=(1.0, 0.80, 0.52), spot=None):
+    d = dict(x=x, y=y, z=z, i=i, r=r, c=c, s=False, n=1)
+    if spot:
+        d['sp'] = spot          # (pitch_deg, yaw_blender_deg, outer_cone_deg)
+    LIGHTS.append(d)
+
+
+for (pname_, hh, dxx, ii, rr) in (('lamp_post', 8.9, 1.8, 2600.0, 3600.0), ('lamp_short', 4.4, 0.0, 900.0, 2000.0)):
+    for (lx, ly, lz, lrot, ls) in INST.get(pname_, []):
+        r_ = math.radians(lrot)
+        nlight(lx + dxx * math.cos(r_), ly + dxx * math.sin(r_), lz + hh, ii, rr, spot=(-90.0, 0.0, 78.0))
+# containment dome floodlights (up-lighting ring, as on the real domes)
+for (ccx, ccy) in (C1, C2):
+    for k in range(8):
+        a_ = math.radians(k * 45.0 + 22.5)
+        nlight(ccx + 27.0 * math.cos(a_), ccy + 27.0 * math.sin(a_), Z + 0.8, 16000.0, 9500.0, (1.0, 0.84, 0.62), spot=(60.0, math.degrees(a_) + 180.0, 40.0))
+# switchyard bench floodlights
+for gx in (-156.0, -129.0, -104.0):
+    for gy in range(-130, 141, 30):
+        nlight(gx, float(gy), hf.PAD2['z'] + 9.0, 3800.0, 4800.0, (1.0, 0.86, 0.66), spot=(-90.0, 0.0, 85.0))
+# turbine hall + aux wall packs along the plant's inland side road
+for gy in range(-130, 131, 26):
+    nlight(52.0, float(gy), Z + 9.0, 3000.0, 3600.0, (1.0, 0.86, 0.66), spot=(-70.0, 0.0, 70.0))
+log("night lights", sum(1 for L in LIGHTS if L.get('n')))
 # ================================================================ EXPORT
 def to_objs(mbs):
     out = []
@@ -254,7 +279,7 @@ if water:
     export_fbx(water, "pwr_water")
 # props
 pobjs = []
-used = set(INST.keys())
+used = set(INST.keys()) | {k for k in PROPS if k.startswith('car_')}
 for name, mbp in PROPS.items():
     if name not in used:
         continue
@@ -270,6 +295,8 @@ for o in bpy.data.objects:
 manifest['materials'] = sorted(mats)
 manifest['instances'] = {k: v for k, v in INST.items()}
 manifest['lights'] = LIGHTS
+manifest['traffic'] = [dict(pts=[[round(p[0], 2), round(p[1], 2), round(p[2], 2)] for p in tr['pts']], v=round(tr['v'], 2), gap=round(tr['gap'], 1)) for tr in geo_world.TRAFFIC]
+manifest['car_meshes'] = sorted(k for k in PROPS if k.startswith('car_'))
 manifest['files'] = terr_files + [
     dict(file='pwr_core', meshes=[o.name for o in core], collision='complex', nanite=True),
     dict(file='pwr_support', meshes=[o.name for o in support], collision='complex', nanite=True),

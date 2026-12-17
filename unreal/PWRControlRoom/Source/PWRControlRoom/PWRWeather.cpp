@@ -14,6 +14,9 @@
 #include "Camera/PlayerCameraManager.h"
 #include "EngineUtils.h"
 #include "Engine/PostProcessVolume.h"
+#include "Components/LightComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
 
 APWRWeather::APWRWeather()
 {
@@ -33,13 +36,31 @@ void APWRWeather::Cache()
 {
 	for (TActorIterator<ADirectionalLight> It(GetWorld()); It; ++It)
 	{
-		Sun = *It;
-		break;
+		if (It->ActorHasTag(TEXT("Moon")))
+		{
+			Moon = *It;
+		}
+		else if (!Sun.IsValid())
+		{
+			Sun = *It;
+		}
 	}
 	for (TActorIterator<ASkyLight> It(GetWorld()); It; ++It)
 	{
 		Sky = *It;
 		break;
+	}
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		if (It->ActorHasTag(TEXT("Stars")))
+		{
+			StarDome = *It;
+			if (UStaticMeshComponent* SM = It->FindComponentByClass<UStaticMeshComponent>())
+			{
+				StarMID = SM->CreateDynamicMaterialInstance(0);
+			}
+			break;
+		}
 	}
 	for (TActorIterator<AExponentialHeightFog> It(GetWorld()); It; ++It)
 	{
@@ -50,9 +71,24 @@ void APWRWeather::Cache()
 		}
 		break;
 	}
+	NightComps.Reset();
+	NightBase.Reset();
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		if (!It->ActorHasTag(TEXT("NightLight")))
+		{
+			continue;
+		}
+		TArray<ULightComponent*> Ls;
+		It->GetComponents<ULightComponent>(Ls);
+		for (ULightComponent* L : Ls)
+		{
+			NightComps.Add(L);
+			NightBase.Add(L->Intensity);
+		}
+	}
 	bCached = true;
 }
-
 void APWRWeather::BeginPlay()
 {
 	Super::BeginPlay();
@@ -89,6 +125,8 @@ void APWRWeather::SnapWeather()
 
 void APWRWeather::SetPreset(const FString& Name)
 {
+	MarineLayer = 0.f;
+	if (Name.Equals(TEXT("marine"), ESearchCase::IgnoreCase)) { Overcast = 0.45f; MarineLayer = 0.85f; Rain = 0.f; Fog = 0.12f; Wind = 4.f; return; }
 	if (Name.Equals(TEXT("clear"), ESearchCase::IgnoreCase)) { Overcast = 0.1f; Rain = 0.f; Fog = 0.f; Wind = 2.f; }
 	else if (Name.Equals(TEXT("cloudy"), ESearchCase::IgnoreCase)) { Overcast = 0.7f; Rain = 0.f; Fog = 0.1f; Wind = 5.f; }
 	else if (Name.Equals(TEXT("rain"), ESearchCase::IgnoreCase)) { Overcast = 0.85f; Rain = 0.6f; Fog = 0.25f; Wind = 7.f; }
@@ -102,28 +140,53 @@ void APWRWeather::ApplySun()
 	{
 		Cache();
 	}
-	// elevation: sunrise 06:00, noon 12:00 (68 deg, southern California), sunset 18:00
-	const float Phase = (TimeOfDay - 6.f) / 12.f * PI;     // 0 at sunrise, PI at sunset
-	const float Elev = 68.f * FMath::Sin(Phase);           // negative at night
-	const float Yaw = SunYawOffset + (TimeOfDay / 24.f) * 360.f - 90.f;
-	const float Daylight = FMath::Clamp((Elev + 4.f) / 14.f, 0.f, 1.f);
-	const float Clear = 1.f - 0.82f * SmoothOvercast;
+	// Real solar position for the site (declination from day of year; TimeOfDay is local solar time).
+	const float Rad = PI / 180.f;
+	const float Decl = 23.44f * FMath::Sin(2.f * PI * (284.f + DayOfYear) / 365.f);
+	const float HourAng = 15.f * (TimeOfDay - 12.f);
+	const float SinElev = FMath::Sin(Latitude * Rad) * FMath::Sin(Decl * Rad) + FMath::Cos(Latitude * Rad) * FMath::Cos(Decl * Rad) * FMath::Cos(HourAng * Rad);
+	const float Elev = FMath::Asin(FMath::Clamp(SinElev, -1.f, 1.f)) / Rad;
+	// azimuth, compass bearing clockwise from north
+	const float AzY = FMath::Sin(HourAng * Rad);
+	const float AzX = FMath::Cos(HourAng * Rad) * FMath::Sin(Latitude * Rad) - FMath::Tan(Decl * Rad) * FMath::Cos(Latitude * Rad);
+	const float Az = FMath::Fmod(FMath::Atan2(AzY, AzX) / Rad + 180.f + 360.f, 360.f);
+	SunElevDeg = Elev;
+	// plant +x axis points at compass bearing SeaBearing; UE yaw of a compass bearing B is (B - SeaBearing). The light travels away from the sun.
+	const float LightYaw = (Az + 180.f) - SeaBearing + SunYawOffset;
+	const float Daylight = FMath::Clamp((Elev + 3.f) / 12.f, 0.f, 1.f);
+	const float Night = 1.f - FMath::Clamp((Elev + 12.f) / 12.f, 0.f, 1.f); // 1 deep night
+	const float Mar = FMath::Max(MarineLayer, 0.f);
+	const float OC = FMath::Clamp(SmoothOvercast + 0.5f * Mar, 0.f, 1.f);
+	const float Clear = 1.f - 0.82f * OC;
 	if (ADirectionalLight* S = Sun.Get())
 	{
 		if (UDirectionalLightComponent* C = Cast<UDirectionalLightComponent>(S->GetLightComponent()))
 		{
-			C->SetWorldRotation(FRotator(-FMath::Max(Elev, -4.f), Yaw, 0.f));
-			// warmer when low
-			const float Warm = FMath::Clamp(1.f - Elev / 35.f, 0.f, 1.f);
-			C->SetLightColor(FLinearColor::LerpUsingHSV(FLinearColor(1.f, 0.97f, 0.93f), FLinearColor(1.f, 0.62f, 0.35f), Warm * 0.8f));
-			C->SetIntensity(SunIntensityNoon * Daylight * Clear * FMath::Clamp(0.25f + Elev / 40.f, 0.25f, 1.f));
+			C->SetWorldRotation(FRotator(-FMath::Max(Elev, -2.f), LightYaw, 0.f));
+			// warm/orange near the horizon (Rayleigh reddening), white at noon
+			const float Warm = FMath::Clamp(1.f - Elev / 28.f, 0.f, 1.f);
+			C->SetLightColor(FLinearColor::LerpUsingHSV(FLinearColor(1.f, 0.96f, 0.90f), FLinearColor(1.f, 0.50f, 0.22f), Warm * Warm * 0.95f));
+			const float Air = FMath::Clamp(FMath::Sin(FMath::Max(Elev, 0.f) * Rad) * 2.2f, 0.12f, 1.f); // path-length dimming near horizon
+			C->SetIntensity(SunIntensityNoon * Daylight * Clear * Air);
+		}
+	}
+	if (ADirectionalLight* M = Moon.Get())
+	{
+		if (UDirectionalLightComponent* C = Cast<UDirectionalLightComponent>(M->GetLightComponent()))
+		{
+			// full-ish moon opposite the sun (artistic: brighter than reality so the plant is readable)
+			const float MoonElev = FMath::Clamp(-Elev, 8.f, 58.f);
+			C->SetWorldRotation(FRotator(-MoonElev, LightYaw + 180.f, 0.f));
+			C->SetLightColor(FLinearColor(0.55f, 0.68f, 1.f));
+			C->SetIntensity(0.5f * Night * (1.f - 0.8f * OC));
 		}
 	}
 	if (ASkyLight* K = Sky.Get())
 	{
 		if (USkyLightComponent* C = K->GetLightComponent())
 		{
-			C->SetIntensity(FMath::Lerp(0.04f, 1.f, Daylight) * FMath::Lerp(1.f, 0.7f, SmoothOvercast));
+			C->SetIntensity(FMath::Lerp(0.05f, 1.f, Daylight) * FMath::Lerp(1.f, 0.7f, OC));
+			C->SetLightColor(FLinearColor::LerpUsingHSV(FLinearColor(1.f, 1.f, 1.f), FLinearColor(0.35f, 0.48f, 0.9f), Night));
 		}
 	}
 	if (!PPV.IsValid())
@@ -133,18 +196,50 @@ void APWRWeather::ApplySun()
 	if (APostProcessVolume* P = PPV.Get())
 	{
 		P->Settings.bOverride_AutoExposureBias = true;
-		P->Settings.AutoExposureBias = 0.5f - 1.6f * SmoothOvercast * Daylight - 0.6f * SmoothRain;
+		P->Settings.AutoExposureBias = 0.4f - 1.4f * OC * Daylight - 0.6f * SmoothRain;
+		// EV100 limits (extended range): keep night/interior from running away to white
+		P->Settings.bOverride_AutoExposureMinBrightness = true;
+		P->Settings.bOverride_AutoExposureMaxBrightness = true;
+		P->Settings.AutoExposureMinBrightness = FMath::Lerp(ExpMinDay, ExpMinNight, Night);
+		P->Settings.AutoExposureMaxBrightness = ExpMax;
 	}
 	if (AExponentialHeightFog* F = HFog.Get())
 	{
 		if (UExponentialHeightFogComponent* C = F->GetComponent())
 		{
-			C->SetFogDensity(BaseFogDensity * (1.f + 14.f * SmoothFog * SmoothFog + 2.f * SmoothRain));
-			C->SetFogInscatteringColor(FMath::Lerp(FLinearColor(0.45f, 0.62f, 0.9f), FLinearColor(0.35f, 0.38f, 0.42f), FMath::Max(SmoothOvercast, SmoothFog)) * FMath::Lerp(0.08f, 1.f, Daylight));
+			C->SetFogDensity(BaseFogDensity * (1.f + 14.f * SmoothFog * SmoothFog + 2.f * SmoothRain + 2.5f * Mar));
+			const FLinearColor Day(0.45f, 0.62f, 0.9f);
+			const FLinearColor Grey(0.55f, 0.58f, 0.62f);
+			C->SetFogInscatteringColor(FMath::Lerp(Day, Grey, FMath::Clamp(FMath::Max(OC, SmoothFog), 0.f, 1.f)) * FMath::Lerp(0.03f, 1.f, Daylight));
+		}
+	}
+	// night sky dome: visible once the sun is well below the horizon; spins about the celestial pole (tilted by latitude)
+	if (AActor* SD = StarDome.Get())
+	{
+		const float StarVis = FMath::Clamp((-Elev - 6.f) / 8.f, 0.f, 1.f) * (1.f - OC);
+		SD->SetActorHiddenInGame(StarVis <= 0.005f);
+		if (StarMID)
+		{
+			StarMID->SetScalarParameterValue(TEXT("Gain"), 3.2f * StarVis);
+		}
+		const float NorthYaw = FMath::DegreesToRadians(-SeaBearing);
+		const float Lat = FMath::DegreesToRadians(Latitude);
+		const FVector Pole(FMath::Cos(Lat) * FMath::Cos(NorthYaw), FMath::Cos(Lat) * FMath::Sin(NorthYaw), FMath::Sin(Lat));
+		const FQuat Tilt = FQuat::FindBetweenNormals(FVector::UpVector, Pole);
+		const FQuat Spin(FVector::UpVector, FMath::DegreesToRadians(-15.f * TimeOfDay));
+		SD->SetActorRotation(Tilt * Spin);
+	}
+	// yard lights, floodlights, aviation lights: on when the sun is below ~4 degrees
+	const float Lamp = 1.f - FMath::Clamp((Elev - 1.f) / 6.f, 0.f, 1.f);
+	for (int32 i = 0; i < NightComps.Num(); ++i)
+	{
+		if (ULightComponent* L = NightComps[i].Get())
+		{
+			L->SetVisibility(Lamp > 0.01f);
+			L->SetIntensity(NightBase[i] * Lamp);
 		}
 	}
 }
-
 void APWRWeather::TickRain(float Dt)
 {
 	const int32 Target = (int32)(7000.f * SmoothRain);

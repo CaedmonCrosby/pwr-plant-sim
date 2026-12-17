@@ -88,19 +88,29 @@ try:
 
     # ---------- lights ----------
     for i, L in enumerate(man["lights"]):
-        a = spawn(unreal.PointLight, V(L["x"], L["y"], L["z"]), label="L%03d" % i, folder="Lights")
-        c = a.get_component_by_class(unreal.PointLightComponent)
+        sp_ = L.get("sp")
+        if sp_:
+            # spot: (pitch deg, blender yaw deg, outer cone deg); UE yaw = -blender yaw
+            a = spawn(unreal.SpotLight, V(L["x"], L["y"], L["z"]), unreal.Rotator(0, float(sp_[0]), -float(sp_[1])), label="L%03d" % i, folder="Lights")
+            c = a.get_component_by_class(unreal.SpotLightComponent)
+            c.set_editor_property("outer_cone_angle", float(sp_[2]))
+            c.set_editor_property("inner_cone_angle", float(sp_[2]) * 0.55)
+        else:
+            a = spawn(unreal.PointLight, V(L["x"], L["y"], L["z"]), label="L%03d" % i, folder="Lights")
+            c = a.get_component_by_class(unreal.PointLightComponent)
         c.set_mobility(unreal.ComponentMobility.MOVABLE)
         c.set_editor_property("intensity_units", unreal.LightUnits.CANDELAS)
         c.set_intensity(float(L["i"]))
         c.set_attenuation_radius(float(L["r"]))
         c.set_light_color(unreal.LinearColor(*L["c"], 1.0))
-        c.set_cast_shadows(True)
+        c.set_cast_shadows(not L.get("n"))
         c.set_editor_property("use_inverse_squared_falloff", True)
         c.set_editor_property("source_radius", 12.0)
         c.set_editor_property("soft_source_radius", 12.0)
         c.set_editor_property("source_length", 0.0)
         c.set_editor_property("max_draw_distance", 0.0)
+        if L.get("n"):
+            a.tags = [unreal.Name("NightLight")]
     log("lights", len(man["lights"]))
 
     # ---------- ocean + seabed ----------
@@ -111,7 +121,7 @@ try:
     for nm, cx, cy, sx, sy in (("OceanNear", 450, 0, 900, 4800), ("OceanFar", 4450, 0, 7100, 12000)):
         ow = spawn(unreal.StaticMeshActor, V(cx, cy, SEA_Z), label=nm, folder="Env")
         ow.static_mesh_component.set_static_mesh(plane)
-        ow.static_mesh_component.set_material(0, unreal.load_asset(MATS + "MI_sea") or unreal.load_asset(MATS + "M_Water"))
+        ow.static_mesh_component.set_material(0, unreal.load_asset(MATS + ("MI_sea_deep" if nm == "OceanFar" else "MI_sea")) or unreal.load_asset(MATS + "MI_sea"))
         ow.static_mesh_component.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
         ow.static_mesh_component.set_cast_shadow(False)
         ow.set_actor_scale3d(unreal.Vector(sx, sy, 1))
@@ -145,6 +155,38 @@ try:
         try: sc.set_editor_property(k, v)
         except Exception as e: log("sun prop fail", k, e)
 
+    # moon: second directional light (no atmosphere), driven by APWRWeather at night
+    moon = spawn(unreal.DirectionalLight, rot=unreal.Rotator(0, -40, 120), label="Moon", folder="Sky")
+    moon.tags = [unreal.Name("Moon")]
+    mc = moon.get_component_by_class(unreal.DirectionalLightComponent)
+    mc.set_mobility(unreal.ComponentMobility.MOVABLE)
+    mc.set_intensity(0.0)
+    mc.set_cast_shadows(True)
+    mc.set_light_color(unreal.LinearColor(0.55, 0.69, 1.0, 1.0))
+    sp(mc, "atmosphere_sun_light", False)
+
+    # night sky dome (stars + Milky Way); APWRWeather fades it in below the horizon sun
+    try:
+        if os.environ.get('PWR_DOME', '0') != '1': raise RuntimeError('dome disabled')
+        dome = spawn(unreal.StaticMeshActor, V(0, 0, 0), unreal.Rotator(0, 0, 0), label="StarDome", folder="Sky")
+        dome.tags = [unreal.Name("Stars")]
+        dc = dome.static_mesh_component
+        dc.set_static_mesh(unreal.load_asset("/Engine/BasicShapes/Sphere"))
+        dc.set_material(0, unreal.load_asset(MATS + "M_Stars"))
+        dc.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+        dc.set_cast_shadow(False)
+        for pk, pv in (("affect_dynamic_indirect_lighting", False), ("affect_distance_field_lighting", False),
+                       ("visible_in_real_time_sky_captures", False), ("visible_in_reflection_captures", False),
+                       ("visible_in_ray_tracing", False), ("receives_decals", False), ("cast_contact_shadow", False)):
+            try: dc.set_editor_property(pk, pv)
+            except Exception as e: log("dome prop fail", pk, e)
+        dc.set_mobility(unreal.ComponentMobility.MOVABLE)
+        dome.set_actor_scale3d(unreal.Vector(8000, 8000, 8000))
+        dome.set_actor_hidden_in_game(True)
+        log("star dome ok")
+    except Exception:
+        log("STAR EXC", traceback.format_exc())
+
     spawn(unreal.SkyAtmosphere, label="SkyAtmosphere", folder="Sky")
     sk = spawn(unreal.SkyLight, V(0, 0, 100), label="SkyLight", folder="Sky")
     skc = sk.get_component_by_class(unreal.SkyLightComponent)
@@ -153,6 +195,13 @@ try:
     sp(skc, "cast_shadows", True)
     skc.set_intensity(1.0)
     cl = spawn(unreal.VolumetricCloud, V(0, 0, 0), label="Clouds", folder="Sky")
+    try:
+        cm = unreal.load_asset("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst")
+        ccomp = cl.get_component_by_class(unreal.VolumetricCloudComponent)
+        ccomp.set_editor_property("material", cm)
+        log("cloud material", cm)
+    except Exception:
+        log("CLOUD EXC", traceback.format_exc())
     fog = spawn(unreal.ExponentialHeightFog, V(0, 0, 0), label="Fog", folder="Sky")
     fc = fog.get_component_by_class(unreal.ExponentialHeightFogComponent)
     sp(fc, "fog_density", 0.006)
@@ -185,14 +234,34 @@ try:
     ov("auto_exposure_bias", 0.5)
     ov("auto_exposure_speed_up", 6.0)
     ov("auto_exposure_speed_down", 3.0)
-    ov("bloom_intensity", 0.5)
+    ov("bloom_intensity", 0.18)
     ov("ambient_occlusion_intensity", 0.5)
     ov("ambient_occlusion_radius", 80.0)
     ov("motion_blur_amount", 0.3)
     ov("vignette_intensity", 0.35)
     ov("film_grain_intensity", 0.05)
     ov("scene_fringe_intensity", 0.0)
+    ov("lens_flare_intensity", 0.0)
+    ov("auto_exposure_min_brightness", -1.0)
+    ov("auto_exposure_max_brightness", 9.0)
     pp.set_editor_property("settings", s)
+
+    # ---------- moving traffic (APWRTraffic follows the generator's lane polylines) ----------
+    try:
+        tf = spawn(unreal.PWRTraffic, V(0, 0, 0), label="Traffic", folder="Env")
+        paths = []
+        for p in man.get("traffic", []):
+            pa = unreal.PWRTrafficPath()
+            pa.set_editor_property("points", [V(q[0], q[1], q[2]) for q in p["pts"]])
+            pa.set_editor_property("speed", float(p["v"]))
+            pa.set_editor_property("gap", float(p["gap"]))
+            paths.append(pa)
+        tf.set_editor_property("paths", paths)
+        cm = [load(n) for n in man.get("car_meshes", [])]
+        tf.set_editor_property("car_meshes", [m for m in cm if m])
+        log("traffic lanes", len(paths), "car meshes", len([m for m in cm if m]))
+    except Exception:
+        log("TRAFFIC EXC", traceback.format_exc())
 
     # ---------- game mode (C++ character: third person, sprint, climb) + workers ----------
     try:
@@ -205,6 +274,12 @@ try:
         exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ue_npcs.py")).read())
     except Exception:
         log("NPC EXC", traceback.format_exc())
+
+    # ---------- ambient audio (procedural wavs) ----------
+    try:
+        exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ue_audio.py")).read())
+    except Exception:
+        log("AUDIO EXC", traceback.format_exc())
 
     # ---------- dynamic weather / time of day ----------
     try:

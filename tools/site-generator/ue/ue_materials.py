@@ -250,9 +250,22 @@ def build_master_terrain(tex):
     tc1 = g.n(unreal.MaterialExpressionTextureCoordinate, -2000, 900, coordinate_index=1)
     tc2 = g.n(unreal.MaterialExpressionTextureCoordinate, -2000, 1100, coordinate_index=2)
     wRock = g.mask(tc1, -1800, 900, r=True)
-    wSand = g.mask(tc1, -1800, 960, g=True)
+    # FBX import flips V (v' = 1 - v): the Blender weights in the V channel come back inverted, so undo it here
+    def one_minus(e, x, y):
+        o = g.n(unreal.MaterialExpressionOneMinus, x, y)
+        g.c(e, o)
+        return o
+    wSand = one_minus(g.mask(tc1, -1800, 960, g=True), -1700, 960)
     wFor = g.mask(tc2, -1800, 1100, r=True)
-    wGrv = g.mask(tc2, -1800, 1160, g=True)
+    wGrv = one_minus(g.mask(tc2, -1800, 1160, g=True), -1700, 1160)
+    # very large scale colour patches: green spring scrub vs golden dry grass (real SONGS hills are patchy, not uniform)
+    mwp = g.world_macro_uv(0.000012, -1500, 2000)
+    macp = g.tex("MacroPatch", tex["patch_noise"], -1200, 2000, mwp)
+    patch = g.mask(macp, -1000, 2000, r=True)
+    pb = g.n(unreal.MaterialExpressionConstantBiasScale, -900, 2000, bias=-0.35, scale=3.2)
+    g.c(patch, pb)
+    patch_c = g.n(unreal.MaterialExpressionSaturate, -750, 2000)
+    g.c(pb, patch_c)
     layers = [("Grass", "aerial_grass_rock", 0.22), ("Rock", "rock_boulder_cracked", 0.12), ("Sand", "aerial_beach_01", 0.18), ("Forest", "forrest_ground_01", 0.2), ("Gravel", "gravel_embedded_concrete", 0.45)]
     samples = []
     y = -600
@@ -262,8 +275,11 @@ def build_master_terrain(tex):
         # second large-scale sample to break tiling
         b = g.tex("B" + nm, tex[key + "_diff"], -1300, y, uv)
         # coastal sage scrub / dry grass: pull the generic photo textures toward olive-tan and darken (they read near-white from the air)
-        tints = {"Grass": (0.50, 0.46, 0.27), "Forest": (0.38, 0.45, 0.24), "Sand": (0.82, 0.76, 0.62)}
-        if nm in tints:
+        tints = {"Grass": (0.50, 0.46, 0.27), "Forest": (0.80, 0.76, 0.48), "Sand": (0.72, 0.66, 0.53)}
+        if nm == "Grass":
+            gt = g.lerp(g.vec("TintGreen", unreal.LinearColor(0.60, 0.72, 0.34, 1), -1450, y + 330), g.vec("TintGold", unreal.LinearColor(1.05, 0.88, 0.52, 1), -1450, y + 400), patch_c, -1300, y + 330)
+            b = g.mul(b, gt, -1150, y)
+        elif nm in tints:
             tr, tg, tb = tints[nm]
             b = g.mul(b, g.vec("Tint" + nm, unreal.LinearColor(tr, tg, tb, 1), -1450, y + 330), -1150, y)
         n = g.tex("N" + nm, tex[key + "_nor_gl"], -1300, y + 120, uv, normal=True)
@@ -283,6 +299,13 @@ def build_master_terrain(tex):
     macro = g.tex("Macro", tex["concrete_wall_008_rough"], -1200, 1500, mw)
     mac = g.lerp(0.65, 1.25, g.mask(macro, -1000, 1500, r=True), -800, 1500)
     c2 = g.mul(cols, mac, -300, -200)
+    if os.environ.get("PWR_TERDEBUG"):
+        # debug: show weights as colour (R rock, G sand, B forest)
+        ap = g.n(unreal.MaterialExpressionAppendVector, -500, 1300)
+        g.c(wRock, ap, 'A'); g.c(wSand, ap, 'B')
+        ap2 = g.n(unreal.MaterialExpressionAppendVector, -300, 1300)
+        g.c(ap, ap2, 'A'); g.c(wFor, ap2, 'B')
+        c2 = ap2
     g.prop(c2, unreal.MaterialProperty.MP_BASE_COLOR)
     g.prop(nrm, unreal.MaterialProperty.MP_NORMAL)
     g.prop(rgh, unreal.MaterialProperty.MP_ROUGHNESS)
@@ -335,6 +358,22 @@ def build_master_pool():
     return m
 
 
+def build_master_stars(st):
+    """Unlit, two-sided night-sky dome. Gain is driven by APWRWeather (0 by day)."""
+    m = new_mat("M_Stars")
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    g = G(m)
+    tc = g.n(unreal.MaterialExpressionTextureCoordinate, -900, 0)
+    t = g.tex("Stars", st, -600, 0, tc)
+    t.set_editor_property("sampler_source", unreal.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS)
+    gain = g.scalar("Gain", 0.0, -600, 250)
+    g.prop(g.mul(t, gain, -300, 0), unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+    return m
+
+
 # ---------------------------------------------------------------- material instances
 def mi(name, parent):
     full = MPATH + "/MI_" + name
@@ -368,6 +407,7 @@ def run():
     for s in GEN:
         tex[s] = import_tex(GENDIR + "\\" + s + ".png", s, srgb=True)
     tex["water_normal"] = import_tex(GENDIR + "\\water_normal.png", "water_normal", normal=True)
+    tex["patch_noise"] = import_tex(GENDIR + "\\patch_noise.png", "patch_noise", mask=True)
     P("textures", len(tex), [k for k, v in tex.items() if v is None])
     def_norm = unreal.load_asset("/Engine/EngineMaterials/DefaultNormal")
     def_diff = unreal.load_asset("/Engine/EngineMaterials/DefaultDiffuse")
@@ -379,6 +419,13 @@ def run():
     M_Ter = build_master_terrain(tex)
     M_Wat = build_master_water(tex["water_normal"])
     M_Pool = build_master_pool()
+    try:
+        st = import_tex(GENDIR + "\\stars.png", "stars", srgb=True)
+        st.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+        eal.save_loaded_asset(st)
+        build_master_stars(st)
+    except Exception:
+        P("STARS ERR", traceback.format_exc())
     P("masters ok")
 
     def textured(name, key, tile, tint=(1, 1, 1), rough_mul=1.0, metal=0.0, use_rough=1.0, rough_base=0.6):
@@ -434,7 +481,7 @@ def run():
     out['metal_plate'] = textured("metal_plate", "metal_plate", 0.5, (0.9, 0.9, 0.9), 1.0, 0.9)
     out['brick'] = textured("brick", "brick_wall_005", 0.5)
     out['grass'] = textured("grass", "aerial_grass_rock", 0.25, (0.8, 0.95, 0.7))
-    out['rock'] = textured("rock", "rock_boulder_cracked", 0.2)
+    out['rock'] = textured("rock", "rock_boulder_cracked", 0.2, (0.62, 0.60, 0.60))
     out['rock_dark'] = textured("rock_dark", "rock_boulder_cracked", 0.18, (0.55, 0.55, 0.57))
     out['tile_roof'] = textured_gen("tile_roof", "tile_roof", 0.12, 0.55)
     out['solar'] = textured_gen("solar", "solar_cells", 0.3, 0.15, 0.2)
@@ -468,12 +515,16 @@ def run():
         'container_blue': ((30, 70, 130), 0.55, 0.2), 'container_red': ((150, 36, 30), 0.55, 0.2), 'container_green': ((40, 110, 70), 0.55, 0.2),
         'container_grey': ((120, 126, 128), 0.55, 0.2),
         'dirt': ((148, 122, 90), 0.95, 0.0),
-        'sea': ((22, 92, 118), 0.12, 0.0),
+        'sea': ((22, 92, 118), 0.12, 0.0), 'sea_deep': ((14, 66, 98), 0.10, 0.0),
+        'foam': ((226, 234, 236), 0.85, 0.0), 'wet_sand': ((96, 80, 62), 0.35, 0.0), 'riprap': ((78, 80, 82), 0.9, 0.0),
     }
     for k, (rgb, r, mt) in F.items():
         out[k] = flat(k, rgb, r, mt)
+    # faint self-glow so the sea reads as deep blue at night (it mirrors the starry sky / city glow)
+    for k in ('sea', 'sea_deep'):
+        setv(out[k], "Emissive", unreal.LinearColor(0.008, 0.024, 0.040, 1))
     E = {
-        'lamp': (14.0, 12.5, 10.0), 'screen': (0.15, 0.65, 1.6), 'screen_green': (0.25, 1.2, 0.4), 'led_green': (0.1, 4.0, 0.4),
+        'lamp': (14.0, 12.5, 10.0), 'screen': (0.05, 0.22, 0.55), 'screen_green': (0.06, 0.30, 0.10), 'led_green': (0.1, 4.0, 0.4),
         'led_red': (4.0, 0.15, 0.1), 'led_blue': (0.3, 1.0, 4.0), 'led_red_big': (40.0, 2.0, 2.0),
     }
     for k, e in E.items():

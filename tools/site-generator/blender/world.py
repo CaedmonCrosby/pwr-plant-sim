@@ -101,7 +101,7 @@ def crosswalk(mark, x, y, z, ang, width=6.0, n=6):
 
 
 # ------------------------------------------------------------------- vehicles
-def car(color='car_white', kind='sedan'):
+def car_old(color='car_white', kind='sedan'):
     mb = MB('car_' + color + '_' + kind)
     L = {'sedan': 4.7, 'suv': 4.8, 'pickup': 5.4, 'van': 5.2, 'bus': 11.0}[kind]
     W = 1.85 if kind != 'bus' else 2.5
@@ -138,6 +138,67 @@ def car(color='car_white', kind='sedan'):
         box(mb, -L / 2, sy_ * (W / 2 - 0.3), 0.7, 0.05, 0.3, 0.14, 'led_red')
     return mb
 
+
+def _interp(tab, t):
+    if t <= tab[0][0]:
+        return tab[0][1]
+    for i in range(len(tab) - 1):
+        if t <= tab[i + 1][0]:
+            f = (t - tab[i][0]) / max(1e-6, tab[i + 1][0] - tab[i][0])
+            f = f * f * (3 - 2 * f)
+            return tab[i][1] + (tab[i + 1][1] - tab[i][1]) * f
+    return tab[-1][1]
+
+
+_CAR_PROF = {
+    # body top height (rear t=0 .. front t=1), greenhouse roof height over [t0,t1]
+    'sedan': dict(L=4.75, W=1.84, body=[(0, 0.80), (0.05, 0.90), (0.14, 0.98), (0.30, 1.0), (0.55, 0.98), (0.72, 0.96), (0.88, 0.90), (0.96, 0.76), (1.0, 0.60)],
+                  cab=[(0.27, 1.0), (0.34, 1.22), (0.43, 1.40), (0.53, 1.44), (0.61, 1.40), (0.67, 1.22), (0.73, 0.97)]),
+    'suv': dict(L=4.85, W=1.90, body=[(0, 0.95), (0.05, 1.08), (0.14, 1.12), (0.5, 1.12), (0.72, 1.08), (0.88, 1.02), (0.96, 0.84), (1.0, 0.66)],
+                cab=[(0.10, 1.12), (0.14, 1.55), (0.22, 1.74), (0.55, 1.76), (0.66, 1.70), (0.74, 1.30), (0.78, 1.10)]),
+    'pickup': dict(L=5.4, W=1.95, body=[(0, 0.98), (0.04, 1.04), (0.12, 1.06), (0.48, 1.06), (0.54, 1.10), (0.78, 1.08), (0.9, 1.02), (0.97, 0.84), (1.0, 0.68)],
+                   cab=[(0.50, 1.10), (0.54, 1.50), (0.60, 1.74), (0.74, 1.76), (0.80, 1.60), (0.86, 1.25), (0.90, 1.05)]),
+}
+_CAR_WF = [(0, 0.86), (0.04, 0.95), (0.18, 1.0), (0.84, 1.0), (0.96, 0.92), (1.0, 0.80)]
+
+
+def car(color='car_white', kind='sedan'):
+    if kind not in _CAR_PROF:
+        return car_old(color, kind)
+    pr = _CAR_PROF[kind]
+    L, W = pr['L'], pr['W']
+    mb = MB('car_' + color + '_' + kind)
+    n = int(L / 0.2)
+    sl = L / n
+    c0, c1 = pr['cab'][0][0], pr['cab'][-1][0]
+    for i in range(n):
+        t = (i + 0.5) / n
+        x = -L / 2 + t * L
+        wf = _interp(_CAR_WF, t)
+        top = _interp(pr['body'], t)
+        w = W * wf
+        # lower body + narrower shoulder
+        box(mb, x, 0, 0.30, sl + 0.003, w, top - 0.30 - 0.12, color)
+        box(mb, x, 0, top - 0.12, sl + 0.003, w * 0.93, 0.12, color, top=color)
+        if c0 <= t <= c1:
+            roof = _interp(pr['cab'], t)
+            if roof > top + 0.08:
+                mid = top + (roof - top) * 0.55
+                box(mb, x, 0, top, sl + 0.003, W * 0.86, mid - top, 'car_glass')
+                box(mb, x, 0, mid, sl + 0.003, W * 0.76, roof - 0.05 - mid, 'car_glass')
+                box(mb, x, 0, roof - 0.05, sl + 0.003, W * 0.72, 0.05, color)
+    # wheels (tyres + rim)
+    for sx_ in (-1, 1):
+        wx = sx_ * L * 0.31
+        for sy_ in (-1, 1):
+            tube(mb, [(wx, sy_ * (W / 2 - 0.30), 0.34), (wx, sy_ * (W / 2 + 0.0), 0.34)], 0.34, 12, 'rubber', caps=True)
+            tube(mb, [(wx, sy_ * (W / 2 - 0.02), 0.34), (wx, sy_ * (W / 2 + 0.02), 0.34)], 0.2, 10, 'steel', caps=True)
+    # lights, grille, plates
+    for sy_ in (-1, 1):
+        box(mb, L / 2 - 0.02, sy_ * (W / 2 - 0.35), 0.62, 0.05, 0.36, 0.11, 'lamp')
+        box(mb, -L / 2 + 0.02, sy_ * (W / 2 - 0.33), 0.78, 0.05, 0.34, 0.10, 'led_red')
+    box(mb, L / 2 - 0.01, 0, 0.45, 0.05, 0.9, 0.16, 'paint_black')
+    return mb
 
 CAR_COLORS = ['car_white', 'car_black', 'car_silver', 'car_red', 'car_blue', 'car_grey', 'car_green']
 

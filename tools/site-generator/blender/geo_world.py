@@ -209,34 +209,25 @@ def build_roads(rng):
     return nroad
 
 
+TRAFFIC = []   # moving traffic lanes: dict(pts=[(x,y,z)], v=m/s, gap=m)
+
+
 def put_traffic(rng, P3, w, hw, oneway, lanes):
-    L = 0.0
-    dens_m = {'motorway': 70.0, 'tertiary': 120.0, 'unclassified': 140.0, 'secondary': 100.0, 'primary': 90.0, 'residential': 400.0}[hw]
-    for i in range(len(P3) - 1):
-        a, b = P3[i], P3[i + 1]
-        d = math.hypot(b[0] - a[0], b[1] - a[1])
-        L += d
-        ang = math.atan2(b[1] - a[1], b[0] - a[0])
-        if hw == 'residential':
-            continue
-        nl = lanes if hw == 'motorway' else 1
-        for ln in range(nl):
-            if rng.random() < d / dens_m:
-                f = rng.random()
-                x = a[0] + (b[0] - a[0]) * f
-                y = a[1] + (b[1] - a[1]) * f
-                z = a[2] + (b[2] - a[2]) * f
-                if hw == 'motorway':
-                    lw = (w - 4.2) / lanes
-                    off = (w / 2 - 1.2) - (ln + 0.5) * lw
-                    s = 1
-                else:
-                    s = 1 if (oneway or rng.random() < 0.5) else -1
-                    off = -s * (w / 4)
-                px = x - math.sin(ang) * off
-                py = y + math.cos(ang) * off
-                rot = math.degrees(ang) + (0 if s > 0 else 180)
-                world.place_car(px, py, z, rot, rng)
+    """Register moving traffic lanes (driven in the game by APWRTraffic) instead of static cars."""
+    if hw != 'residential' and len(P3) >= 3 and polyline_len([(p[0], p[1]) for p in P3]) > 120.0:
+        if hw == 'motorway':
+            lw = (w - 4.2) / lanes
+            for ln in range(lanes):
+                off = (w / 2 - 1.2) - (ln + 0.5) * lw
+                pts = world._offset(P3, off, 0.0)
+                TRAFFIC.append(dict(pts=pts, v=31.0 - 2.2 * ln, gap=58.0 + 14.0 * ln))
+        else:
+            v = {'tertiary': 15.0, 'unclassified': 12.0, 'secondary': 17.0, 'primary': 20.0}[hw]
+            gap = {'tertiary': 140.0, 'unclassified': 190.0, 'secondary': 110.0, 'primary': 90.0}[hw]
+            TRAFFIC.append(dict(pts=world._offset(P3, -(w / 4), 0.0), v=v, gap=gap))
+            if not oneway:
+                rev = list(reversed(P3))
+                TRAFFIC.append(dict(pts=world._offset(rev, -(w / 4), 0.0), v=v, gap=gap))
     # parked cars along residential kerbs
     if hw == 'residential':
         acc = 0.0
@@ -764,13 +755,13 @@ def build_vegetation(rng):
             k += 1
         return k
 
-    p = sample(nr, 500000, region, shrub_p, 9500)
+    p = sample(nr, 900000, region, shrub_p, 30000)
     n1 = put(lambda: 'shrub_' + r.choice('ab'), p, (0.7, 1.8), -0.05)
-    p = sample(nr, 500000, region, tuft_p, 17000)
+    p = sample(nr, 900000, region, tuft_p, 60000)
     n2 = put(lambda: 'tuft', p, (0.8, 1.9), -0.02, 2.0)
-    p = sample(nr, 500000, region, tree_p, 4200)
+    p = sample(nr, 700000, region, tree_p, 8500)
     n3 = put(lambda: 'tree_broad_' + r.choice('abc'), p, (0.8, 1.7), -0.2)
-    p = sample(nr, 400000, region, rock_p, 1500)
+    p = sample(nr, 400000, region, rock_p, 3000)
     n4 = put(lambda: 'rock_' + r.choice('abc'), p, (0.7, 3.2), -0.2, -5.0)
     # street / garden trees in built-up land: palms and broadleaf along residential and tertiary roads
     n5 = 0
@@ -807,6 +798,67 @@ def plant_spur():
     build_track(P3)
 
 
+def merge_traffic():
+    """Chain lane polylines of consecutive OSM ways (end of one ~ start of the next, same speed class) into long lanes."""
+    changed = True
+    while changed:
+        changed = False
+        for a in TRAFFIC:
+            for b in TRAFFIC:
+                if a is b or abs(a['v'] - b['v']) > 1e-6 or a['gap'] != b['gap']:
+                    continue
+                e, s = a['pts'][-1], b['pts'][0]
+                if math.hypot(e[0] - s[0], e[1] - s[1]) < 9.0 and math.hypot(e[0] - b['pts'][-1][0], e[1] - b['pts'][-1][1]) > 9.0:
+                    a['pts'] = list(a['pts']) + list(b['pts'])
+                    TRAFFIC.remove(b)
+                    changed = True
+                    break
+            if changed:
+                break
+    return len(TRAFFIC)
+
+def build_surf(rng):
+    """Foam: a swash line along the shore and three broken breaker lines offshore (flat white ribbons just above the sea plane)."""
+    zs = hf.SEA_LEVEL + 0.05
+    n = 0
+    ys = np.arange(-1700.0, 1700.0, 5.0)
+    xs = hf.coast_x(ys)
+    # swash line (continuous, variable width)
+    for i0 in range(0, len(ys) - 1, 12):
+        idx = range(i0, min(i0 + 13, len(ys)))
+        pts, wd = [], []
+        for i in idx:
+            y = float(ys[i])
+            w = 1.4 + 1.6 * abs(math.sin(y / 19.0 + 1.0)) + 1.2 * abs(math.sin(y / 7.3))
+            pts.append((float(xs[i]) + w * 0.5 - 0.3, y, zs))
+            wd.append(w)
+        if len(pts) > 1:
+            m = pts[len(pts) // 2]
+            ribbon(TM('GSurf', m[0], m[1]), pts, 1.0, 'foam', widths=wd)
+            n += 1
+    # breaker lines
+    for k, (d0, amp, per) in enumerate(((17.0, 6.0, 41.0), (40.0, 10.0, 67.0), (74.0, 14.0, 97.0))):
+        y = -1700.0
+        while y < 1700.0:
+            on = rng.uniform(14.0, 60.0)
+            off = rng.uniform(9.0, 45.0)
+            # keep clear of the intake structures
+            skip = any(abs(y + on / 2 - cy) < 34.0 for cy in (-65.88, 65.88)) and k == 0
+            if not skip:
+                pts, wd = [], []
+                m_ = max(3, int(on / 5.0))
+                for j in range(m_ + 1):
+                    yy = y + on * j / m_
+                    x = float(hf.coast_x(yy)) + d0 + amp * math.sin(yy / per + k)
+                    pts.append((x, yy, zs))
+                    t_ = j / m_
+                    wd.append((0.7 + (1.0 + 1.1 * k * 0.4) * math.sin(math.pi * t_)) * (0.8 + 0.4 * rng.random()))
+                m = pts[len(pts) // 2]
+                ribbon(TM('GSurf', m[0], m[1]), pts, 1.0, 'foam', widths=wd)
+                n += 1
+            y += on + off
+    return n
+
 def build_all(rng):
     OCC.rect(PLANT[0], PLANT[1], PLANT[2], PLANT[3])
     OCC.rect(BENCH[0], BENCH[1], BENCH[2], BENCH[3])
@@ -821,4 +873,6 @@ def build_all(rng):
     build_fences(rng)
     build_helipad_parking(rng)
     out['veg'] = build_vegetation(rng)
+    out['surf'] = build_surf(rng)
+    out['traffic_lanes'] = merge_traffic()
     return out

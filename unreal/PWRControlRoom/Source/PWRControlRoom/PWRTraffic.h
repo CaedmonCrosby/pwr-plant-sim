@@ -1,0 +1,64 @@
+// Copyright Caedmon Crosby. PWR plant simulator.
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "PWRTraffic.generated.h"
+
+class UInstancedStaticMeshComponent;
+class UStaticMesh;
+
+/** One traffic lane: a polyline in UE world space (cm) that cars follow in order. */
+USTRUCT(BlueprintType)
+struct FPWRTrafficPath
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) TArray<FVector> Points;
+	/** metres per second */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) float Speed = 25.f;
+	/** average gap between cars in metres */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) float Gap = 60.f;
+};
+
+/**
+ * Moving traffic on the real road network: cars (instanced static meshes) drive along lane polylines and wrap to the
+ * start when they reach the end. Fed by the level builder from the generator's manifest.
+ */
+UCLASS()
+class PWRCONTROLROOM_API APWRTraffic : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	APWRTraffic();
+	virtual void BeginPlay() override;
+	virtual void Tick(float Dt) override;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Traffic") TArray<FPWRTrafficPath> Paths;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Traffic") TArray<TObjectPtr<UStaticMesh>> CarMeshes;
+	/** Cars further than this (cm) from the player are not simulated visually (hidden by scale 0) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Traffic") float DrawDistance = 300000.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Traffic") int32 Seed = 1234;
+
+protected:
+	struct FCar
+	{
+		int32 Path;
+		float S;      // distance along path (cm)
+		int32 Mesh;
+		int32 Slot;   // instance index inside the mesh's ISM
+	};
+	struct FPathCache
+	{
+		TArray<float> Cum; // cumulative length (cm)
+		float Len = 0.f;
+	};
+	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> ISMs;
+	TArray<FCar> Cars;
+	TArray<FPathCache> Cache;
+	TArray<int32> MeshCount;
+	bool bInit = false;
+
+	void Init();
+	bool Eval(int32 PathIdx, float S, FVector& Pos, FRotator& Rot) const;
+};

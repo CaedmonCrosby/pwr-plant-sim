@@ -9,6 +9,7 @@ class UInstancedStaticMeshComponent;
 class ADirectionalLight;
 class ASkyLight;
 class AExponentialHeightFog;
+class ULightComponent;
 
 /**
  * Time of day + weather for the plant site. Drives the level's sun, sky light and height fog and spawns rain
@@ -36,6 +37,19 @@ public:
 	/** Wind speed in m/s (tilts the rain) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float Wind = 3.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float SunIntensityNoon = 10.f;
+	/** Day of year (1..365) for the sun path; 120 = end of April */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float DayOfYear = 120.f;
+	/** Site latitude (San Onofre) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float Latitude = 33.37f;
+	/** Compass bearing (deg) of the plant +x axis (toward the Pacific): 212.6 at SONGS */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float SeaBearing = 212.6f;
+	/** Coastal marine layer (low stratus, haze) 0..1 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather", meta = (ClampMin = "0", ClampMax = "1")) float MarineLayer = 0.f;
+
+	/** Auto-exposure EV100 limits. A 10 lux sun lit scene sits near EV 3, moonlit near EV -2. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float ExpMinDay = -1.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float ExpMinNight = 0.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float ExpMax = 9.f;
 
 	UFUNCTION(BlueprintCallable, Category = "PWR|Weather") void SetPreset(const FString& Name);
 	UFUNCTION(BlueprintPure, Category = "PWR|Weather") FString GetClockString() const;
@@ -49,7 +63,13 @@ protected:
 	UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> RainISM;
 	TWeakObjectPtr<class APostProcessVolume> PPV;
 	TWeakObjectPtr<ADirectionalLight> Sun;
+	TWeakObjectPtr<ADirectionalLight> Moon;
+	TArray<TWeakObjectPtr<ULightComponent>> NightComps;
+	TArray<float> NightBase;
+	float SunElevDeg = 60.f;
 	TWeakObjectPtr<ASkyLight> Sky;
+	TWeakObjectPtr<AActor> StarDome;
+	UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> StarMID;
 	TWeakObjectPtr<AExponentialHeightFog> HFog;
 	TArray<FVector> Drops;
 	float BaseFogDensity = 0.006f;

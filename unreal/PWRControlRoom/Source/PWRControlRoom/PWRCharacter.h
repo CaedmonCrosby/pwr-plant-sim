@@ -63,6 +63,8 @@ public:
 	UFUNCTION(Exec) void PWRWeather(const FString& Preset);
 	/** Like PWRWeather but jumps instantly (no blend) */
 	UFUNCTION(Exec) void PWRWeatherNow(const FString& Preset);
+	/** PWRExp <minDay> <minNight> <max>: auto-exposure EV100 limits (debug) */
+	UFUNCTION(Exec) void PWRExp(float MinDay, float MinNight, float Max);
 	UFUNCTION(Exec) void PWRFly();
 	UFUNCTION(Exec) void PWRPos();
 

@@ -577,6 +577,16 @@ void APWRCharacter::PWRWeatherNow(const FString& Preset)
 	}
 }
 
+void APWRCharacter::PWRExp(float MinDay, float MinNight, float Max)
+{
+	if (APWRWeather* W = FindWeather(GetWorld()))
+	{
+		W->ExpMinDay = MinDay;
+		W->ExpMinNight = MinNight;
+		W->ExpMax = Max;
+	}
+}
+
 void APWRCharacter::PWRFly()
 {
 	bFlying = !bFlying;
