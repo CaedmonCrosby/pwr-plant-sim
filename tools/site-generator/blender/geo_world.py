@@ -1,0 +1,824 @@
+"""Real-world layer around SONGS: OSM roads / rails / power lines / buildings / tanks / fences, plus SoCal vegetation.
+
+Everything comes from geo/geo_world.json (OSM, already transformed into the plant frame by geo/extract_world.py)
+and sits on the DEM height field (hf.py).  Meshes are split into 700 m tiles so Unreal can cull them.
+
+Not drawn here: anything inside the plant zone (build_all.py builds the plant, PA, internal roads and the switchyard).
+"""
+import math, json, os, random
+import numpy as np
+from lib import *
+from kit import *
+import hf, world, siteb
+
+W = json.load(open(os.path.join(hf.GEO, "geo_world.json")))
+MBS = []
+_TILES = {}
+TS = 700.0
+EXT = (hf.GX0 + 12.0, hf.GX1 - 12.0, hf.GY0 + 12.0, hf.GY1 - 12.0)
+PLANT = (-82.0, 132.0, -206.0, 206.0)           # plant pad box, everything here is hand built
+CORE = (-90.0, 135.0, -176.0, 176.0)
+BENCH = (-172.0, -90.0, -150.0, 160.0)          # switchyard bench
+ISFSI = (-78.0, 68.0, -348.0, -282.0)
+
+
+def TM(name, x, y):
+    k = (name, int(math.floor(x / TS)), int(math.floor(y / TS)))
+    m = _TILES.get(k)
+    if m is None:
+        m = MB('%s_%d_%d' % (name, k[1] + 10, k[2] + 10))
+        _TILES[k] = m
+        MBS.append(m)
+    return m
+
+
+def inbox(x, y, b, m=0.0):
+    return b[0] - m <= x <= b[1] + m and b[2] - m <= y <= b[3] + m
+
+
+def inside(x, y):
+    return EXT[0] <= x <= EXT[1] and EXT[2] <= y <= EXT[3]
+
+
+def hz(P):
+    A = np.asarray(P, dtype=np.float64)
+    return hf.height(A[:, 0], A[:, 1])
+
+
+def smooth(z, win):
+    if win <= 0 or len(z) < 3:
+        return z
+    k = np.ones(2 * win + 1) / (2 * win + 1)
+    zp = np.pad(z, win, mode='edge')
+    return np.convolve(zp, k, 'valid')
+
+
+def dens(pts, step):
+    return [(p[0], p[1]) for p in resample([(p[0], p[1]) for p in pts], step)]
+
+
+def emit(name, P3, width, mat, chunk=10, z_off=0.0, uvs=1.0):
+    i = 0
+    n = len(P3)
+    while i < n - 1:
+        seg = P3[i:i + chunk]
+        if len(seg) < 2:
+            break
+        m = seg[len(seg) // 2]
+        ribbon(TM(name, m[0], m[1]), seg, width, mat, z_off=z_off, uvs=uvs)
+        i += chunk - 1
+
+
+def emit_dash(name, P3, on, off, w, mat, chunk=10):
+    i = 0
+    n = len(P3)
+    while i < n - 1:
+        seg = P3[i:i + chunk]
+        if len(seg) < 2:
+            break
+        m = seg[len(seg) // 2]
+        world.dash(TM(name, m[0], m[1]), seg, on, off, w, mat)
+        i += chunk - 1
+
+
+# ------------------------------------------------------------------ occupancy raster (no veg on top of things)
+class Occ:
+    def __init__(s):
+        s.x0, s.y0, s.res = hf.GX0, hf.GY0, 3.0
+        s.nx = int((hf.GX1 - hf.GX0) / s.res) + 2
+        s.ny = int((hf.GY1 - hf.GY0) / s.res) + 2
+        s.a = np.zeros((s.ny, s.nx), dtype=bool)
+
+    def rect(s, x0, x1, y0, y1):
+        i0 = max(0, int((x0 - s.x0) / s.res))
+        i1 = min(s.nx, int((x1 - s.x0) / s.res) + 1)
+        j0 = max(0, int((y0 - s.y0) / s.res))
+        j1 = min(s.ny, int((y1 - s.y0) / s.res) + 1)
+        if i1 > i0 and j1 > j0:
+            s.a[j0:j1, i0:i1] = True
+
+    def line(s, pts, r):
+        for (x, y) in dens(pts, s.res * 1.5):
+            s.rect(x - r, x + r, y - r, y + r)
+
+    def at(s, X, Y):
+        i = np.clip(((X - s.x0) / s.res).astype(int), 0, s.nx - 1)
+        j = np.clip(((Y - s.y0) / s.res).astype(int), 0, s.ny - 1)
+        return s.a[j, i]
+
+
+OCC = Occ()
+
+
+# ------------------------------------------------------------------ roads
+ROADW = {
+    'motorway': 18.8, 'motorway_link': 7.5, 'trunk': 12.0, 'primary': 12.0, 'secondary': 10.0, 'tertiary': 8.6,
+    'tertiary_link': 6.5, 'unclassified': 7.6, 'residential': 7.0, 'service': 5.2, 'track': 3.8, 'path': 1.8, 'cycleway': 2.4,
+}
+
+
+def build_roads(rng):
+    nroad = 0
+    for r in W['roads']:
+        t = r['t']
+        hw = t.get('highway')
+        if hw not in ROADW or t.get('tunnel') == 'yes':
+            continue
+        P0 = [(p[0], p[1]) for p in r['pts']]
+        if not any(inside(x, y) for x, y in P0):
+            continue
+        if all(inbox(x, y, PLANT) for x, y in P0):
+            continue
+        w = ROADW[hw]
+        lanes = int(t.get('lanes', '2')) if str(t.get('lanes', '2')).isdigit() else 2
+        oneway = t.get('oneway') == 'yes' or hw == 'motorway'
+        if hw == 'motorway':
+            w = lanes * 3.65 + 4.2
+        elif hw in ('tertiary', 'unclassified') and lanes >= 3:
+            w = lanes * 3.4 + 1.0
+        elif hw == 'service' and t.get('service') == 'parking_aisle':
+            w = 6.0
+        paved = hw not in ('track', 'path') and t.get('surface') not in ('unpaved', 'dirt', 'ground', 'gravel', 'sand', 'compacted', 'fine_gravel')
+        mat = 'asphalt' if paved else 'dirt'
+        if hw == 'cycleway':
+            mat = 'concrete_new'
+        if len(P0) > 2 and polyline_len(P0) / (len(P0) - 1) > 22:
+            P0 = [(p[0], p[1]) for p in catmull(P0, 5)]
+        P = dens(P0, 4.0)
+        if len(P) < 2:
+            continue
+        P = [p for p in P if inside(*p)] or []
+        if len(P) < 2:
+            continue
+        zt = hz(P)
+        bridge = t.get('bridge') == 'yes'
+        if bridge:
+            n = len(P)
+            za = float(zt[:3].mean())
+            zb = float(zt[-3:].mean())
+            z = za + (zb - za) * np.linspace(0, 1, n)
+            z = np.maximum(z, zt)
+        else:
+            z = smooth(zt, 2)
+        z = z + 0.14
+        P3 = [(P[i][0], P[i][1], float(z[i])) for i in range(len(P))]
+        emit('GRoad', P3, w, mat)
+        OCC.line(P, w / 2 + 2.5)
+        nroad += 1
+        zm = 0.05
+        if paved:
+            if hw == 'motorway':
+                lw = (w - 4.2) / lanes
+                left = w / 2 - 1.2
+                emit('GMark', world._offset(P3, left, zm), 0.15, 'road_line_yellow') if False else None
+                emit('GMark', world._offset(P3, left, zm), 0.16, 'road_line_yellow')
+                emit('GMark', world._offset(P3, -(w / 2 - 3.0), zm), 0.16, 'road_line_white')
+                for k in range(1, lanes):
+                    emit_dash('GMark', world._offset(P3, left - k * lw, zm), 3.0, 9.0, 0.14, 'road_line_white')
+            elif hw in ('tertiary', 'unclassified', 'secondary', 'primary') and not oneway:
+                emit('GMark', world._offset(P3, w / 2 - 0.35, zm), 0.13, 'road_line_white')
+                emit('GMark', world._offset(P3, -(w / 2 - 0.35), zm), 0.13, 'road_line_white')
+                emit('GMark', world._offset(P3, 0.13, zm), 0.11, 'road_line_yellow')
+                emit('GMark', world._offset(P3, -0.13, zm), 0.11, 'road_line_yellow')
+            elif hw in ('tertiary', 'unclassified') and oneway:
+                emit('GMark', world._offset(P3, w / 2 - 0.35, zm), 0.13, 'road_line_yellow')
+                emit('GMark', world._offset(P3, -(w / 2 - 0.35), zm), 0.13, 'road_line_white')
+            elif hw == 'residential' and w >= 6.5:
+                emit_dash('GMark', world._offset(P3, 0.0, zm), 3.0, 6.0, 0.11, 'road_line_yellow')
+            elif hw == 'service' and w >= 5.0 and polyline_len(P) > 40 and t.get('service') != 'parking_aisle':
+                emit_dash('GMark', world._offset(P3, 0.0, zm), 2.0, 6.0, 0.1, 'road_line_white')
+        if bridge:
+            for i in range(0, len(P3) - 1):
+                a, b = P3[i], P3[i + 1]
+                L = math.hypot(b[0] - a[0], b[1] - a[1])
+                ang = math.atan2(b[1] - a[1], b[0] - a[0])
+                mx, my, mz = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2
+                mb = TM('GBridge', mx, my)
+                box(mb, mx, my, mz - 1.6, L + 0.15, w + 0.7, 1.55, 'concrete', rot=ang, bottom=True)
+                nx_, ny_ = -math.sin(ang), math.cos(ang)
+                for sg in (-1, 1):
+                    box(mb, mx + nx_ * sg * (w / 2 + 0.2), my + ny_ * sg * (w / 2 + 0.2), mz, L + 0.1, 0.4, 0.95, 'concrete', rot=ang)
+                if i % 6 == 3:
+                    gz0 = hf.h1(mx, my)
+                    if mz - 1.6 - gz0 > 1.2:
+                        for sg in (-1, 1):
+                            cyl(mb, mx + nx_ * sg * (w / 2 - 1.5), my + ny_ * sg * (w / 2 - 1.5), gz0 - 0.5, 0.85, mz - 1.6 - gz0 + 0.5, 12, 'concrete')
+        # traffic
+        if paved and hw in ('motorway', 'tertiary', 'unclassified', 'secondary', 'primary', 'residential'):
+            put_traffic(rng, P3, w, hw, oneway, lanes)
+    return nroad
+
+
+def put_traffic(rng, P3, w, hw, oneway, lanes):
+    L = 0.0
+    dens_m = {'motorway': 70.0, 'tertiary': 120.0, 'unclassified': 140.0, 'secondary': 100.0, 'primary': 90.0, 'residential': 400.0}[hw]
+    for i in range(len(P3) - 1):
+        a, b = P3[i], P3[i + 1]
+        d = math.hypot(b[0] - a[0], b[1] - a[1])
+        L += d
+        ang = math.atan2(b[1] - a[1], b[0] - a[0])
+        if hw == 'residential':
+            continue
+        nl = lanes if hw == 'motorway' else 1
+        for ln in range(nl):
+            if rng.random() < d / dens_m:
+                f = rng.random()
+                x = a[0] + (b[0] - a[0]) * f
+                y = a[1] + (b[1] - a[1]) * f
+                z = a[2] + (b[2] - a[2]) * f
+                if hw == 'motorway':
+                    lw = (w - 4.2) / lanes
+                    off = (w / 2 - 1.2) - (ln + 0.5) * lw
+                    s = 1
+                else:
+                    s = 1 if (oneway or rng.random() < 0.5) else -1
+                    off = -s * (w / 4)
+                px = x - math.sin(ang) * off
+                py = y + math.cos(ang) * off
+                rot = math.degrees(ang) + (0 if s > 0 else 180)
+                world.place_car(px, py, z, rot, rng)
+    # parked cars along residential kerbs
+    if hw == 'residential':
+        acc = 0.0
+        for i in range(len(P3) - 1):
+            a, b = P3[i], P3[i + 1]
+            d = math.hypot(b[0] - a[0], b[1] - a[1])
+            acc += d
+            if acc > 26.0:
+                acc = 0.0
+                if rng.random() < 0.55:
+                    ang = math.atan2(b[1] - a[1], b[0] - a[0])
+                    sd = rng.choice((-1, 1))
+                    off = sd * (w / 2 - 1.1)
+                    world.place_car(a[0] - math.sin(ang) * off, a[1] + math.cos(ang) * off, a[2], math.degrees(ang) + (0 if sd < 0 else 180), rng)
+
+
+# ------------------------------------------------------------------ railways
+def build_rails(rng):
+    n = 0
+    for r in W['rails']:
+        t = r['t']
+        if t.get('railway') not in ('rail', 'abandoned', 'disused', None):
+            continue
+        P0 = [(p[0], p[1]) for p in r['pts']]
+        if not any(inside(x, y) for x, y in P0):
+            continue
+        # the on-site spur is rebuilt with the plant
+        if all(inbox(x, y, CORE) for x, y in P0):
+            continue
+        P0 = [(x, y) for (x, y) in P0 if not inbox(x, y, (-90.0, 135.0, -176.0, 176.0))] if False else P0
+        if len(P0) > 2 and polyline_len(P0) / (len(P0) - 1) > 30:
+            P0 = [(p[0], p[1]) for p in catmull(P0, 5)]
+        P = [p for p in dens(P0, 3.0) if inside(*p) and not inbox(p[0], p[1], CORE)]
+        if len(P) < 3:
+            continue
+        zt = hz(P)
+        bridge = t.get('bridge') == 'yes'
+        if bridge:
+            za, zb = float(zt[:3].mean()), float(zt[-3:].mean())
+            z = np.maximum(za + (zb - za) * np.linspace(0, 1, len(P)), zt)
+        else:
+            z = smooth(zt, 3)
+        P3 = [(P[i][0], P[i][1], float(z[i]) + 0.10) for i in range(len(P))]
+        build_track(P3)
+        OCC.line(P, 6.0)
+        if bridge:
+            for i in range(0, len(P3) - 1, 2):
+                a, b = P3[i], P3[min(i + 2, len(P3) - 1)]
+                ang = math.atan2(b[1] - a[1], b[0] - a[0])
+                mx, my, mz = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2
+                box(TM('GBridge', mx, my), mx, my, mz - 1.8, math.hypot(b[0] - a[0], b[1] - a[1]) + 0.1, 5.2, 'concrete', rot=ang, bottom=True)
+        n += 1
+    return n
+
+
+def build_track(P3):
+    emit('GRail', P3, 4.6, 'gravel_white', chunk=12)
+    nrm = lambda P: world._offset(P, 0.0, 0.0)
+    L = polyline_len(P3)
+    # sleepers every 0.8 m (flat quads), rails as thin steel members
+    i = 0
+    acc = 0.0
+    for i in range(len(P3) - 1):
+        a, b = P3[i], P3[i + 1]
+        d = math.hypot(b[0] - a[0], b[1] - a[1])
+        if d < 1e-6:
+            continue
+        ux, uy = (b[0] - a[0]) / d, (b[1] - a[1]) / d
+        mb = TM('GRail', a[0], a[1])
+        t_ = -acc
+        while t_ < d:
+            if t_ >= 0:
+                f = t_ / d
+                cx, cy, cz = a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f
+                h = 1.3
+                p0 = (cx - uy * h + ux * 0.13, cy + ux * h + uy * 0.13, cz + 0.07)
+                p1 = (cx + uy * h + ux * 0.13, cy - ux * h + uy * 0.13, cz + 0.07)
+                p2 = (cx + uy * h - ux * 0.13, cy - ux * h - uy * 0.13, cz + 0.07)
+                p3 = (cx - uy * h - ux * 0.13, cy + ux * h - uy * 0.13, cz + 0.07)
+                mb.face([p0, p1, p2, p3], 'wood_dark')
+            t_ += 0.8
+        acc = (acc + d) % 0.8
+    for off in (-0.7175, 0.7175):
+        Q = world._offset(P3, off, 0.0)
+        j = 0
+        while j < len(Q) - 1:
+            seg = Q[j:j + 3]
+            if len(seg) > 1:
+                strut(TM('GRail', seg[0][0], seg[0][1]), (seg[0][0], seg[0][1], seg[0][2] + 0.15), (seg[-1][0], seg[-1][1], seg[-1][2] + 0.15), 0.12, 'steel_rail', h=0.2)
+            j += 2
+
+
+# ------------------------------------------------------------------ power
+def nearest_line_dir(x, y):
+    best = (1e18, (1.0, 0.0), None)
+    for li, l in enumerate(W['lines']):
+        P = l['pts']
+        for i in range(len(P) - 1):
+            ax, ay = P[i]
+            bx, by = P[i + 1]
+            dx, dy = bx - ax, by - ay
+            L2 = dx * dx + dy * dy
+            if L2 < 1e-9:
+                continue
+            t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / L2))
+            d = (x - ax - t * dx) ** 2 + (y - ay - t * dy) ** 2
+            if d < best[0]:
+                L = math.sqrt(L2)
+                best = (d, (dx / L, dy / L), li)
+    return best
+
+
+def build_power(rng):
+    towers = {}
+    for tw in W['towers']:
+        x, y = tw['p']
+        if not inside(x, y) or inbox(x, y, PLANT):
+            continue
+        d, tdir, li = nearest_line_dir(x, y)
+        towers[(round(x, 1), round(y, 1))] = (x, y, tdir, tw['k'], li)
+    for (x, y, tdir, kind, li) in towers.values():
+        z = hf.h1(x, y)
+        mb = TM('GPower', x, y)
+        px, py = -tdir[1], tdir[0]
+        if kind == 'tower':
+            H = 43.0
+            lattice_mast(mb, x, y, z - 0.3, H, 9.0, 2.6, 'steel_galv', n=9, bar=0.2)
+            for zz, wid in ((z + 30.0, 10.0), (z + 36.0, 11.0), (z + 42.0, 8.5)):
+                strut(mb, (x - px * wid / 2, y - py * wid / 2, zz), (x + px * wid / 2, y + py * wid / 2, zz), 0.32, 'steel_galv')
+                for s_ in (-1, 1):
+                    ix, iy = x + px * s_ * wid / 2, y + py * s_ * wid / 2
+                    cyl(mb, ix, iy, zz - 2.3, 0.09, 2.3, 6, 'insulator', cap_top=False)
+        else:
+            H = 21.0
+            cyl(mb, x, y, z - 0.3, 0.32, H + 0.3, 10, 'wood_dark', r_top=0.22)
+            for zz, wid in ((z + H - 1.0, 4.2), (z + H - 4.5, 3.4)):
+                strut(mb, (x - px * wid / 2, y - py * wid / 2, zz), (x + px * wid / 2, y + py * wid / 2, zz), 0.2, 'wood_dark')
+        OCC.rect(x - 6, x + 6, y - 6, y + 6)
+    # conductors along each line between structures
+    skey = {k: v for k, v in towers.items()}
+
+    def find(px_, py_):
+        for dx in (-0.5, 0, 0.5):
+            for dy in (-0.5, 0, 0.5):
+                pass
+        best, bd = None, 6.0
+        for v in towers.values():
+            d = math.hypot(v[0] - px_, v[1] - py_)
+            if d < bd:
+                best, bd = v, d
+        return best
+
+    for li, l in enumerate(W['lines']):
+        P = l['pts']
+        S = [find(px_, py_) for (px_, py_) in P]
+        for i in range(len(P) - 1):
+            a, b = S[i], S[i + 1]
+            if a is None or b is None:
+                continue
+            tw = a[3] == 'tower' and b[3] == 'tower'
+            za, zb = hf.h1(a[0], a[1]), hf.h1(b[0], b[1])
+            dirx, diry = b[0] - a[0], b[1] - a[1]
+            L = math.hypot(dirx, diry)
+            if L < 5 or L > 900:
+                continue
+            ux, uy = dirx / L, diry / L
+            px, py = -uy, ux
+            if tw:
+                heights = ((30.0, 5.0), (36.0, 5.5), (42.0, 4.25))
+            else:
+                heights = ((20.0, 2.1), (16.5, 1.7))
+            for hh, off in heights:
+                for s_ in (-1, 1):
+                    p0 = (a[0] + px * off * s_, a[1] + py * off * s_, za + hh - (2.3 if tw else 0.3))
+                    p1 = (b[0] + px * off * s_, b[1] + py * off * s_, zb + hh - (2.3 if tw else 0.3))
+                    n = max(6, int(L / 25.0))
+                    sag = 0.022 * L
+                    pts_ = []
+                    for k in range(n + 1):
+                        tt = k / n
+                        pts_.append((p0[0] + (p1[0] - p0[0]) * tt, p0[1] + (p1[1] - p0[1]) * tt, p0[2] + (p1[2] - p0[2]) * tt - sag * 4 * tt * (1 - tt)))
+                    mid = pts_[len(pts_) // 2]
+                    tube(TM('GPower', mid[0], mid[1]), pts_, 0.045, 4, 'cable', caps=False)
+
+
+# ------------------------------------------------------------------ buildings
+WALLS = ['plaster_white', 'plaster_white', 'plaster_tan', 'plaster_tan', 'plaster_grey', 'plaster_yellow', 'plaster_pink', 'plaster_blue']
+
+
+def poly_area(P):
+    s = 0.0
+    for i in range(len(P)):
+        a, b = P[i], P[(i + 1) % len(P)]
+        s += a[0] * b[1] - b[0] * a[1]
+    return abs(s) / 2
+
+
+def min_rect(P):
+    A = np.array(P)
+    best = None
+    n = len(A)
+    for i in range(n):
+        e = A[(i + 1) % n] - A[i]
+        if abs(e[0]) + abs(e[1]) < 1e-6:
+            continue
+        a = math.atan2(e[1], e[0])
+        c, s = math.cos(-a), math.sin(-a)
+        R = np.stack([A[:, 0] * c - A[:, 1] * s, A[:, 0] * s + A[:, 1] * c], 1)
+        mn, mx = R.min(0), R.max(0)
+        area = float((mx - mn).prod())
+        if best is None or area < best[0]:
+            best = (area, a, mn, mx)
+    area, a, mn, mx = best
+    cxl, cyl_ = (mn + mx) / 2
+    cx = cxl * math.cos(a) - cyl_ * math.sin(a)
+    cy = cxl * math.sin(a) + cyl_ * math.cos(a)
+    return cx, cy, float(mx[0] - mn[0]), float(mx[1] - mn[1]), a
+
+
+def windows(mb, cx, cy, rot, sx, sy, z0, H, fh, door=True, rng=None):
+    hx, hy = sx / 2, sy / 2
+    c, s = math.cos(rot), math.sin(rot)
+    T = lambda x, y: (cx + x * c - y * s, cy + x * s + y * c)
+    loc = [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)]
+    floors = max(1, int(round(H / fh)))
+    for i in range(4):
+        a, b = loc[i], loc[(i + 1) % 4]
+        L = math.hypot(b[0] - a[0], b[1] - a[1])
+        if L < 3.0:
+            continue
+        ex, ey = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        ox, oy = ey, -ex
+        nwin = max(1, int((L - 1.0) / 3.4))
+        for f in range(floors):
+            zs = z0 + f * fh + 0.95
+            if zs + 1.2 > z0 + H - 0.2:
+                break
+            for k in range(nwin):
+                u = (k + 0.5) * L / nwin
+                ww = 0.65
+                P = []
+                for (uu, zz) in ((u - ww, zs), (u + ww, zs), (u + ww, zs + 1.25), (u - ww, zs + 1.25)):
+                    lx = a[0] + ex * uu + ox * 0.04
+                    ly = a[1] + ey * uu + oy * 0.04
+                    wx, wy = T(lx, ly)
+                    P.append((wx, wy, zz))
+                mb.face(P, 'glass_blue')
+
+
+def build_buildings(rng):
+    n = 0
+    for b in W['buildings']:
+        P = [tuple(p) for p in b['pts']]
+        if P[0] == P[-1]:
+            P = P[:-1]
+        if len(P) < 3:
+            continue
+        cx = sum(p[0] for p in P) / len(P)
+        cy = sum(p[1] for p in P) / len(P)
+        if not inside(cx, cy):
+            continue
+        if inbox(cx, cy, PLANT) or inbox(cx, cy, BENCH) or inbox(cx, cy, ISFSI):
+            continue
+        if hf.sea_sdf(np.array([cx]), np.array([cy]))[0] > -4:
+            continue
+        t = b['t']
+        typ = t.get('building', 'yes')
+        area = poly_area(P)
+        if area < 6.0:
+            continue
+        Z = hz(P + [(cx, cy)])
+        zb = float(Z.min())
+        zt = float(Z.max())
+        h = None
+        if 'height' in t:
+            try:
+                h = float(str(t['height']).split()[0])
+            except Exception:
+                pass
+        if h is None and 'building:levels' in t:
+            try:
+                h = float(t['building:levels']) * 3.2 + 0.8
+            except Exception:
+                pass
+        r = random.Random(b.get('id', 1) % 100003)
+        roof = 'flat'
+        wall = r.choice(WALLS)
+        rmat = 'concrete'
+        if typ in ('house', 'detached', 'residential'):
+            h = h or r.uniform(4.0, 5.2)
+            roof = 'gable'
+            rmat = 'tile_roof' if r.random() < 0.75 else 'shingle'
+        elif typ == 'static_caravan':
+            h = h or 2.9
+            wall = 'paint_white'
+            rmat = 'paint_white'
+        elif typ == 'school':
+            h = h or 5.0
+            wall = 'plaster_tan'
+            rmat = 'concrete'
+        elif typ in ('industrial', 'warehouse', 'service', 'commercial', 'retail'):
+            h = h or r.uniform(7.0, 10.0)
+            wall = 'corrugated' if r.random() < 0.7 else 'plaster_grey'
+            rmat = 'concrete'
+        else:
+            if area < 30:
+                h = h or 2.8
+            elif area < 130:
+                h = h or r.uniform(3.4, 4.6)
+                if r.random() < 0.5:
+                    roof = 'gable'
+                    rmat = 'tile_roof'
+            elif area < 900:
+                h = h or r.uniform(4.5, 6.5)
+            else:
+                h = h or r.uniform(7.5, 11.0)
+                wall = 'corrugated' if r.random() < 0.6 else wall
+        mb = TM('GBld', cx, cy)
+        zbase = zb - 0.5
+        rx, ry, sx, sy, a = min_rect(P)
+        fill = area / max(1.0, sx * sy)
+        if len(P) <= 6 and fill > 0.8:
+            if sy > sx:
+                sx, sy = sy, sx
+                a += math.pi / 2
+            hh = h + (zt - zb) * 0.0 + 0.5
+            box(mb, rx, ry, zbase, sx, sy, hh, wall, rot=a, top=rmat if roof == 'flat' else wall)
+            if roof == 'gable':
+                gable(mb, rx, ry, zbase + hh, sx, sy, min(sy * 0.3, 2.4), rmat, rot=a, over=0.35, gmat=wall)
+            else:
+                # parapet
+                box(mb, rx, ry, zbase + hh, sx + 0.1, sy + 0.1, 0.0, rmat) if False else None
+            if area > 40:
+                windows(mb, rx, ry, a, sx, sy, zb, h, 3.4 if typ != 'school' else 3.6)
+        else:
+            nP = len(P)
+            for i in range(nP):
+                p, q = P[i], P[(i + 1) % nP]
+                mb.face([(p[0], p[1], zbase), (q[0], q[1], zbase), (q[0], q[1], zbase + h + 0.5), (p[0], p[1], zbase + h + 0.5)], wall)
+            mb.face([(p[0], p[1], zbase + h + 0.5) for p in P], rmat)
+            # plain polygon: orient roof upward
+        mm = max(sx, sy) / 2 + 3.0
+        OCC.rect(cx - mm, cx + mm, cy - mm, cy + mm)
+        n += 1
+    return n
+
+
+# ------------------------------------------------------------------ tanks, fences, helipad, parking
+def build_tanks(rng):
+    for tk in W['tanks']:
+        x, y = tk['c']
+        r = tk['r']
+        if not inside(x, y):
+            continue
+        z = hf.h1(x, y)
+        mb = TM('GTank', x, y)
+        h = float(np.clip(r * 2.0, 7.0, 15.0))
+        mat = rng.choice(['steel_paint_blue', 'paint_white', 'steel'])
+        if r > 4.0:
+            tank_v(mb, x, y, z, r, h, mat, dome_top=True, seg=28, ladder=True)
+        else:
+            tank_v(mb, x, y, z, r, h * 0.8, mat, dome_top=False, seg=20, ladder=False)
+        OCC.rect(x - r - 3, x + r + 3, y - r - 3, y + r + 3)
+
+
+def build_fences(rng):
+    for bar in W['barriers']:
+        t = bar['t']
+        P = [(p[0], p[1]) for p in bar['pts']]
+        if not any(inside(x, y) for x, y in P):
+            continue
+        if t.get('barrier') == 'fence':
+            closed = P[0] == P[-1]
+            if closed:
+                P = P[:-1]
+            D = [(p[0], p[1]) for p in resample(P + ([P[0]] if closed else []), 20.0)] if False else P
+            siteb.fence_poly(TM('GFence', P[0][0], P[0][1]), D, hf.h1, 2.4, razor=False, closed=closed, post_step=3.5)
+        else:
+            for i in range(len(P) - 1):
+                a, b = P[i], P[i + 1]
+                L = math.hypot(b[0] - a[0], b[1] - a[1])
+                n = max(1, int(L / 3.0))
+                for k in range(n):
+                    f = (k + 0.5) / n
+                    x, y = a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f
+                    box(TM('GFence', x, y), x, y, hf.h1(x, y) - 0.2, L / n + 0.05, 0.3, 2.0, 'concrete', rot=math.atan2(b[1] - a[1], b[0] - a[0]))
+
+
+def build_helipad_parking(rng):
+    for a in W['areas']:
+        t = a['t']
+        P = [tuple(p) for p in a['pts']]
+        if P[0] == P[-1]:
+            P = P[:-1]
+        cx = sum(p[0] for p in P) / len(P)
+        cy = sum(p[1] for p in P) / len(P)
+        if not inside(cx, cy) or inbox(cx, cy, PLANT):
+            continue
+        if t.get('aeroway') == 'helipad':
+            z = hf.h1(cx, cy)
+            mb = TM('GBld', cx, cy)
+            cyl(mb, cx, cy, z, 11.0, 0.15, 36, 'concrete_new', cap_top=True)
+            cyl(mb, cx, cy, z + 0.15, 9.5, 0.02, 36, 'paint_yellow', cap_top=True)
+            cyl(mb, cx, cy, z + 0.17, 8.6, 0.02, 36, 'concrete_new', cap_top=True)
+            box(mb, cx, cy, z + 0.19, 1.0, 6.2, 0.01, 'paint_white')
+            box(mb, cx, cy, z + 0.19, 5.0, 1.0, 0.01, 'paint_white')
+            box(mb, cx - 3.0, cy, z + 0.19, 1.0, 6.2, 0.01, 'paint_white')
+            box(mb, cx + 3.0, cy, z + 0.19, 1.0, 6.2, 0.01, 'paint_white')
+        elif t.get('amenity') == 'parking':
+            area = poly_area(P)
+            if area < 150 or len(P) > 40:
+                continue
+            rx, ry, sx, sy, ang = min_rect(P)
+            z = float(hz([(rx, ry)])[0])
+            paved = t.get('surface') not in ('sand', 'unpaved', 'gravel', 'dirt')
+            mbA = TM('GRoad', rx, ry)
+            mbM = TM('GMark', rx, ry)
+            if paved and sx > 12 and sy > 12:
+                dz = z - 10.0
+                local_build(world.parking_lot, ['GRoad', 'GMark'], [mbA, mbM], rx, ry, dz, math.degrees(ang),
+                            -sx / 2, -sy / 2, sx / 2, sy / 2, rng, 'y', 0.45, 10.0, False, False)
+            else:
+                box(mbA, rx, ry, z + 0.04, sx, sy, 0.06, 'dirt' if not paved else 'asphalt', rot=ang)
+            OCC.rect(rx - sx / 2 - 2, rx + sx / 2 + 2, ry - sx / 2 - 2, ry + sx / 2 + 2)
+
+
+def local_build(fn, names, targets, x, y, dz, rot_deg, *a, **k):
+    """Run a builder in local coordinates (origin, z as built) and merge it rotated/translated, moving new lights/instances too."""
+    nl = len(LIGHTS)
+    ni = {kk: len(v) for kk, v in INST.items()}
+    temps = [MB(n) for n in names]
+    fn(*temps, *a, **k)
+    rot = math.radians(rot_deg)
+    c, s = math.cos(rot), math.sin(rot)
+    for t, tg in zip(temps, targets):
+        tg.merge(t, x, y, dz, rot)
+    for L in LIGHTS[nl:]:
+        px, py = L['x'], L['y']
+        L['x'] = px * c - py * s + x
+        L['y'] = px * s + py * c + y
+        L['z'] = L['z'] + dz
+    for kk, lst in INST.items():
+        for idx in range(ni.get(kk, 0), len(lst)):
+            px, py, pz, r, sc = lst[idx]
+            lst[idx] = (px * c - py * s + x, px * s + py * c + y, pz + dz, r + rot_deg, sc)
+    return temps
+
+
+# ------------------------------------------------------------------ vegetation
+def sample(rng_np, n_cand, region, prob_fn, n_max):
+    x0, x1, y0, y1 = region
+    out = []
+    got = 0
+    while got < n_max and len(out) < 40:
+        xs = rng_np.uniform(x0, x1, n_cand)
+        ys = rng_np.uniform(y0, y1, n_cand)
+        p = prob_fn(xs, ys)
+        ok = rng_np.uniform(0, 1, n_cand) < p
+        out.append(np.stack([xs[ok], ys[ok]], 1))
+        got += int(ok.sum())
+    if not out:
+        return np.zeros((0, 2))
+    A = np.concatenate(out, 0)
+    if len(A) > n_max:
+        A = A[rng_np.choice(len(A), n_max, replace=False)]
+    return A
+
+
+def build_vegetation(rng):
+    nr = np.random.RandomState(7)
+    r = random.Random(11)
+    LC = lambda nm, X, Y: hf.landcover(nm, X, Y)
+    plant_c = np.array([-120.0, 0.0])
+
+    def common(X, Y):
+        sdf = hf.sea_sdf(X, Y)
+        occ = OCC.at(X, Y)
+        pl = (X > PLANT[0]) & (X < PLANT[1]) & (np.abs(Y) < PLANT[3])
+        ben = (X > BENCH[0]) & (X < BENCH[1]) & (Y > BENCH[2]) & (Y < BENCH[3])
+        isf = (X > ISFSI[0]) & (X < ISFSI[1]) & (Y > ISFSI[2]) & (Y < ISFSI[3])
+        ok = (~occ) & (~pl) & (~ben) & (~isf) & (sdf < -14.0)
+        d = np.hypot(X - plant_c[0], Y - plant_c[1])
+        dw = 0.22 + 0.78 * np.exp(-d / 650.0)
+        return ok, dw, sdf
+
+    def slope(X, Y):
+        a = hf._bil(hf._DEM, X, Y)
+        return np.hypot(hf._bil(hf._DEM, X + 5, Y) - a, hf._bil(hf._DEM, X, Y + 5) - a) / 5.0
+
+    region = (hf.GX0 + 60, 160.0, hf.GY0 + 60, hf.GY1 - 60)
+
+    def shrub_p(X, Y):
+        ok, dw, sdf = common(X, Y)
+        sc, bu, sa = LC('scrub', X, Y), LC('built', X, Y), LC('sand', X, Y)
+        base = 0.16 + 0.8 * sc + 0.5 * LC('wood', X, Y)
+        base = base * (0.7 + 0.5 * hf.fbm(X / 35.0, Y / 35.0, 3, 31))
+        return np.where(ok, np.clip(base * (1 - bu) * (1 - sa) * dw * 1.4, 0, 1), 0)
+
+    def tuft_p(X, Y):
+        ok, dw, sdf = common(X, Y)
+        bu, sa = LC('built', X, Y), LC('sand', X, Y)
+        return np.where(ok, np.clip(0.7 * (1 - bu) * (1 - sa * 0.8) * dw * (0.5 + hf.fbm(X / 22.0, Y / 22.0, 2, 71)), 0, 1), 0)
+
+    def tree_p(X, Y):
+        ok, dw, sdf = common(X, Y)
+        sl = slope(X, Y)
+        p = 0.9 * LC('wood', X, Y) + 0.45 * LC('wetland', X, Y) + 0.04 * LC('scrub', X, Y)
+        p = p * (1 - np.clip((sl - 0.45) * 2.5, 0, 1)) * (0.5 + hf.fbm(X / 60.0, Y / 60.0, 3, 5)) * (1 - LC('built', X, Y))
+        return np.where(ok, np.clip(p * (0.4 + dw), 0, 1), 0)
+
+    def rock_p(X, Y):
+        ok, dw, sdf = common(X, Y)
+        sl = slope(X, Y)
+        return np.where(ok | (sdf > -14) & (sdf < 3) & (~OCC.at(X, Y)), np.clip(hf.sstep(0.25, 0.7, sl) * 0.5 * dw + ((sdf > -14) & (sdf < 2)) * 0.05, 0, 1), 0)
+
+    def put(name_fn, pts, scale, zoff=-0.1, minh=1.5):
+        k = 0
+        if len(pts) == 0:
+            return 0
+        Z = hf.height(pts[:, 0], pts[:, 1])
+        for (x, y), z in zip(pts, Z):
+            if z < minh:
+                continue
+            place(name_fn(), float(x), float(y), float(z) + zoff, r.uniform(0, 360), r.uniform(*scale))
+            k += 1
+        return k
+
+    p = sample(nr, 500000, region, shrub_p, 9500)
+    n1 = put(lambda: 'shrub_' + r.choice('ab'), p, (0.7, 1.8), -0.05)
+    p = sample(nr, 500000, region, tuft_p, 17000)
+    n2 = put(lambda: 'tuft', p, (0.8, 1.9), -0.02, 2.0)
+    p = sample(nr, 500000, region, tree_p, 4200)
+    n3 = put(lambda: 'tree_broad_' + r.choice('abc'), p, (0.8, 1.7), -0.2)
+    p = sample(nr, 400000, region, rock_p, 1500)
+    n4 = put(lambda: 'rock_' + r.choice('abc'), p, (0.7, 3.2), -0.2, -5.0)
+    # street / garden trees in built-up land: palms and broadleaf along residential and tertiary roads
+    n5 = 0
+    for rd in W['roads']:
+        hw = rd['t'].get('highway')
+        if hw not in ('residential', 'tertiary') or rd['t'].get('tunnel') == 'yes':
+            continue
+        Pq = dens(rd['pts'], 16.0)
+        for i in range(1, len(Pq) - 1):
+            x, y = Pq[i]
+            if not inside(x, y) or inbox(x, y, PLANT):
+                continue
+            bu = float(hf.landcover('built', np.array([x]), np.array([y]))[0])
+            if bu < 0.35 or r.random() > 0.65:
+                continue
+            ang = math.atan2(Pq[i + 1][1] - Pq[i - 1][1], Pq[i + 1][0] - Pq[i - 1][0])
+            sd = r.choice((-1, 1))
+            off = sd * (ROADW[hw] / 2 + 3.2)
+            px, py = x - math.sin(ang) * off, y + math.cos(ang) * off
+            z = hf.h1(px, py)
+            if z < 2.0:
+                continue
+            nm = 'palm_' + r.choice('ab') if r.random() < 0.5 else 'tree_broad_' + r.choice('abc')
+            place(nm, px, py, z - 0.1, r.uniform(0, 360), r.uniform(0.9, 1.3))
+            n5 += 1
+    return n1, n2, n3, n4, n5
+
+
+def plant_spur():
+    """On-site rail spur along the inland edge of the plant pad (real SONGS: x = -77..-68), joined to the OSM line to the north."""
+    P = dens([(-70.5, 174.0), (-70.5, 90.0), (-70.5, 0.0), (-70.5, -120.0), (-70.5, -176.0), (-72.0, -198.0)], 3.0)
+    z = smooth(hz(P), 2) + 0.10
+    P3 = [(P[i][0], P[i][1], float(z[i])) for i in range(len(P))]
+    build_track(P3)
+
+
+def build_all(rng):
+    OCC.rect(PLANT[0], PLANT[1], PLANT[2], PLANT[3])
+    OCC.rect(BENCH[0], BENCH[1], BENCH[2], BENCH[3])
+    OCC.rect(ISFSI[0], ISFSI[1], ISFSI[2], ISFSI[3])
+    OCC.line([(-162.0, -250.0), (-120.0, -238.0), (-100.0, -215.0), (-88.0, -190.0), (-84.0, -166.0)], 14.0)
+    out = {}
+    out['roads'] = build_roads(rng)
+    out['rails'] = build_rails(rng)
+    out['bld'] = build_buildings(rng)
+    out['power'] = build_power(rng)
+    build_tanks(rng)
+    build_fences(rng)
+    build_helipad_parking(rng)
+    out['veg'] = build_vegetation(rng)
+    return out

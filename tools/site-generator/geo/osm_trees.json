@@ -1,0 +1,291 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API via overpass-rust v.0.3.6",
+  "osm3s": {
+    "timestamp_osm_base": "2026-12-17T11:09:26Z",
+    "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+  },
+  "elements": [
+
+{
+  "type": "node",
+  "id": 9404068435,
+  "lat": 33.4049078,
+  "lon": -117.5926381,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068436,
+  "lat": 33.4047771,
+  "lon": -117.5923184,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068437,
+  "lat": 33.4048828,
+  "lon": -117.5923849,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068438,
+  "lat": 33.4045675,
+  "lon": -117.5923892,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068439,
+  "lat": 33.4044529,
+  "lon": -117.5930522,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068440,
+  "lat": 33.4047771,
+  "lon": -117.5933505,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068441,
+  "lat": 33.4049114,
+  "lon": -117.5935179,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068445,
+  "lat": 33.4042254,
+  "lon": -117.5928913,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068446,
+  "lat": 33.4041483,
+  "lon": -117.5927776,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068447,
+  "lat": 33.4039405,
+  "lon": -117.5926488,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068448,
+  "lat": 33.4038134,
+  "lon": -117.5926016,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068449,
+  "lat": 33.4035662,
+  "lon": -117.5924664,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068450,
+  "lat": 33.4034561,
+  "lon": -117.5923247,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068451,
+  "lat": 33.4036217,
+  "lon": -117.5929406,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068452,
+  "lat": 33.4037919,
+  "lon": -117.5931681,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068453,
+  "lat": 33.4038940,
+  "lon": -117.5932968,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068454,
+  "lat": 33.4039925,
+  "lon": -117.5933891,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068455,
+  "lat": 33.4040677,
+  "lon": -117.5935007,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068456,
+  "lat": 33.4042057,
+  "lon": -117.5936616,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068457,
+  "lat": 33.4045299,
+  "lon": -117.5939492,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068458,
+  "lat": 33.4045173,
+  "lon": -117.5940929,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068459,
+  "lat": 33.4046284,
+  "lon": -117.5941466,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068460,
+  "lat": 33.4047825,
+  "lon": -117.5943526,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404068461,
+  "lat": 33.4048541,
+  "lon": -117.5944942,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404097708,
+  "lat": 33.4042154,
+  "lon": -117.5921057,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404097709,
+  "lat": 33.4042076,
+  "lon": -117.5919234,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404097710,
+  "lat": 33.4043169,
+  "lon": -117.5918923,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404097711,
+  "lat": 33.4044127,
+  "lon": -117.5918301,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404097712,
+  "lat": 33.4044602,
+  "lon": -117.5921047,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404097713,
+  "lat": 33.4040043,
+  "lon": -117.5919438,
+  "tags": {
+    "natural": "tree"
+  }
+},
+{
+  "type": "node",
+  "id": 9404097714,
+  "lat": 33.4040034,
+  "lon": -117.5921037,
+  "tags": {
+    "natural": "tree"
+  }
+}
+
+  ]
+}

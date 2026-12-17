@@ -53,6 +53,8 @@ missing = set()
 try:
     for f in man["files"]:
         fn = f["file"]
+        if os.environ.get("PWR_ONLY") and fn not in os.environ["PWR_ONLY"].split(","):
+            continue
         log("importing", fn)
         t = make_task(OUT + "\\" + fn + ".fbx")
         unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([t])

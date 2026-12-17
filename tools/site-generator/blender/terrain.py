@@ -10,19 +10,35 @@ def build_terrain():
     H = hf.height(X, Y)
     gy, gx = np.gradient(H, hf.STEP)
     slope = np.hypot(gx, gy)
-    d = hf.coast_x(Y) - X
+    sdf = hf.sea_sdf(X, Y)
     m = hf.pad_mask(X, Y)
-    rock = hf.sstep(0.38, 0.85, slope) * (1 - m)
-    sand = (hf.sstep(7.0, 1.0, H) * hf.sstep(-40.0, 5.0, H) * hf.sstep(-60.0, 40.0, d) + hf.sstep(0.5, -3.0, H)) * (1 - m)
-    sand = np.clip(sand, 0, 1)
-    forest = hf.sstep(0.50, 0.70, hf.fbm(X / 90.0, Y / 90.0, 3, 41)) * hf.sstep(14.0, 40.0, H) * (1 - m) * (1 - rock)
-    forest += hf.sstep(-480.0, -620.0, X) * 0.7 * (1 - m) * (1 - rock)
-    forest = np.clip(forest, 0, 1)
-    gravel = m * 0.9 + hf.sstep(0.0, 1.0, np.clip(1 - np.abs(hf.fbm(X / 14.0, Y / 14.0, 2, 51) - 0.5) * 6, 0, 1)) * 0.0
+    n1 = hf.fbm(X / 40.0, Y / 40.0, 3, 41)
+    n2 = hf.fbm(X / 13.0, Y / 13.0, 2, 53)
+    rock = hf.sstep(0.45, 0.95, slope + (n2 - 0.5) * 0.25) * (1 - m)
+    sand = np.clip(hf.sstep(5.5, 1.6, H - hf.OFFSET) * hf.sstep(-80.0, -5.0, sdf) + hf.landcover('sand', X, Y) * 0.95 + hf.sstep(0.6, -2.0, H - hf.OFFSET), 0, 1) * (1 - m)
+    scrub = np.clip(hf.landcover('scrub', X, Y) * (0.55 + 0.6 * n1) + hf.landcover('wood', X, Y) * 0.9 + hf.landcover('wetland', X, Y) * 0.5, 0, 1)
+    scrub = scrub * hf.sstep(8.0, 25.0, H - hf.OFFSET) + scrub * 0.35
+    scrub = np.clip(scrub, 0, 1) * (1 - m) * (1 - rock)
+    built = np.clip(hf.landcover('built', X, Y) * 0.9 + m * 0.9, 0, 1)
+    forest, gravel = scrub, built
     tot = rock + sand + forest + gravel
     sc = np.where(tot > 1.0, 1.0 / np.maximum(tot, 1e-6), 1.0)
     rock, sand, forest, gravel = rock * sc, sand * sc, forest * sc, gravel * sc
+    tiles = []
+    NI, NJ = 4, 6
+    ei = np.linspace(0, nx - 1, NI + 1).astype(int)
+    ej = np.linspace(0, ny - 1, NJ + 1).astype(int)
+    for tj in range(NJ):
+        for ti in range(NI):
+            i0, i1, j0, j1 = ei[ti], ei[ti + 1], ej[tj], ej[tj + 1]
+            tiles.append(make_tile(X, Y, H, rock, sand, forest, gravel, i0, i1, j0, j1, "Terrain_%d_%d" % (ti, tj)))
+    return tiles
 
+
+def make_tile(X, Y, H, rock, sand, forest, gravel, i0, i1, j0, j1, name):
+    sl = (slice(j0, j1 + 1), slice(i0, i1 + 1))
+    X, Y, H, rock, sand, forest, gravel = X[sl], Y[sl], H[sl], rock[sl], sand[sl], forest[sl], gravel[sl]
+    ny, nx = H.shape
     verts = np.stack([X.ravel(), Y.ravel(), H.ravel()], axis=1).astype(np.float32)
     idx = np.arange(nx * ny).reshape(ny, nx)
     a = idx[:-1, :-1].ravel()
@@ -30,7 +46,7 @@ def build_terrain():
     c = idx[1:, 1:].ravel()
     dd = idx[1:, :-1].ravel()
     faces = np.stack([a, b, c, dd], axis=1).astype(np.int32)
-    me = bpy.data.meshes.new("Terrain")
+    me = bpy.data.meshes.new(name)
     me.vertices.add(len(verts))
     me.vertices.foreach_set("co", verts.ravel())
     nf = len(faces)
@@ -42,8 +58,8 @@ def build_terrain():
     me.update(calc_edges=True)
     li = faces.ravel()
 
-    def layer(name, u, v):
-        l = me.uv_layers.new(name=name)
+    def layer(nm, u, v):
+        l = me.uv_layers.new(name=nm)
         arr = np.stack([u.ravel()[li], v.ravel()[li]], axis=1).astype(np.float32)
         l.data.foreach_set("uv", arr.ravel())
 
@@ -51,6 +67,6 @@ def build_terrain():
     layer("UV1", rock, sand)
     layer("UV2", forest, gravel)
     me.materials.append(bmat("terrain"))
-    ob = bpy.data.objects.new("Terrain", me)
+    ob = bpy.data.objects.new(name, me)
     bpy.context.scene.collection.objects.link(ob)
     return ob

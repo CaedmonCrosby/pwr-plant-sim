@@ -1,10 +1,54 @@
-"""Height field for the PWR site. Metres. +X east (sea), +Y north."""
+"""Height field for the SONGS site, built from the real DEM (AWS terrain tiles / USGS 3DEP) in the plant frame.
+
+Frame: +x towards the Pacific (SSW), +y along the coast towards the SE (Unit 3 side), metres.
+Vertical: real elevation above sea level + OFFSET so that the plant grade (30 ft MSL = 9.1 m) sits at the Z=10 used all
+over the generator.  Sea level in the game is therefore at z = OFFSET (0.9 m).
+The geo/ folder (dem_clean.npy, coast_sdf.npy, landcover.npz, geo_world.json) is produced by geo/make_dem.py + geo/extract_world.py.
+"""
+import os, json
 import numpy as np, math
 
-PAD = dict(x0=-270.0, x1=290.0, y0=-225.0, y1=225.0, z=10.0)
-BASIN_IN = (205.0, 100.0, 430.0, 132.0, -4.5)      # intake forebay  (x0,y0,x1,y1,floor)
-BASIN_OUT = (205.0, -132.0, 430.0, -100.0, -4.5)   # discharge canal
-GX0, GX1, GY0, GY1, STEP = -1150.0, 950.0, -900.0, 900.0, 5.0
+GEO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "geo")
+META = json.load(open(os.path.join(GEO, "dem_plant.json")))
+_DEM = np.load(os.path.join(GEO, "dem_clean.npy")).astype(np.float64)
+_SDF = np.load(os.path.join(GEO, "coast_sdf.npy")).astype(np.float64)
+_LC = np.load(os.path.join(GEO, "landcover.npz"))
+
+OFFSET = 0.9
+PLANT_GRADE_REAL = 9.1                  # 30 ft MSL
+PAD = dict(x0=-74.0, x1=124.0, y0=-200.0, y1=200.0, z=PLANT_GRADE_REAL + OFFSET, coast_gap=3.0)
+# 230 kV switchyard bench on the mesa (real: flat, ~30 m MSL)
+PAD2 = dict(x0=-168.0, x1=-95.0, y0=-143.0, y1=153.0, z=30.6 + OFFSET, blend=12.0)
+# ISFSI (dry cask storage) bench near sea level, z = median natural height of the rectangle
+PAD3 = dict(x0=-62.0, x1=58.0, y0=-338.0, y1=-290.0, z=None, blend=14.0)
+PADS = [PAD2, PAD3]
+# graded access road from the mesa service road down to the plant north gate
+CUTS = [dict(pts=[(-162.0, -250.0), (-120.0, -238.0), (-100.0, -215.0), (-88.0, -190.0), (-84.0, -166.0), (-55.0, -165.0)], w=7.5, blend=12.0, ze=PLANT_GRADE_REAL + OFFSET)]
+# extent of the generated terrain mesh
+GX0, GX1, GY0, GY1, STEP = -2200.0, 900.0, -2400.0, 2400.0, 6.0
+
+
+def _bil(a, x, y):
+    x = np.asarray(x, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+    fx = (x - META['x0']) / META['step']
+    fy = (y - META['y0']) / META['step']
+    fx = np.clip(fx, 0, META['nx'] - 1.001)
+    fy = np.clip(fy, 0, META['ny'] - 1.001)
+    ix = np.floor(fx).astype(int)
+    iy = np.floor(fy).astype(int)
+    tx = fx - ix
+    ty = fy - iy
+    return (a[iy, ix] * (1 - tx) * (1 - ty) + a[iy, ix + 1] * tx * (1 - ty) + a[iy + 1, ix] * (1 - tx) * ty + a[iy + 1, ix + 1] * tx * ty)
+
+
+def landcover(name, x, y):
+    return _bil(_LC[name].astype(np.float64), x, y)
+
+
+def sea_sdf(x, y):
+    """Signed distance to the coastline, positive over the ocean."""
+    return _bil(_SDF, x, y)
 
 
 def _hash(ix, iy, seed):
@@ -48,61 +92,105 @@ def sstep(a, b, x):
     return t * t * (3 - 2 * t)
 
 
-def coast_x(y):
-    y = np.asarray(y, dtype=np.float64)
-    return 310.0 + 30.0 * np.sin(y / 280.0) + 22.0 * np.sin(y / 70.0 + 1.0)
+def pad_mask(x, y):
+    p = PAD
+    x1y = np.minimum(p['x1'], coast_x(y) - p['coast_gap'])
+    ex = (x - x1y) / 6.0
+    wx = (p['x0'] - x) / 25.0
+    ey = (np.abs(y) - p['y1']) / 40.0
+    m = np.maximum(np.maximum(ex, wx), ey)
+    return 1.0 - sstep(0.0, 1.0, m)
+
+
+def pad_n_mask(p, x, y):
+    dx = np.maximum(np.maximum(p['x0'] - x, x - p['x1']), 0.0)
+    dy = np.maximum(np.maximum(p['y0'] - y, y - p['y1']), 0.0)
+    return 1.0 - sstep(0.0, p['blend'], np.hypot(dx, dy))
+
+
+_CUT_CACHE = {}
+
+
+def _cut_info(ci, x, y):
+    """distance to the cut polyline and arc-length fraction"""
+    c = CUTS[ci]
+    P = np.array(c['pts'], dtype=np.float64)
+    seg = np.diff(P, axis=0)
+    ln = np.hypot(seg[:, 0], seg[:, 1])
+    cum = np.concatenate([[0.0], np.cumsum(ln)])
+    best = np.full(x.shape, 1e9)
+    bs = np.zeros(x.shape)
+    for i in range(len(seg)):
+        ax, ay = P[i]
+        t = ((x - ax) * seg[i, 0] + (y - ay) * seg[i, 1]) / (ln[i] ** 2)
+        t = np.clip(t, 0.0, 1.0)
+        d = np.hypot(x - (ax + t * seg[i, 0]), y - (ay + t * seg[i, 1]))
+        up = d < best
+        best = np.where(up, d, best)
+        bs = np.where(up, cum[i] + t * ln[i], bs)
+    return best, bs / cum[-1]
+
+
+def apply_cuts(h, x, y):
+    for ci, c in enumerate(CUTS):
+        d, f = _cut_info(ci, x, y)
+        if 'zs' not in c:
+            c['zs'] = float(natural(np.array([c['pts'][0][0]]), np.array([c['pts'][0][1]]))[0]) + OFFSET
+        zr = c['zs'] + (c['ze'] - c['zs']) * np.clip(f, 0, 1)
+        w = 1.0 - sstep(c['w'], c['w'] + c['blend'], d)
+        h = h * (1 - w) + zr * w
+    return h
 
 
 def natural(x, y):
     x = np.asarray(x, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64)
-    d = coast_x(y) - x
-    land = 3.0 + 0.012 * np.clip(d, 0, None)
-    beach = sstep(0.0, 90.0, d)
-    h_land = land * beach
-    # hills inland
-    hill = 140.0 * sstep(-640.0, -1150.0, x) * (0.45 + 0.9 * fbm(x / 260.0, y / 260.0, 4, 3))
-    ridge = 38.0 * sstep(-520.0, -760.0, x) * fbm(x / 120.0 + 7, y / 120.0, 4, 9)
-    # northern & southern headlands
-    head = 55.0 * (sstep(520.0, 850.0, np.abs(y))) * sstep(-300.0, 250.0, x) * (0.4 + fbm(x / 180.0, y / 180.0, 3, 11))
-    small = (fbm(x / 35.0, y / 35.0, 3, 21) - 0.5) * 1.6 * sstep(5.0, 40.0, d)
-    h_land = h_land + (hill + ridge + head + small) * sstep(2.0, 60.0, d)
-    # sea floor
-    sea = d * 0.055 - 1.0 * np.abs(fbm(x / 60.0, y / 60.0, 3, 5) - 0.5)
-    sea = np.maximum(sea, -70.0)
-    return np.where(d >= 0, h_land, sea)
-
-
-def _rect_dist(x, y, x0, y0, x1, y1):
-    dx = np.maximum(np.maximum(x0 - x, x - x1), 0.0)
-    dy = np.maximum(np.maximum(y0 - y, y - y1), 0.0)
-    return np.hypot(dx, dy)
-
-
-def pad_mask(x, y):
-    p = PAD
-    ex = (x - p['x1']) / 12.0
-    wx = (p['x0'] - x) / 70.0
-    ey = (np.abs(y) - p['y1']) / 70.0
-    m = np.maximum(np.maximum(ex, wx), ey)
-    return 1.0 - sstep(0.0, 1.0, m)
+    dem = _bil(_DEM, x, y)
+    sdf = _bil(_SDF, x, y)
+    # fine detail so the 4 m DEM does not look like a smooth blanket
+    det = (fbm(x / 9.0, y / 9.0, 3, 5) - 0.5) * 0.5 + (fbm(x / 3.0, y / 3.0, 2, 9) - 0.5) * 0.12
+    land = np.maximum(dem + det * np.clip(dem / 6.0, 0, 1), 0.25 + 0.035 * np.clip(-sdf, 0, 40))
+    sea = -(0.4 + 0.045 * np.clip(sdf, 0, None))
+    sea = np.maximum(sea, -35.0)
+    w = sstep(-5.0, 7.0, sdf)
+    return land * (1 - w) + sea * w
 
 
 def height(x, y):
     x = np.asarray(x, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64)
-    h = natural(x, y)
+    h = natural(x, y) + OFFSET
+    for p in PADS:
+        if p['z'] is None:
+            gx, gy = np.meshgrid(np.arange(p['x0'], p['x1'], 4.0), np.arange(p['y0'], p['y1'], 4.0))
+            p['z'] = float(np.median(natural(gx, gy))) + OFFSET
+        m2 = pad_n_mask(p, x, y)
+        h = h * (1 - m2) + p['z'] * m2
+    h = apply_cuts(h, x, y)
     m = pad_mask(x, y)
-    h = h * (1 - m) + PAD['z'] * m
-    for (bx0, by0, bx1, by1, fz) in (BASIN_IN, BASIN_OUT):
-        dd = _rect_dist(x, y, bx0, by0, bx1, by1)
-        mb_ = 1.0 - sstep(0.0, 4.0, dd)
-        h = h * (1 - mb_) + fz * mb_
-    return h
+    return h * (1 - m) + PAD['z'] * m
 
 
 def h1(x, y):
     return float(height(np.array([x]), np.array([y]))[0])
+
+
+def _build_coast_x():
+    ys = np.arange(-2400, 2401, 20.0)
+    out = []
+    for y in ys:
+        xs = np.arange(-300.0, 700.0, 4.0)
+        s = _bil(_SDF, xs, np.full_like(xs, y))
+        i = np.where(s > 0)[0]
+        out.append(xs[i[0]] if len(i) else 700.0)
+    return ys, np.array(out)
+
+_CY, _CX = _build_coast_x()
+
+
+def coast_x(y):
+    """x of the shoreline at northing y (compat helper)."""
+    return np.interp(np.asarray(y, dtype=np.float64), _CY, _CX)
 
 
 def grid():
@@ -110,3 +198,5 @@ def grid():
     ys = np.arange(GY0, GY1 + 0.1, STEP)
     return xs, ys
 
+
+SEA_LEVEL = OFFSET

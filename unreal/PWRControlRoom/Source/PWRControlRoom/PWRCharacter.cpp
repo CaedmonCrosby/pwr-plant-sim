@@ -497,17 +497,19 @@ void APWRCharacter::PWRGo(const FString& Place)
 {
 	struct FP { const TCHAR* N; float X, Y, Z, Yaw; };
 	static const FP Places[] = {
-		{TEXT("gate"), -258.f, -40.f, 10.f, 0.f},
+		// Blender-frame metres (+x toward the Pacific, +y toward Unit 3); Yaw is UE yaw (= -Blender yaw)
+		{TEXT("gate"), -60.f, -176.f, 10.f, -70.f},
 		{TEXT("control"), -60.f, 0.f, 12.f, 0.f},
-		{TEXT("cont1"), -50.f, 80.f, 11.f, 0.f},
-		{TEXT("cont2"), -50.f, -80.f, 11.f, 0.f},
-		{TEXT("turb1"), 70.f, 80.f, 11.f, 0.f},
-		{TEXT("turb2"), 70.f, -80.f, 11.f, 0.f},
-		{TEXT("fuel1"), 10.f, 124.f, 11.f, 0.f},
-		{TEXT("fuel2"), 10.f, -124.f, 11.f, 0.f},
-		{TEXT("switchyard"), 70.f, 175.f, 11.f, 0.f},
-		{TEXT("beach"), 290.f, 0.f, 4.f, 180.f},
-		{TEXT("aerial"), -200.f, -150.f, 80.f, 40.f},
+		{TEXT("cont1"), -50.f, 65.88f, 11.f, 0.f},
+		{TEXT("cont2"), -50.f, -65.88f, 11.f, 0.f},
+		{TEXT("turb1"), 60.f, 65.88f, 11.f, 0.f},
+		{TEXT("turb2"), 60.f, -65.88f, 11.f, 0.f},
+		{TEXT("fuel1"), 10.f, 109.88f, 11.f, 0.f},
+		{TEXT("fuel2"), 10.f, -109.88f, 11.f, 0.f},
+		{TEXT("switchyard"), -104.f, 5.f, 31.5f, 180.f},
+		{TEXT("isfsi"), -3.f, -278.f, 9.f, 90.f},
+		{TEXT("beach"), 104.f, -172.f, 10.f, -130.f},
+		{TEXT("aerial"), -300.f, -260.f, 150.f, -41.f},
 	};
 	for (const FP& P : Places)
 	{
@@ -524,7 +526,7 @@ void APWRCharacter::PWRGo(const FString& Place)
 	}
 	if (GEngine)
 	{
-		GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, TEXT("Unknown place. Try: gate control cont1 cont2 turb1 turb2 fuel1 fuel2 switchyard beach aerial"));
+		GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, TEXT("Unknown place. Try: gate control cont1 cont2 turb1 turb2 fuel1 fuel2 switchyard isfsi beach aerial"));
 	}
 }
 

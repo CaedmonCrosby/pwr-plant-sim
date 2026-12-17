@@ -261,6 +261,11 @@ def build_master_terrain(tex):
         uv = g.mul(tc0, t, -1600, y)
         # second large-scale sample to break tiling
         b = g.tex("B" + nm, tex[key + "_diff"], -1300, y, uv)
+        # coastal sage scrub / dry grass: pull the generic photo textures toward olive-tan and darken (they read near-white from the air)
+        tints = {"Grass": (0.50, 0.46, 0.27), "Forest": (0.38, 0.45, 0.24), "Sand": (0.82, 0.76, 0.62)}
+        if nm in tints:
+            tr, tg, tb = tints[nm]
+            b = g.mul(b, g.vec("Tint" + nm, unreal.LinearColor(tr, tg, tb, 1), -1450, y + 330), -1150, y)
         n = g.tex("N" + nm, tex[key + "_nor_gl"], -1300, y + 120, uv, normal=True)
         r = g.tex("R" + nm, tex[key + "_rough"], -1300, y + 240, uv)
         samples.append((b, n, r))
@@ -288,8 +293,6 @@ def build_master_terrain(tex):
 
 def build_master_water(wn):
     m = new_mat("M_Water")
-    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
-    m.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
     g = G(m)
     wp = g.n(unreal.MaterialExpressionWorldPosition, -1600, 0)
     xy = g.mask(wp, -1400, 0, r=True, g=True)
@@ -306,20 +309,14 @@ def build_master_water(wn):
     n2 = g.tex("N2", wn, -800, 200, pb, normal=True)
     ns = g.add(n1, n2, -500, 50)
     nn = g.mul(ns, 0.5, -300, 50)
-    g.prop(nn, unreal.MaterialProperty.MP_NORMAL)
-    d1 = g.n(unreal.MaterialExpressionDepthFade, -900, 600, fade_distance_default=700.0)
-    d2 = g.n(unreal.MaterialExpressionDepthFade, -900, 800, fade_distance_default=140.0)
-    shallow = g.vec("Shallow", unreal.LinearColor(0.02, 0.10, 0.12, 1), -700, 500)
-    deep = g.vec("Deep", unreal.LinearColor(0.004, 0.022, 0.04, 1), -700, 600)
-    col = g.lerp(shallow, deep, d1, -400, 520)
-    omf = g.n(unreal.MaterialExpressionOneMinus, -600, 800)
-    g.c(d2, omf)
-    foam = g.mul(omf, g.vec("FoamColor", unreal.LinearColor(0.8, 0.85, 0.88, 1), -600, 900), -400, 850)
-    g.prop(g.add(col, foam, -200, 600), unreal.MaterialProperty.MP_BASE_COLOR)
-    op = g.lerp(0.5, 0.97, d1, -400, 700)
-    g.prop(op, unreal.MaterialProperty.MP_OPACITY)
-    g.prop(g.scalar("Rough", 0.06, -300, 300), unreal.MaterialProperty.MP_ROUGHNESS)
-    g.prop(g.scalar("Spec", 0.6, -300, 400), unreal.MaterialProperty.MP_SPECULAR)
+    # (normal output disabled: the summed normal maps made the sea read grey-brown from the air)
+    # opaque on purpose: translucent surfaces did not render on the Iris Xe target. Colour is a mid ocean blue-green.
+    # Unlit on purpose (lit water rendered as dark grey-brown from the air on this GPU). Wave-ish brightness from the two panning normal maps.
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    w1 = g.mask(n1, -300, 700, r=True)
+    w2 = g.mask(n2, -300, 800, g=True)
+    wv = g.lerp(0.85, 1.15, g.mul(g.add(w1, w2, -200, 750), 0.5, -100, 750), 0, 750)
+    g.prop(g.mul(g.vec("Water", unreal.LinearColor(0.045, 0.20, 0.27, 1), -200, 500), wv, 200, 600), unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     mel.recompile_material(m)
     eal.save_loaded_asset(m)
     return m
@@ -470,6 +467,8 @@ def run():
         'car_green': ((32, 82, 52), 0.22, 0.35), 'car_yellow': ((240, 190, 10), 0.3, 0.2),
         'container_blue': ((30, 70, 130), 0.55, 0.2), 'container_red': ((150, 36, 30), 0.55, 0.2), 'container_green': ((40, 110, 70), 0.55, 0.2),
         'container_grey': ((120, 126, 128), 0.55, 0.2),
+        'dirt': ((148, 122, 90), 0.95, 0.0),
+        'sea': ((22, 92, 118), 0.12, 0.0),
     }
     for k, (rgb, r, mt) in F.items():
         out[k] = flat(k, rgb, r, mt)

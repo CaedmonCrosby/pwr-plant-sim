@@ -19,16 +19,16 @@ Map: `/Game/PWRSite/PWRSite`. Open with `unreal/PWRControlRoom/Play-PWRSite.bat`
 ![Site overview](docs/screenshots/site-overview.png)
 ![Site road](docs/screenshots/site-road.png)
 
-The site is a coastal two-unit plant inspired by Fukushima Daiichi (seawall, intake and outfall basins, rubble breakwaters, quay) and Southern California (hills, palms, a small town with strip mall, gas station, apartments, billboards):
+The site is laid out on the **real San Onofre Nuclear Generating Station (SONGS) footprint**, using OpenStreetMap and a terrain model for the coast, roads, rails, power lines, buildings and tanks, all transformed into one plant frame (+x toward the Pacific / SSW, +y along the coast toward Unit 3; Unit 2 at y = -65.9 m, Unit 3 at y = +65.9 m, 131.8 m apart). Data and scripts: `tools/site-generator/geo/` and `blender/geo_world.py`.
 
-- Two reactor containment buildings with hollow, walkable interiors laid out like a Combustion Engineering 2x4 plant (San Onofre style): crane wall with SG compartments, operating deck, helical stair, reactor cavity with RPV head, two steam generators (channel head, tubesheet, lagged shells, steam dome, snubbers), four reactor coolant pumps (volute, seal housing, blue motor, flywheel), hot/cold legs with lagging and supports, pressurizer with surge line, four safety-injection tanks, polar crane, personnel airlock and equipment hatch. Equipment is modelled in 	ools/site-generator/blender/equip.py and ce_nsss.py.
-- Auxiliary, fuel (spent-fuel pool), control (full main control room), turbine, diesel-generator, intake pump-house and radwaste buildings; stack, tanks, steam and feedwater pipe bridges.
-- Security: double protected-area fence with razor wire, guard towers, SAF, main gate; plus offices, training, EOF, warehouses, fire station, tank farm, ISFSI with casks, 500 kV switchyard, helipad, met tower, sirens, parking with solar carports.
-- Coast highway, plant roads with markings, rail, transmission towers, harbour with gantry crane and a ship, ~16k instanced trees, shrubs, grass, rocks, cars and props, ~500 interior lights.
-- Full Lumen, virtual shadow maps, Nanite on structures, sky atmosphere, volumetric clouds and fog.
+- Terrain from a 4 m DEM, graded into the 30 ft MSL plant pad, the ~30 m (100 ft) mesa bench for the 230 kV switchyard, the ISFSI pad and the access-road cut down the bluff; the Pacific on the real coastline.
+- Real surroundings: Interstate 5 (lanes, bridges, markings, traffic), Old Pacific Highway, local roads with parked cars, the BNSF/Metrolink coast line and the plant rail spur, transmission towers and lines, OSM buildings (gable/flat roofs, windows), tanks and fences, instanced scrub, trees, tufts, rocks and street palms.
+- Two reactor containment buildings with hollow, walkable interiors laid out like a Combustion Engineering 2x4 plant (San Onofre style): crane wall with SG compartments, operating deck, helical stair, reactor cavity with RPV head, two steam generators, four reactor coolant pumps, hot/cold legs, pressurizer with surge line, four safety-injection tanks, polar crane, personnel airlock and equipment hatch.
+- Auxiliary, fuel, control (full main control room), diesel-generator and radwaste buildings, turbine halls rotated parallel to the shore with steam and feedwater lines from the aux buildings, seawater intake structures, demineralized water tanks. There is no tall stack (SONGS has none).
+- Security: protected-area fence with razor wire, SAF, vehicle sally port with gate house and jersey chicane, parking, fire station, warehouse, training building, fuel-oil tank farm, sirens, the north ISFSI with casks, 230 kV switchyard on the mesa bench.
+- Full Lumen, virtual shadow maps, sky atmosphere, volumetric clouds and fog; weather and day/night cycle.
 
-Spawn is at the main gate on the west side of the plateau, facing the plant.
-
+Spawn is in the north parking lot by the access road, facing the Unit 2 dome.
 ### Controls
 
 | Key | Action |
@@ -39,15 +39,15 @@ Spawn is at the main gate on the west side of the plateau, facing the plant.
 | C / Ctrl | Crouch |
 | V | Toggle first / third person |
 | E | Talk to the nearest worker |
-| `  ` | Console: `PWRGo gate/control/cont1/cont2/turb1/turb2/fuel1/fuel2/switchyard/beach/aerial`, `PWRTp x y z` (plant metres), `PWRTpv x y z yaw pitch`, `PWRCam 0/1`, `PWRFly`, `PWRPos` |
+| `  ` | Console: `PWRGo gate/control/cont1/cont2/turb1/turb2/fuel1/fuel2/switchyard/isfsi/beach/aerial`, `PWRTp x y z` (plant-frame metres), `PWRTpv x y z yaw pitch`, `PWRCam 0/1`, `PWRFly`, `PWRPos` |
 
 ### Workers
 
-About 40 plant workers (APWRNPC) with job routes: security patrols and gate checks, reactor operators and shift supervisor in the control room, auxiliary operators, radiation protection, chemistry, maintenance, fire brigade, engineers, commuters and visitors. Each shows a name tag with role and current activity. They use the mannequin until MetaHuman / Fab characters are wired in (see 	ools/site-generator/ue/ue_npcs.py).
+About 40 plant workers (APWRNPC) with job routes: security patrols and gate checks, reactor operators and shift supervisor in the control room, auxiliary operators, radiation protection, chemistry, maintenance, fire brigade, engineers, commuters and visitors. Each shows a name tag with role and current activity. They use the mannequin until MetaHuman / Fab characters are wired in (see tools/site-generator/ue/ue_npcs.py).
 
 ### Honest scope note
 
-The layout follows a generic Combustion Engineering 2x4 PWR (two hot legs, two steam generators, four pumps, 150 ft containment). It is **not** a drawing-accurate copy of any real plant: real plant designs are proprietary, and the geometry is stylised procedural modelling. Interiors are walkable but only lightly dressed and have not been fully visually QA'd. Expect rough spots (inside-out faces, floating props, lighting that needs tuning).
+The layout follows a generic Combustion Engineering 2x4 PWR (two hot legs, two steam generators, four pumps, 150 ft containment). It is **not** a drawing-accurate copy of SONGS: real plant designs are proprietary. The site plan, terrain and surroundings follow public map and elevation data; building footprints inside the plant are placed to match the real arrangement, but the geometry is stylised procedural modelling. Offsite buildings are OSM footprints extruded to estimated heights. Interiors are walkable but only lightly dressed and have not been fully visually QA'd. Expect rough spots (inside-out faces, floating props, lighting that needs tuning).
 
 ## Rebuilding the site from source
 

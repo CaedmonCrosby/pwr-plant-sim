@@ -106,16 +106,19 @@ try:
     # ---------- ocean + seabed ----------
     plane = unreal.load_asset("/Engine/BasicShapes/Plane")
     cube = unreal.load_asset("/Engine/BasicShapes/Cube")
-    ow = spawn(unreal.StaticMeshActor, V(3000, 0, 0), label="Ocean", folder="Env")
-    ow.static_mesh_component.set_static_mesh(plane)
-    ow.static_mesh_component.set_material(0, unreal.load_asset(MATS + "M_Water"))
-    ow.static_mesh_component.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
-    ow.static_mesh_component.set_cast_shadow(False)
-    ow.set_actor_scale3d(unreal.Vector(8000, 8000, 1))  # 8 km square
-    sb = spawn(unreal.StaticMeshActor, V(3000, 0, -45), label="Seabed", folder="Env")
+    SEA_Z = float(man["frame"].get("sea_level", 0.9))
+    # Plane is 100 uu square -> scale = size_in_metres (1 m = 100 uu).  Terrain tiles cover x -2200..900, y +-2400.
+    for nm, cx, cy, sx, sy in (("OceanNear", 450, 0, 900, 4800), ("OceanFar", 4450, 0, 7100, 12000)):
+        ow = spawn(unreal.StaticMeshActor, V(cx, cy, SEA_Z), label=nm, folder="Env")
+        ow.static_mesh_component.set_static_mesh(plane)
+        ow.static_mesh_component.set_material(0, unreal.load_asset(MATS + "MI_sea") or unreal.load_asset(MATS + "M_Water"))
+        ow.static_mesh_component.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+        ow.static_mesh_component.set_cast_shadow(False)
+        ow.set_actor_scale3d(unreal.Vector(sx, sy, 1))
+    sb = spawn(unreal.StaticMeshActor, V(4450, 0, SEA_Z - 35.0), label="Seabed", folder="Env")
     sb.static_mesh_component.set_static_mesh(plane)
     sb.static_mesh_component.set_material(0, unreal.load_asset(MATS + "MI_sand") or unreal.load_asset(MATS + "MI_rock_dark"))
-    sb.set_actor_scale3d(unreal.Vector(8000, 8000, 1))
+    sb.set_actor_scale3d(unreal.Vector(7100, 12000, 1))
 
     # ---------- invisible boundary walls ----------
     def wall(cx, cy, sx, sy, label):
@@ -124,10 +127,11 @@ try:
         w.set_actor_scale3d(unreal.Vector(sx, sy, 600))
         w.set_actor_hidden_in_game(True)
         w.static_mesh_component.set_visibility(False)
-    wall(-1152, 0, 4, 1900, "Wall_W")
-    wall(0, 902, 2300, 4, "Wall_N")
-    wall(0, -902, 2300, 4, "Wall_S")
-    wall(951, 0, 4, 1900, "Wall_E")
+    # cube is 1 m; scale in metres * 1 (cube 100uu -> scale = metres)
+    wall(-2195, 0, 4, 4900, "Wall_W")
+    wall(-650, 2395, 3100, 4, "Wall_N")
+    wall(-650, -2395, 3100, 4, "Wall_S")
+    wall(885, 0, 4, 4900, "Wall_E")
 
     # ---------- sky / atmosphere ----------
     sun = spawn(unreal.DirectionalLight, rot=unreal.Rotator(0, -24, -40), label="Sun", folder="Sky")
@@ -187,7 +191,7 @@ try:
     ov("motion_blur_amount", 0.3)
     ov("vignette_intensity", 0.35)
     ov("film_grain_intensity", 0.05)
-    ov("scene_fringe_intensity", 0.3)
+    ov("scene_fringe_intensity", 0.0)
     pp.set_editor_property("settings", s)
 
     # ---------- game mode (C++ character: third person, sprint, climb) + workers ----------
@@ -213,7 +217,7 @@ try:
 
     # ---------- player start ----------
     sp = man["spawn"]
-    spawn(unreal.PlayerStart, V(sp["x"], sp["y"], sp["z"] + 1.2), unreal.Rotator(0, 0, 0), label="PlayerStart", folder="Env")
+    spawn(unreal.PlayerStart, V(sp["x"], sp["y"], sp["z"] + 1.2), unreal.Rotator(0, 0, -float(sp.get("yaw", 0.0))), label="PlayerStart", folder="Env")
 
     log("save", unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True))
     lel.save_current_level()

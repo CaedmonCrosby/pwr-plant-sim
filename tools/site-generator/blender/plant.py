@@ -249,7 +249,7 @@ def turbine_set(mb, x, cy, zc, rng, mirror=1):
     return lp, xx + 17.0
 
 
-def build_turbine(mb, cx, cy, rng, mirror=1):
+def build_turbine(mb, cx, cy, rng, mirror=1, steam=True):
     """Turbine hall 120 x 44, deck at +13, machine on table, condensers below."""
     sx, sy = 122.0, 44.0
     x0, x1, y0, y1 = cx - sx / 2, cx + sx / 2, cy - sy / 2, cy + sy / 2
@@ -328,7 +328,7 @@ def build_turbine(mb, cx, cy, rng, mirror=1):
         cyl(mb, x1 - 12.0, cy + (k - 1) * 6.0, Z, 0.9, 5.0, 12, 'steel_paint_blue')
         cyl(mb, x1 - 12.0, cy + (k - 1) * 6.0, Z + 5.0, 0.5, 1.0, 10, 'steel_dark')
     # main steam piping from west wall to HP turbine (4 lines @ deck) + valves
-    for k in range(4):
+    for k in range(4 if steam else 0):
         yy = cy + (k - 1.5) * 1.4
         tube(mb, catmull([(x0 - 1.0, yy, Z + 16.0), (x0 + 6.0, yy, Z + 16.2), (x0 + 12.0, yy * 0.6 + cy * 0.4, zc + 2.2), (tx + 4.0, cy + (yy - cy) * 0.15, zc + 1.8)], 3), 0.42, 12, 'steel_insulation')
         box(mb, x0 + 7.0, yy, Z + 14.0, 1.5, 1.2, 2.6, 'steel_dark')
@@ -368,12 +368,12 @@ def build_diesel(mb, cx, cy, rng):
     ceiling_lights(mb, cx - 13.0, cy - 5.0, cx + 13.0, cy + 5.0, Z + H - 0.1, 5, 2, i=2500.0, r=1000.0, every=2)
 
 
-def build_intake(mb, cx_pump=252.0, cy_c=116.0):
-    """Circulating-water intake pump house over the forebay basin (walkable top deck + screens)."""
-    px0, px1, py0, py1 = 226.0, 262.0, cy_c - 18.0, cy_c + 18.0
+def build_intake(mb, cx_pump=252.0, cy_c=116.0, dx=0.0):
+    """Circulating-water intake pump house over the forebay basin (walkable top deck + screens).  dx shifts it in x."""
+    px0, px1, py0, py1 = 226.0 + dx, 262.0 + dx, cy_c - 18.0, cy_c + 18.0
     # basin walls (concrete) on both sides of the channel, from sea floor to deck
     for (yw0, yw1) in ((cy_c - 16.5, cy_c - 16.0), (cy_c + 16.0, cy_c + 16.5)):
-        box2(mb, 205.0, yw0, 330.0, yw1 + 0.0, -5.0, Z + 1.0, 'concrete')
+        box2(mb, px0 - 6.0, yw0, px1 + 22.0, yw1 + 0.0, -5.0, Z + 1.0, 'concrete')
     # pump house deck bridging the channel
     slab(mb, px0, cy_c - 18.0, px1, cy_c + 18.0, Z + 0.0 + 0.2, 0.8, 'concrete_worn')
     shell(mb, (px0 + px1) / 2, cy_c, px1 - px0, 20.0, Z + 0.2, 9.0, 0.5, 'concrete', 0.0,
