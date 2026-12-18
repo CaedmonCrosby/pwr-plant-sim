@@ -199,70 +199,10 @@ def build_control(mb, cx, cy, rng):
     room_label(mb, "CABLE SPREADING", (x0 + 17.0 + x1 - 1.0) / 2, cy + 2.9, z0 + 7.5, 90.0, "LEVEL 1")
     for k in range(10):
         cable_tray(mb, x0 + 18.0 + k * 3.6, y0 + 1.0, x0 + 18.0 + k * 3.6, y1 - 1.0, z0 + 10.3, 0.6)
-    # level 2 : MAIN CONTROL ROOM  (z0+11 .. z0+17)
+    # level 2 (z0+11 .. z0+17): stairwell landing vestibule light; detailed Main Control Room interior is built by mcr.py into PlantMCR
     zc = z0 + 11.0
-    crx0, crx1, cry0, cry1 = x0 + 16.0, x1 - 1.0, y0 + 1.0, y1 - 1.0
-    box2(mb, crx0, cry0, crx1, cry1, zc, zc + 0.05, 'carpet')
-    # false ceiling with light panels
-    box2(mb, crx0, cry0, crx1, cry1, zc + 4.2, zc + 4.35, 'plaster_white', bottom=True)
-    for ix in range(7):
-        for iy in range(4):
-            box(mb, crx0 + 2.5 + ix * 5.0, cry0 + 3.0 + iy * 5.6, zc + 4.15, 2.4, 0.6, 0.06, 'lamp')
-    for ix in range(0, 7, 2):
-        for iy in range(0, 4, 2):
-            light(crx0 + 2.5 + ix * 5.0, cry0 + 3.0 + iy * 5.6, zc + 3.6, 3000.0, 1300.0, (1.0, 0.97, 0.92))
-    cxm = (crx0 + crx1) / 2
-    cym = (cry0 + cry1) / 2
-    # entry banner + floor zone paint so the room reads instantly
-    sign(mb, "MAIN CONTROL ROOM", crx0 + 0.08, cym, zc + 3.2, 10.0, 0.7, 0.0, bg='paint_black', fg='paint_white', border='paint_yellow')
-    sign(mb, "UNITS 2 & 3  —  AUTHORIZED PERSONNEL ONLY", crx0 + 0.08, cym, zc + 2.4, 10.0, 0.4, 0.0, bg='paint_black', fg='paint_yellow')
-    box2(mb, crx0, cry0, crx0 + 0.35, cry1, zc + 0.05, zc + 0.07, 'paint_yellow')
-    box2(mb, crx1 - 0.35, cry0, crx1, cry1, zc + 0.05, zc + 0.07, 'paint_yellow')
-    # horseshoe main control board (curved) — Unit 2 south / Unit 3 north
-    R = 9.0
-    for a in range(-80, 81, 8):
-        px = crx0 + 4.5 + R * (1 - math.cos(math.radians(a))) * 0.9
-        py = cym + R * math.sin(math.radians(a))
-        rot = math.radians(-a) * 0.5
-        box(mb, px, py, zc, 1.1, 1.3, 1.0, 'steel_paint_green', rot=rot)
-        box(mb, px - 0.3, py, zc + 1.0, 0.9, 1.4, 1.2, 'steel_paint_green', rot=rot)
-        box(mb, px - 0.55, py, zc + 1.2, 0.08, 1.1, 0.4, 'screen' if a % 16 else 'screen_green', rot=rot)
-        box(mb, px - 1.0, py, zc, 0.8, 1.2, 2.4, 'steel_paint_green', rot=rot)
-        for q in range(4):
-            box(mb, px - 1.42, py - 0.45 + q * 0.3, zc + 1.2 + (q % 2) * 0.5, 0.04, 0.12, 0.12, ['led_green', 'led_red', 'led_green', 'paint_yellow'][q])
-        box(mb, px - 1.43, py, zc + 2.0, 0.04, 1.0, 0.35, 'screen')
-    sign(mb, "UNIT 2", crx0 + 6.0, cry0 + 2.5, zc + 2.6, 2.4, 0.35, -90.0, bg='steel_paint_green', fg='paint_white')
-    sign(mb, "UNIT 3", crx0 + 6.0, cry1 - 2.5, zc + 2.6, 2.4, 0.35, 90.0, bg='steel_paint_green', fg='paint_white')
-    # back panels: reactor protection & safeguards cabinets
-    cabinet_row(mb, crx0 + 0.6, cry0 + 0.8, zc, 14, 0.0, 0.9, 0.8, 2.3, 'steel_paint_blue', screens=True)
-    cabinet_row(mb, crx0 + 0.6, cry1 - 1.0, zc, 14, 0.0, 0.9, 0.8, 2.3, 'steel_paint_blue', screens=True)
-    sign(mb, "RPS / ESFAS", crx0 + 0.7, cry0 + 0.8, zc + 2.5, 4.0, 0.3, -90.0, bg='steel_paint_blue', fg='paint_white')
-    # large overview display wall at the east side
-    box(mb, crx1 - 0.3, cym, zc + 1.5, 0.15, 12.0, 2.2, 'screen')
-    box(mb, crx1 - 0.2, cym, zc + 1.4, 0.05, 12.2, 2.4, 'steel_dark')
-    for k in range(6):
-        box(mb, crx1 - 0.35, cym - 5.0 + k * 2.0, zc + 3.4, 0.05, 1.7, 0.5, 'screen_green' if k % 2 else 'screen')
-    sign(mb, "PLANT OVERVIEW", crx1 - 0.4, cym, zc + 3.9, 6.0, 0.35, 180.0, bg='steel_dark', fg='paint_white')
-    # operator desks (4) & shift supervisor office with glass
-    for k in range(4):
-        dx = crx0 + 11.0
-        dy = cym - 4.5 + k * 3.0
-        box(mb, dx, dy, zc, 1.6, 2.4, 0.75, 'wood')
-        box(mb, dx - 0.3, dy, zc + 0.75, 0.5, 0.9, 0.45, 'screen')
-        box(mb, dx - 0.9, dy, zc, 0.5, 0.5, 0.5, 'steel_dark')
-        cyl(mb, dx + 1.2, dy, zc, 0.28, 0.9, 10, 'paint_black')
-        sign(mb, "RO %d" % (k + 1), dx, dy + 1.15, zc + 0.78, 1.2, 0.18, -90.0, bg='paint_black', fg='paint_white')
-    # shift supervisor glass office
-    box2(mb, crx1 - 6.0, cry0 + 0.3, crx1 - 0.5, cry0 + 6.0, zc, zc + 0.05, 'carpet')
-    partition(mb, crx1 - 6.0, cry0 + 6.0, crx1 - 0.5, cry0 + 6.0, zc, 3.0, 0.1, 'glass', [(2.0, 1.2, 2.1)])
-    partition(mb, crx1 - 6.0, cry0 + 0.3, crx1 - 6.0, cry0 + 6.0, zc, 3.0, 0.1, 'glass')
-    box(mb, crx1 - 3.0, cry0 + 3.0, zc, 2.0, 0.9, 0.75, 'wood')
-    sign(mb, "SHIFT SUPERVISOR", crx1 - 6.0, cry0 + 3.0, zc + 2.6, 3.2, 0.35, 180.0, bg='paint_black', fg='paint_white')
-    # lounge / kitchenette
-    box(mb, crx1 - 3.0, cry1 - 2.0, zc, 4.0, 0.7, 0.9, 'steel')
-    box(mb, crx1 - 6.0, cry1 - 3.5, zc, 1.6, 1.6, 0.75, 'wood')
-    sign(mb, "KITCHENETTE", crx1 - 3.0, cry1 - 1.5, zc + 1.1, 2.4, 0.25, 90.0, bg='steel', fg='paint_black')
-    wall_stripe(mb, crx0, cry0, crx1, cry0, zc + 2.7, 0.4, 'paint_yellow')
+    box2(mb, x0 + 1.0, cy - 3.5, x0 + 16.0, cy + 3.5, zc, zc + 0.04, 'tile_floor')
+    light(x0 + 10.5, cy, zc + 3.6, 1800.0, 1100.0, (1.0, 0.97, 0.92))
     return (x0, y0, x1, y1)
 
 

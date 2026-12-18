@@ -67,10 +67,38 @@ npc(R.SECURITY_OFFICER, [(-24, -153, Z0, 25, "Manning the gate house", 90.0), (-
 npc(R.SECURITY_OFFICER, [(-14, -163, Z0, 25, "Screening arriving staff at the SAF", 0.0), (-6, -163, Z0, 15, "Reading an x-ray image", 0.0)], pingpong=True, speed=120.0, folder="NPC/Security")
 
 # ---------------------------------------------------------------- main control room (Level 2 of the control building)
-board = [(-41.5, y, CR_Z, 14, "Monitoring the main control boards", 180.0) for y in (-7.0, -3.0, 1.0, 5.0, 9.0)]
-for k in range(4):
-    npc(R.CONTROL_ROOM_OPERATOR, board, start=k, speed=110.0, folder="NPC/ControlRoom", z_off=0.95)
-npc(R.SHIFT_SUPERVISOR, [(-38.0, -12.0, CR_Z, 20, "Reviewing the shift log", 90.0), (-38.0, 12.0, CR_Z, 12, "Briefing the operators", 270.0), (-36.0, 0.0, CR_Z, 15, "Walking the control boards", 180.0)], speed=110.0, folder="NPC/ControlRoom", z_off=0.95)
+# Two SONGS 9-bay horseshoes centered at (-35.8, -8.8) [Unit 2] and (-35.8, +8.8) [Unit 3], R=5.4 m opening WEST.
+# Note: face_yaw is UE yaw (-blender_yaw). Facing EAST (+X into center reactor/pzr bays) = 0 deg!
+u2_board = [
+    (-32.2, -11.4, CR_Z, 16, "Monitoring Unit 2 RCS & RC Pumps (CR-54)", 45.0),
+    (-31.7,  -8.8, CR_Z, 18, "Monitoring Unit 2 Reactor & CEA Rods (CR-56)", 0.0),
+    (-32.2,  -6.2, CR_Z, 16, "Monitoring Unit 2 Steam Gen & Turbine (CR-60)", -45.0),
+]
+u3_board = [
+    (-32.2,   6.2, CR_Z, 16, "Monitoring Unit 3 RCS & RC Pumps (CR-54)", 45.0),
+    (-31.7,   8.8, CR_Z, 18, "Monitoring Unit 3 Reactor & CEA Rods (CR-56)", 0.0),
+    (-32.2,  11.4, CR_Z, 16, "Monitoring Unit 3 Steam Gen & Turbine (CR-60)", -45.0),
+]
+for k in range(2):
+    npc(R.CONTROL_ROOM_OPERATOR, u2_board, pingpong=True, start=k, speed=105.0, folder="NPC/ControlRoom", z_off=0.95)
+    npc(R.CONTROL_ROOM_OPERATOR, u3_board, pingpong=True, start=k, speed=105.0, folder="NPC/ControlRoom", z_off=0.95)
+npc(R.SHIFT_SUPERVISOR, [
+    (-21.2,  0.0, CR_Z + 0.08, 22, "Reviewing the shift log in SRO Command", 180.0),
+    (-25.2,  0.0, CR_Z,         2, "Stepping out onto the control floor", 180.0),
+    (-41.5,  0.0, CR_Z,         2, "Walking to Unit 2", 90.0),
+    (-41.5, -5.8, CR_Z,         2, "Entering Unit 2 operating area", 0.0),
+    (-35.2, -5.8, CR_Z,         2, "Stepping into Unit 2 horseshoe", 90.0),
+    (-35.2, -8.8, CR_Z,        16, "Briefing Unit 2 Reactor Operators", 0.0),
+    (-35.2, -5.8, CR_Z,         2, "Exiting Unit 2 operating area", 180.0),
+    (-41.5, -5.8, CR_Z,         2, "Crossing to Unit 3", -90.0),
+    (-41.5,  5.8, CR_Z,         2, "Entering Unit 3 operating area", 0.0),
+    (-35.2,  5.8, CR_Z,         2, "Stepping into Unit 3 horseshoe", -90.0),
+    (-35.2,  8.8, CR_Z,        16, "Briefing Unit 3 Reactor Operators", 0.0),
+    (-35.2,  5.8, CR_Z,         2, "Exiting Unit 3 operating area", 180.0),
+    (-41.5,  5.8, CR_Z,         2, "Returning to SRO Command", 90.0),
+    (-41.5,  0.0, CR_Z,         2, "Walking the central corridor", 0.0),
+    (-25.2,  0.0, CR_Z,        10, "Checking Plant Overview status", 0.0),
+], speed=110.0, folder="NPC/ControlRoom", z_off=0.95)
 
 # ---------------------------------------------------------------- aux building operators (corridor rounds)
 for cy in (DY, -DY):

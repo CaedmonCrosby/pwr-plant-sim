@@ -11,7 +11,7 @@ import lib
 from lib import *
 import hf, kit
 from kit import *
-import kit2, containment, plant, siteb, world, nature, terrain, texgen, geo_world
+import kit2, containment, plant, mcr, siteb, world, nature, terrain, texgen, geo_world
 
 T0 = time.time()
 ONLY = os.environ.get("PWR_ONLY", "")
@@ -51,6 +51,7 @@ HX = 73.0             # turbine hall centre (halls run parallel to the coast)
 U1 = MB('PlantUnit1')    # generator "unit 1" = real Unit 3 (+y)
 U2 = MB('PlantUnit2')    # real Unit 2 (-y)
 CM = MB('PlantCommon')
+MCR = MB('PlantMCR')     # dedicated high-detail Level 2 Main Control Room
 WT = MB('PlantWater')    # translucent water (separate mesh)
 
 C1 = (-20.0, DY)
@@ -70,7 +71,8 @@ plant.build_diesel(U2, -49.0, -(DY + 70.0), rng)
 plant.build_fuel(CM, WT, 27.0, DY + 44.0, rng)
 plant.build_fuel(CM, WT, 27.0, -(DY + 44.0), rng)
 plant.build_control(CM, -35.0, 0.0, rng)
-log("fuel/control", len(CM.F))
+mcr_layout = mcr.build_mcr(MCR, -35.0, 0.0, Z, rng)
+log("fuel/control", len(CM.F), "mcr", len(MCR.F))
 # (SONGS has no tall stack; vents are on the buildings)
 for sg in (1, -1):
     plant.build_intake(CM, 252.0, sg * DY, dx=-122.0)
@@ -297,6 +299,7 @@ def to_objs(mbs):
 
 
 core = to_objs([U1, U2, CM, SEC])
+mcr_objs = to_objs([MCR])
 support = to_objs([SB, ASP, MRK])
 outer = to_objs(geo_world.MBS)
 water = to_objs([WT])
@@ -306,6 +309,7 @@ for o in terr:
     export_fbx([o], fn)
     terr_files.append(dict(file=fn, meshes=[o.name], collision='complex', nanite=True))
 export_fbx(core, "pwr_core")
+export_fbx(mcr_objs, "pwr_mcr")
 export_fbx(support, "pwr_support")
 # the real-world layer is split into several FBX files so each stays a manageable size
 groups = {}
@@ -346,11 +350,14 @@ manifest['vehicle_kinds'] = {k: _cars.vehicle_info(k) for k in _cars.KINDS}
 manifest['plant_routes'] = [dict(pts=[[round(p[0], 2), round(p[1], 2), round(p[2], 2)] for p in PLANT_LOOP], v=7.0, gap=55.0)]
 manifest['files'] = terr_files + [
     dict(file='pwr_core', meshes=[o.name for o in core], collision='complex', nanite=True),
+    dict(file='pwr_mcr', meshes=[o.name for o in mcr_objs], collision='complex', nanite=False),
     dict(file='pwr_support', meshes=[o.name for o in support], collision='complex', nanite=True),
 ] + geo_files + [
     dict(file='pwr_water', meshes=[o.name for o in water], collision='none', nanite=False),
     dict(file='pwr_props', meshes=[o.name for o in pobjs], collision='none', nanite=False),
 ]
+manifest['mcr_layout'] = mcr_layout
+json.dump(mcr_layout, open(os.path.join(OUT, "mcr_layout.json"), "w"), indent=2)
 # player spawn: outside the north SAF on the access road, facing the Unit 2 dome
 sx0, sy0 = -53.0, -178.0
 manifest['spawn'] = dict(x=sx0, y=sy0, z=Z + 0.1, yaw=90.0)

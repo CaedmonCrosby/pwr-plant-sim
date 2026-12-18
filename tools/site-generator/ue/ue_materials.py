@@ -596,6 +596,34 @@ def run():
     }
     for k, e in E.items():
         out[k] = flat(k, (10, 10, 10), 0.4, 0.0, emissive=e, grime=0.0, detail=0.0)
+    # Main Control Room (MCR) clean architectural & console materials
+    MCR_MATS = {
+        'mcr_panel_sage':     ((134, 146, 136), 0.36, 0.22, None),
+        'mcr_bench_charcoal': ((42,  46,  50),  0.42, 0.18, None),
+        'mcr_bench_dark':     ((26,  28,  32),  0.44, 0.35, None),
+        'mcr_trim_alum':      ((198, 204, 210), 0.24, 0.88, None),
+        'mcr_carpet_slate':   ((54,  62,  74),  0.94, 0.00, None),
+        'mcr_wall_acoustic':  ((212, 208, 198), 0.84, 0.00, None),
+        'mcr_ceil_tile':      ((224, 224, 220), 0.88, 0.00, None),
+        'mcr_desk_walnut':    ((108, 74,  44),  0.46, 0.00, None),
+        'mcr_chair_fabric':   ((38,  46,  62),  0.92, 0.00, None),
+        'mcr_hazard_yellow':  ((228, 186, 28),  0.34, 0.05, None),
+        'mcr_dial_face':      ((238, 236, 228), 0.28, 0.00, (0.14, 0.14, 0.12)),
+        'mcr_paper_chart':    ((232, 226, 208), 0.72, 0.00, (0.08, 0.08, 0.06)),
+        'mcr_tile_off':       ((44,  48,  52),  0.30, 0.00, (0.015, 0.018, 0.020)),
+        'mcr_tile_amber':     ((248, 178, 38),  0.22, 0.00, (2.40, 1.35, 0.14)),
+        'mcr_tile_red':       ((235, 36,  30),  0.22, 0.00, (2.80, 0.18, 0.12)),
+        'mcr_tile_white':     ((242, 244, 240), 0.22, 0.00, (1.85, 1.85, 1.72)),
+        'mcr_tile_green':     ((48,  218, 92),  0.22, 0.00, (0.20, 1.95, 0.36)),
+        'mcr_crt_green':      ((12,  42,  22),  0.14, 0.05, (0.12, 1.15, 0.34)),
+        'mcr_crt_cyan':       ((10,  36,  48),  0.14, 0.05, (0.10, 0.85, 1.35)),
+        'mcr_led_red':        ((220, 28,  24),  0.16, 0.00, (3.40, 0.16, 0.10)),
+        'mcr_led_green':      ((32,  215, 72),  0.16, 0.00, (0.16, 2.80, 0.35)),
+        'mcr_led_amber':      ((245, 170, 28),  0.16, 0.00, (2.90, 1.45, 0.12)),
+        'mcr_led_blue':       ((42,  135, 245), 0.16, 0.00, (0.24, 0.95, 3.10)),
+    }
+    for k, (rgb, r, mt, em) in MCR_MATS.items():
+        out[k] = flat(k, rgb, r, mt, emissive=em, grime=0.0, detail=0.0)
     # water family
     ow = mi("water", M_Wat)
     out['water'] = ow

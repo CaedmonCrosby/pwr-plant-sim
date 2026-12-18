@@ -901,7 +901,7 @@ void APWRCharacter::PWRGo(const FString& Place)
 	static const FP Places[] = {
 		// Blender-frame metres (+x toward the Pacific, +y toward Unit 3); Yaw is UE yaw (= -Blender yaw)
 		{TEXT("gate"), -53.f, -178.f, 10.1f, -90.f},
-		{TEXT("control"), -42.f, 0.f, 22.6f, 0.f},           // MCR L2, west of horseshoe looking toward overview wall
+		{TEXT("control"), -44.8f, 0.f, 22.1f, 0.f},          // MCR L2, inside security doors facing both Unit 2 & Unit 3 horseshoes
 		{TEXT("ctrlobby"), -55.f, 0.f, 11.f, 0.f},
 		{TEXT("cont1"), -37.f, 65.88f, 12.5f, 0.f},
 		{TEXT("cont2"), -37.f, -65.88f, 12.5f, 0.f},
