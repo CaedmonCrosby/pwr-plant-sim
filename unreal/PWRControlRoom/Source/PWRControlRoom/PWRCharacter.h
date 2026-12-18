@@ -70,6 +70,15 @@ public:
 	UFUNCTION(Exec) void PWRExp(float MinDay, float MinNight, float Max);
 	UFUNCTION(Exec) void PWRFly();
 	UFUNCTION(Exec) void PWRPos();
+	/** Spawn a fresh drivable car in front of you: sedan, hatch, suv, pickup, van */
+	UFUNCTION(Exec) void PWRCar(const FString& Kind = TEXT("sedan"));
+	/** Repair the nearest car */
+	UFUNCTION(Exec) void PWRRepair();
+	/** Test crash on nearest car (launches it into a wall/car at speed) */
+	UFUNCTION(Exec) void PWRCrashTest(float SpeedCms = 3200.f);
+
+	/** Prompt shown on HUD when near any enterable/hijackable car or talkable NPC. */
+	FString GetInteractPrompt() const;
 
 protected:
 	void BuildInput();

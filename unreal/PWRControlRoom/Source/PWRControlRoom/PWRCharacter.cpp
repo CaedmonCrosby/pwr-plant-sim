@@ -2,7 +2,9 @@
 #include "PWRCharacter.h"
 #include "PWRNPC.h"
 #include "PWRVehicle.h"
+#include "PWRTraffic.h"
 #include "PWRWeather.h"
+#include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -349,38 +351,182 @@ void APWRCharacter::SetFirstPerson(bool bFirst)
 	}
 }
 
+static bool FindNearestHISMCar(UWorld* W, const FVector& Loc, float MaxDist, UHierarchicalInstancedStaticMeshComponent*& OutComp, int32& OutInstIdx, FTransform& OutXF, FString& OutColor, FString& OutKind)
+{
+	OutComp = nullptr;
+	OutInstIdx = INDEX_NONE;
+	float BestD = MaxDist;
+	for (TActorIterator<AActor> It(W); It; ++It)
+	{
+		UHierarchicalInstancedStaticMeshComponent* H = It->FindComponentByClass<UHierarchicalInstancedStaticMeshComponent>();
+		if (!H || !H->GetStaticMesh()) continue;
+		const FString MName = H->GetStaticMesh()->GetName();
+		if (!MName.StartsWith(TEXT("car_")) && !MName.StartsWith(TEXT("van_"))) continue;
+		const int32 N = H->GetInstanceCount();
+		for (int32 i = 0; i < N; ++i)
+		{
+			FTransform XF;
+			if (!H->GetInstanceTransform(i, XF, true)) continue;
+			if (XF.GetScale3D().IsNearlyZero()) continue;
+			const float D = FVector::Dist(XF.GetLocation(), Loc);
+			if (D < BestD)
+			{
+				BestD = D;
+				OutComp = H;
+				OutInstIdx = i;
+				OutXF = XF;
+				APWRVehicle::ParseCarMeshName(MName, OutColor, OutKind);
+			}
+		}
+	}
+	return OutComp != nullptr && OutInstIdx != INDEX_NONE;
+}
+
+FString APWRCharacter::GetInteractPrompt() const
+{
+	if (bRagdoll || !GetWorld()) return FString();
+	const FVector MyLoc = GetActorLocation();
+	float BestD = 680.f;
+	FString Prompt;
+
+	// 1) Existing APWRVehicles (parked or moving AI)
+	for (TActorIterator<APWRVehicle> It(GetWorld()); It; ++It)
+	{
+		if (It->IsOccupied() || It->bWrecked) continue;
+		const float Limit = It->IsMoving() ? 650.f : 480.f;
+		const float D = FVector::Dist(It->GetActorLocation(), MyLoc);
+		if (D < Limit && D < BestD)
+		{
+			BestD = D;
+			Prompt = It->IsMoving()
+				? FString::Printf(TEXT("[E] Hijack Moving %s"), *It->Kind.ToUpper())
+				: FString::Printf(TEXT("[E] Enter %s"), *It->Kind.ToUpper());
+		}
+	}
+
+	// 2) Moving highway/road traffic (APWRTraffic)
+	for (TActorIterator<APWRTraffic> It(GetWorld()); It; ++It)
+	{
+		int32 Idx = INDEX_NONE;
+		FVector Pos; FRotator Rot; float Spd = 0.f; FString Kind;
+		if (It->FindNearestCar(MyLoc, FMath::Min(BestD, 650.f), Idx, Pos, Rot, Spd, Kind))
+		{
+			BestD = FVector::Dist(Pos, MyLoc);
+			Prompt = FString::Printf(TEXT("[E] Hijack Moving %s"), *Kind.ToUpper());
+		}
+	}
+
+	// 3) Any static parked HISM car across the whole map
+	UHierarchicalInstancedStaticMeshComponent* HComp = nullptr;
+	int32 HIdx = INDEX_NONE; FTransform HXF; FString HColor, HKind;
+	if (FindNearestHISMCar(GetWorld(), MyLoc, FMath::Min(BestD, 480.f), HComp, HIdx, HXF, HColor, HKind))
+	{
+		BestD = FVector::Dist(HXF.GetLocation(), MyLoc);
+		Prompt = FString::Printf(TEXT("[E] Enter %s"), *HKind.ToUpper());
+	}
+
+	if (!Prompt.IsEmpty()) return Prompt;
+
+	// 4) Nearby NPC
+	for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
+	{
+		const float D = FVector::Dist(It->GetActorLocation(), MyLoc);
+		if (D < 320.f)
+		{
+			return FString::Printf(TEXT("[E] Talk to %s"), *It->PersonName);
+		}
+	}
+	return FString();
+}
+
 void APWRCharacter::OnInteract()
 {
 	if (bRagdoll)
 	{
 		return;
 	}
-	// prefer entering a nearby parked / AI car
+	const FVector MyLoc = GetActorLocation();
+
+	// Find closest car across ALL 3 sources: APWRVehicle, moving APWRTraffic, and static HISM parked cars!
 	APWRVehicle* BestCar = nullptr;
-	float BestD = 280.f;
+	float BestD = 680.f;
 	for (TActorIterator<APWRVehicle> It(GetWorld()); It; ++It)
 	{
-		if (It->IsOccupied())
+		if (It->IsOccupied() || It->bWrecked)
 		{
 			continue;
 		}
-		const float D = FVector::Dist(It->GetActorLocation(), GetActorLocation());
-		if (D < BestD)
+		const float Limit = It->IsMoving() ? 650.f : 480.f;
+		const float D = FVector::Dist(It->GetActorLocation(), MyLoc);
+		if (D < Limit && D < BestD)
 		{
 			BestD = D;
 			BestCar = *It;
 		}
 	}
+
+	// Check moving highway/road traffic (GTA hijack!)
+	APWRTraffic* BestTraffic = nullptr;
+	int32 TrafficCarIdx = INDEX_NONE;
+	for (TActorIterator<APWRTraffic> It(GetWorld()); It; ++It)
+	{
+		int32 Idx = INDEX_NONE;
+		FVector Pos; FRotator Rot; float Spd = 0.f; FString Kind;
+		if (It->FindNearestCar(MyLoc, FMath::Min(BestD, 650.f), Idx, Pos, Rot, Spd, Kind))
+		{
+			BestD = FVector::Dist(Pos, MyLoc);
+			BestTraffic = *It;
+			TrafficCarIdx = Idx;
+			BestCar = nullptr;
+		}
+	}
+
+	// Check static instanced parked cars (400+ cars across town & site!)
+	UHierarchicalInstancedStaticMeshComponent* BestHISM = nullptr;
+	int32 BestHISMIdx = INDEX_NONE;
+	FTransform BestHISMXF;
+	FString HColor, HKind;
+	if (FindNearestHISMCar(GetWorld(), MyLoc, FMath::Min(BestD, 480.f), BestHISM, BestHISMIdx, BestHISMXF, HColor, HKind))
+	{
+		BestCar = nullptr;
+		BestTraffic = nullptr;
+	}
+
+	if (BestTraffic && TrafficCarIdx != INDEX_NONE)
+	{
+		if (APWRVehicle* Promoted = BestTraffic->PromoteCarToVehicle(TrafficCarIdx))
+		{
+			Promoted->Hijack(this);
+			return;
+		}
+	}
+	if (BestHISM && BestHISMIdx != INDEX_NONE)
+	{
+		BestHISM->RemoveInstance(BestHISMIdx);
+		if (APWRVehicle* Spawned = APWRVehicle::SpawnDrivableCar(GetWorld(), BestHISMXF, HColor, HKind))
+		{
+			Spawned->Enter(this);
+			return;
+		}
+	}
 	if (BestCar)
 	{
-		BestCar->Enter(this);
+		if (BestCar->IsMoving())
+		{
+			BestCar->Hijack(this);
+		}
+		else
+		{
+			BestCar->Enter(this);
+		}
 		return;
 	}
+
 	APWRNPC* Best = nullptr;
-	BestD = 300.f;
+	BestD = 320.f;
 	for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
 	{
-		const float D = FVector::Dist(It->GetActorLocation(), GetActorLocation());
+		const float D = FVector::Dist(It->GetActorLocation(), MyLoc);
 		if (D < BestD)
 		{
 			BestD = D;
@@ -734,6 +880,52 @@ void APWRCharacter::PWRFly()
 	if (GEngine)
 	{
 		GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Yellow, bFlying ? TEXT("Fly ON (Shift = fast)") : TEXT("Fly OFF"));
+	}
+}
+
+void APWRCharacter::PWRCar(const FString& Kind)
+{
+	const FString K = Kind.IsEmpty() ? TEXT("sedan") : Kind.ToLower();
+	static const TCHAR* Colors[] = {TEXT("car_red"), TEXT("car_blue"), TEXT("car_silver"), TEXT("car_black"), TEXT("car_white"), TEXT("car_green")};
+	const FVector Loc = GetActorLocation() + GetActorForwardVector() * 480.f + FVector(0, 0, 20.f);
+	const FTransform XF(FRotator(0, GetActorRotation().Yaw, 0), Loc, FVector::OneVector);
+	if (APWRVehicle* V = APWRVehicle::SpawnDrivableCar(GetWorld(), XF, Colors[FMath::RandHelper(6)], K))
+	{
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Green, FString::Printf(TEXT("Spawned %s — press E to drive"), *K));
+		}
+	}
+}
+
+void APWRCharacter::PWRRepair()
+{
+	APWRVehicle* Best = nullptr;
+	float BestD = 1500.f;
+	for (TActorIterator<APWRVehicle> It(GetWorld()); It; ++It)
+	{
+		const float D = FVector::Dist(It->GetActorLocation(), GetActorLocation());
+		if (D < BestD) { BestD = D; Best = *It; }
+	}
+	if (Best)
+	{
+		Best->RepairCar();
+		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Green, TEXT("Vehicle repaired!"));
+	}
+}
+
+void APWRCharacter::PWRCrashTest(float SpeedCms)
+{
+	APWRVehicle* Best = nullptr;
+	float BestD = 2000.f;
+	for (TActorIterator<APWRVehicle> It(GetWorld()); It; ++It)
+	{
+		const float D = FVector::Dist(It->GetActorLocation(), GetActorLocation());
+		if (D < BestD) { BestD = D; Best = *It; }
+	}
+	if (Best)
+	{
+		Best->LaunchCrashTest(SpeedCms);
 	}
 }
 
