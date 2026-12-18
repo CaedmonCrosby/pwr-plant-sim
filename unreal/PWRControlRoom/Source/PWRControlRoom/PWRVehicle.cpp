@@ -1318,11 +1318,6 @@ void APWRVehicle::TickTrafficPromotedAI(float Dt)
 	{
 		ThrottleIn = -FMath::Clamp(-Accel / 980.f, 0.f, 1.f);
 		HandbrakeIn = (-Accel > 800.f) ? 0.55f : 0.f;
-		if (-Accel > 800.f && AIHonkCooldown <= 0.f && CenterGap < 2600.f)
-		{
-			AIHonkCooldown = 7.0f;
-			PlayProceduralOneShot(1, 0.6f);
-		}
 	}
 }
 
@@ -1374,11 +1369,6 @@ void APWRVehicle::TickAI(float Dt)
 		if (Hit.GetActor() && Hit.GetActor() != this)
 		{
 			bBlocked = true;
-			if (AIHonkCooldown <= 0.f && Spd > 350.f)
-			{
-				AIHonkCooldown = 7.0f; // a real driver taps the horn once, not a constant alarm
-				PlayProceduralOneShot(1, 0.6f);
-			}
 		}
 	}
 	if (bBlocked)
