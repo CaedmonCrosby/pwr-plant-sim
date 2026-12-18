@@ -45,8 +45,11 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "PWR") void SetFirstPerson(bool bFirst);
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsMantling() const { return bMantling; }
+	UFUNCTION(BlueprintPure, Category = "PWR") bool IsRagdolling() const { return bRagdoll; }
 	/** Knock the player into a physics ragdoll for DurationSec, then recover standing. */
 	UFUNCTION(BlueprintCallable, Category = "PWR") void PWRRagdoll(FVector Impulse, float DurationSec = 6.f);
+	/** Called when a hostile NPC / Security Officer punches the player. */
+	void ReceiveNPCMeleeHit(AActor* Attacker, const FVector& Impulse);
 
 	// ---- console commands (open with ` in -game)
 	/** Teleport using Blender plant coordinates in metres (x east, y north, z up). */
@@ -91,6 +94,8 @@ protected:
 	void OnCrouchPressed();
 	void OnToggleCamera();
 	void OnInteract();
+	void OnAntagonize();
+	void OnMelee();
 
 	bool FindLedge(FVector& OutTarget, float& OutHeight, FVector& OutFacing) const;
 	bool TryMantle();
@@ -112,6 +117,9 @@ protected:
 	UPROPERTY() TObjectPtr<UInputAction> IA_Crouch;
 	UPROPERTY() TObjectPtr<UInputAction> IA_Cam;
 	UPROPERTY() TObjectPtr<UInputAction> IA_Interact;
+	UPROPERTY() TObjectPtr<UInputAction> IA_Antagonize;
+	UPROPERTY() TObjectPtr<UInputAction> IA_Melee;
+	float MeleeCooldown = 0.f;
 
 	bool bFirstPerson = false;
 	bool bSprintHeld = false;

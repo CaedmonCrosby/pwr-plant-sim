@@ -322,7 +322,7 @@ if water:
     export_fbx(water, "pwr_water")
 # props
 pobjs = []
-used = set(INST.keys()) | {k for k in PROPS if k.startswith(('car_', 'carb_', 'wheel_', 'hardhat_', 'hair_', 'boots_'))}
+used = set(INST.keys()) | {k for k in PROPS if k.startswith(('car_', 'carb_', 'cardoor_', 'wheel_', 'hardhat_', 'hair_', 'boots_'))}
 for name, mbp in PROPS.items():
     if name not in used:
         continue

@@ -26,6 +26,7 @@
 #include "InputActionValue.h"
 #include "InputCoreTypes.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Sound/SoundWaveProcedural.h"
 #include "Kismet/GameplayStatics.h"
 #include "EngineUtils.h"
 
@@ -82,6 +83,7 @@ APWRCharacter::APWRCharacter()
 	Mv->GetNavAgentPropertiesRef().bCanCrouch = true;
 	Mv->MaxFlySpeed = 4000.f;
 	Mv->BrakingDecelerationFlying = 4000.f;
+	Mv->bEnablePhysicsInteraction = false; // Never push cars or heavy objects by walking into them!
 
 	Boom = CreateDefaultSubobject<USpringArmComponent>(TEXT("Boom"));
 	Boom->SetupAttachment(RootComponent);
@@ -186,6 +188,8 @@ void APWRCharacter::BuildInput()
 	IA_Crouch = MakeAction(TEXT("PWR_Crouch"), EInputActionValueType::Boolean);
 	IA_Cam = MakeAction(TEXT("PWR_Cam"), EInputActionValueType::Boolean);
 	IA_Interact = MakeAction(TEXT("PWR_Interact"), EInputActionValueType::Boolean);
+	IA_Antagonize = MakeAction(TEXT("PWR_Antagonize"), EInputActionValueType::Boolean);
+	IA_Melee = MakeAction(TEXT("PWR_Melee"), EInputActionValueType::Boolean);
 
 	auto Swizzle = [this]() {
 		UInputModifierSwizzleAxis* S = NewObject<UInputModifierSwizzleAxis>(this);
@@ -223,6 +227,9 @@ void APWRCharacter::BuildInput()
 	IMC->MapKey(IA_Cam, EKeys::Gamepad_FaceButton_Top);
 	IMC->MapKey(IA_Interact, EKeys::E);
 	IMC->MapKey(IA_Interact, EKeys::Gamepad_FaceButton_Left);
+	IMC->MapKey(IA_Antagonize, EKeys::Q);
+	IMC->MapKey(IA_Melee, EKeys::F);
+	IMC->MapKey(IA_Melee, EKeys::LeftMouseButton);
 }
 
 void APWRCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -244,6 +251,8 @@ void APWRCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	E->BindAction(IA_Crouch, ETriggerEvent::Started, this, &APWRCharacter::OnCrouchPressed);
 	E->BindAction(IA_Cam, ETriggerEvent::Started, this, &APWRCharacter::OnToggleCamera);
 	E->BindAction(IA_Interact, ETriggerEvent::Started, this, &APWRCharacter::OnInteract);
+	E->BindAction(IA_Antagonize, ETriggerEvent::Started, this, &APWRCharacter::OnAntagonize);
+	E->BindAction(IA_Melee, ETriggerEvent::Started, this, &APWRCharacter::OnMelee);
 }
 
 void APWRCharacter::PawnClientRestart()
@@ -427,13 +436,14 @@ FString APWRCharacter::GetInteractPrompt() const
 
 	if (!Prompt.IsEmpty()) return Prompt;
 
-	// 4) Nearby NPC
+	// 4) Nearby NPC (GTA multi-action prompt!)
 	for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
 	{
+		if (It->IsSeatedInCar() || It->IsRagdolling()) continue;
 		const float D = FVector::Dist(It->GetActorLocation(), MyLoc);
-		if (D < 320.f)
+		if (D < 340.f)
 		{
-			return FString::Printf(TEXT("[E] Talk to %s"), *It->PersonName);
+			return FString::Printf(TEXT("[E] Talk to %s   |   [Q] Antagonize   |   [F] Punch"), *It->PersonName);
 		}
 	}
 	return FString();
@@ -523,9 +533,10 @@ void APWRCharacter::OnInteract()
 	}
 
 	APWRNPC* Best = nullptr;
-	BestD = 320.f;
+	BestD = 340.f;
 	for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
 	{
+		if (It->IsSeatedInCar() || It->IsRagdolling()) continue;
 		const float D = FVector::Dist(It->GetActorLocation(), MyLoc);
 		if (D < BestD)
 		{
@@ -536,10 +547,111 @@ void APWRCharacter::OnInteract()
 	if (Best)
 	{
 		const FString Line = Best->TalkToPlayer(this);
-		if (GEngine)
+		if (GEngine && !Line.IsEmpty())
 		{
-			GEngine->AddOnScreenDebugMessage(-1, 7.f, FColor::White, Line);
+			GEngine->AddOnScreenDebugMessage(-1, 6.f, FColor::White, Line);
 		}
+	}
+}
+
+static void PlayPunchThud(AActor* Owner, const FVector& Loc)
+{
+	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(Owner);
+	constexpr int32 SR = 22050;
+	Wave->SetSampleRate(SR);
+	Wave->NumChannels = 1;
+	Wave->Duration = 0.18f;
+	const int32 N = int32(SR * 0.18f);
+	TArray<int16> Buf;
+	Buf.SetNumUninitialized(N);
+	for (int32 i = 0; i < N; ++i)
+	{
+		const float T = float(i) / float(SR);
+		const float Env = FMath::Exp(-T * 26.f);
+		const float S = (FMath::Sin(2.f * PI * (125.f - 60.f * T) * T) * 0.85f + FMath::FRandRange(-0.45f, 0.45f)) * Env * 0.65f;
+		Buf[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
+	}
+	Wave->QueueAudio(reinterpret_cast<const uint8*>(Buf.GetData()), Buf.Num() * sizeof(int16));
+	UGameplayStatics::PlaySoundAtLocation(Owner, Wave, Loc);
+}
+
+void APWRCharacter::OnAntagonize()
+{
+	if (bRagdoll || !GetWorld()) return;
+	const FVector MyLoc = GetActorLocation();
+	APWRNPC* Best = nullptr;
+	float BestD = 380.f;
+	for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
+	{
+		if (It->IsSeatedInCar() || It->IsRagdolling()) continue;
+		const float D = FVector::Dist(It->GetActorLocation(), MyLoc);
+		if (D < BestD) { BestD = D; Best = *It; }
+	}
+	if (Best)
+	{
+		static const TCHAR* Taunts[] = {
+			TEXT("You: \"Hey — get out of my way, pal!\""),
+			TEXT("You: \"What are you looking at?!\""),
+			TEXT("You: \"Nice hard hat, genius.\""),
+			TEXT("You: \"Move it before I move you.\""),
+		};
+		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor(160, 220, 255), Taunts[FMath::RandHelper(4)]);
+		const FString Reply = Best->AntagonizeByPlayer(this);
+		if (GEngine && !Reply.IsEmpty())
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor(255, 195, 95), Reply);
+		}
+	}
+}
+
+void APWRCharacter::OnMelee()
+{
+	if (bRagdoll || bMantling || MeleeCooldown > 0.f || !GetWorld()) return;
+	MeleeCooldown = 0.52f;
+
+	const FVector Fwd = Controller ? FRotator(0, Controller->GetControlRotation().Yaw, 0).Vector() : GetActorForwardVector();
+	SetActorRotation(FRotator(0, Fwd.Rotation().Yaw, 0));
+	// Quick GTA forward lunge!
+	LaunchCharacter(Fwd * 240.f + FVector(0, 0, 55.f), false, false);
+
+	const FVector MyLoc = GetActorLocation();
+	APWRNPC* HitNPC = nullptr;
+	float BestD = 210.f;
+	for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
+	{
+		if (It->IsSeatedInCar()) continue;
+		const FVector To = It->GetActorLocation() - MyLoc;
+		const float D = To.Size2D();
+		if (D < BestD && FVector::DotProduct(To.GetSafeNormal2D(), Fwd) > 0.2f)
+		{
+			BestD = D;
+			HitNPC = *It;
+		}
+	}
+	if (HitNPC)
+	{
+		const bool bSprintHit = bSprintHeld && GetVelocity().Size2D() > 380.f;
+		const FVector Imp = Fwd * (bSprintHit ? 480.f : 310.f) + FVector(0, 0, bSprintHit ? 190.f : 115.f);
+		HitNPC->ReceiveMeleeHit(this, Imp, bSprintHit ? 45.f : 30.f);
+		PlayPunchThud(this, HitNPC->GetActorLocation());
+	}
+}
+
+void APWRCharacter::ReceiveNPCMeleeHit(AActor* Attacker, const FVector& Impulse)
+{
+	if (bRagdoll) return;
+	PlayPunchThud(this, GetActorLocation());
+	if (FMath::FRand() < 0.35f)
+	{
+		PWRRagdoll(Impulse * 1.15f, 2.2f);
+	}
+	else
+	{
+		LaunchCharacter(Impulse, true, false);
+	}
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 2.5f, FColor(255, 95, 75), TEXT("You got punched!"));
 	}
 }
 
@@ -577,10 +689,16 @@ static void PWRRecoverRagdoll(ACharacter* C)
 		M->SetAllBodiesPhysicsBlendWeight(0.f);
 		M->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 		M->AttachToComponent(C->GetCapsuleComponent(), FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-		M->SetRelativeLocation(FVector(0, 0, -96.f));
-		M->SetRelativeRotation(FRotator(0, -90.f, 0));
+		M->SetRelativeLocation(FVector(0, 0, -96.f), false, nullptr, ETeleportType::TeleportPhysics);
+		M->SetRelativeRotation(FRotator(0, -90.f, 0), false, nullptr, ETeleportType::TeleportPhysics);
 	}
-	C->SetActorLocation(Loc);
+	FHitResult GH;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(PWRCharRecover), false, C);
+	if (C->GetWorld()->LineTraceSingleByChannel(GH, Loc + FVector(0, 0, 80.f), Loc - FVector(0, 0, 320.f), ECC_WorldStatic, Q))
+	{
+		Loc.Z = GH.ImpactPoint.Z + 94.f;
+	}
+	C->SetActorLocation(Loc, false, nullptr, ETeleportType::TeleportPhysics);
 	C->GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	C->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 }
@@ -715,6 +833,7 @@ void APWRCharacter::Tick(float Dt)
 {
 	Super::Tick(Dt);
 	MantleCooldown = FMath::Max(0.f, MantleCooldown - Dt);
+	MeleeCooldown = FMath::Max(0.f, MeleeCooldown - Dt);
 	if (bRagdoll)
 	{
 		RagdollLeft -= Dt;

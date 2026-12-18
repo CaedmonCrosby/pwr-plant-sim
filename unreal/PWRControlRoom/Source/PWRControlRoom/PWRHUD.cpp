@@ -2,6 +2,7 @@
 #include "PWRHUD.h"
 #include "PWRCharacter.h"
 #include "PWRVehicle.h"
+#include "PWRNPC.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "GameFramework/PlayerController.h"
@@ -24,18 +25,32 @@ void APWRHUD::DrawHUD()
 	UFont* Font = GEngine ? GEngine->GetMediumFont() : nullptr;
 	UFont* LargeFont = GEngine ? GEngine->GetLargeFont() : Font;
 
+	// ---- Top-right Plant Security Alert Stars (GTA-style wanted indicator!)
+	const int32 Alert = APWRNPC::GetSecurityAlertLevel();
+	if (Alert > 0)
+	{
+		const float Pulse = 0.65f + 0.35f * FMath::Sin(GetWorld()->GetTimeSeconds() * 9.f);
+		const float AX = W - 245.f, AY = 24.f;
+		DrawRect(FLinearColor(0.08f, 0.03f, 0.03f, 0.82f), AX, AY, 220.f, 38.f);
+		DrawRect(FLinearColor(1.0f, 0.15f, 0.10f, Pulse), AX, AY, 220.f, 3.f);
+		FString Stars;
+		for (int32 i = 0; i < 3; ++i) Stars += (i < Alert) ? TEXT("* ") : TEXT("- ");
+		DrawText(FString::Printf(TEXT("SECURITY ALERT  %s"), *Stars), FLinearColor(1.f, 0.35f, 0.22f, 1.f), AX + 14.f, AY + 10.f, Font, 1.0f);
+	}
+
 	// ---- On-foot interact prompt
 	if (APWRCharacter* Char = Cast<APWRCharacter>(P))
 	{
 		const FString Prompt = Char->GetInteractPrompt();
 		if (!Prompt.IsEmpty())
 		{
-			const float BoxW = 340.f, BoxH = 38.f;
+			const float BoxW = FMath::Clamp(Prompt.Len() * 10.5f + 42.f, 300.f, 580.f);
+			const float BoxH = 38.f;
 			const float X = (W - BoxW) * 0.5f;
 			const float Y = H - 95.f;
-			DrawRect(FLinearColor(0.04f, 0.05f, 0.07f, 0.78f), X, Y, BoxW, BoxH);
-			DrawRect(FLinearColor(0.20f, 0.75f, 0.95f, 0.9f), X, Y, 4.f, BoxH);
-			DrawText(Prompt, FLinearColor::White, X + 18.f, Y + 10.f, Font, 1.15f);
+			DrawRect(FLinearColor(0.04f, 0.05f, 0.07f, 0.80f), X, Y, BoxW, BoxH);
+			DrawRect(FLinearColor(0.20f, 0.75f, 0.95f, 0.92f), X, Y, 4.f, BoxH);
+			DrawText(Prompt, FLinearColor::White, X + 18.f, Y + 10.f, Font, 1.1f);
 		}
 		return;
 	}

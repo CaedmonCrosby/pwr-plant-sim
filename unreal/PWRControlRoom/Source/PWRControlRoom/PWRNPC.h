@@ -7,6 +7,7 @@
 
 class UTextRenderComponent;
 class UStaticMeshComponent;
+class APWRVehicle;
 
 UENUM(BlueprintType)
 enum class EPWRRole : uint8
@@ -23,6 +24,19 @@ enum class EPWRRole : uint8
 	Visitor,
 };
 
+UENUM(BlueprintType)
+enum class EPWRNPCState : uint8
+{
+	Routine,
+	Talking,
+	Annoyed,
+	Hostile,
+	Fleeing,
+	Dodging,
+	Gawking,
+	SeatedDriver,
+};
+
 USTRUCT(BlueprintType)
 struct FPWRStop
 {
@@ -34,8 +48,12 @@ struct FPWRStop
 };
 
 /**
- * Plant worker: varied look (skin/hair/hardhat), routes with obstacle avoidance, GTA-style talk lines.
- * Stops and faces the player when spoken to.
+ * GTA-grade reactive plant worker / civilian NPC:
+ * - Varied appearance (skin/hair/hardhat/uniforms), patrol routes with obstacle avoidance
+ * - Multi-turn Greet [E], Antagonize [Q], Melee/Shove [F] interactions with escalation (fight or flight)
+ * - Active oncoming traffic dodging, crash/fire gawking, explosion/violence panic & fleeing
+ * - Visible seated vehicle driver state for real GTA door-open & rip-out hijacking
+ * - Plant Security Alert system (Security Officers chase, punch, and pull you out of stopped cars)
  */
 UCLASS()
 class PWRCONTROLROOM_API APWRNPC : public ACharacter
@@ -52,23 +70,55 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR") FString PersonName = TEXT("Worker");
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR") TArray<FPWRStop> Stops;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR") bool bPingPong = false;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR") float PaceSpeed = 150.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR") float PaceSpeed = 155.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR") bool bFemale = false;
-	/** 0..3 skin tone index, set by level builder or randomized in ApplyLook */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR") int32 SkinTone = -1;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR") int32 HairStyle = -1;
+
+	UPROPERTY(BlueprintReadOnly, Category = "PWR") EPWRNPCState State = EPWRNPCState::Routine;
+	UPROPERTY(BlueprintReadOnly, Category = "PWR") float Health = 100.f;
+	UPROPERTY(BlueprintReadOnly, Category = "PWR") bool bBrave = false;
 
 	UFUNCTION(BlueprintPure, Category = "PWR") FString GetSpeech() const;
 	UFUNCTION(BlueprintPure, Category = "PWR") FString GetRoleTitle() const;
 	UFUNCTION(BlueprintPure, Category = "PWR") FString GetActivity() const;
-	/** Player pressed E nearby: stop, face them, return a spoken line. */
+	UFUNCTION(BlueprintPure, Category = "PWR") bool IsRagdolling() const { return bRagdoll; }
+	UFUNCTION(BlueprintPure, Category = "PWR") bool IsSeatedInCar() const { return State == EPWRNPCState::SeatedDriver; }
+
+	/** [E] Greet / Talk to NPC (context-aware multi-turn GTA conversation). */
 	UFUNCTION(BlueprintCallable, Category = "PWR") FString TalkToPlayer(AActor* Player);
+	/** [Q] Antagonize / Provoke NPC (escalates into warning -> fight or flight!). */
+	UFUNCTION(BlueprintCallable, Category = "PWR") FString AntagonizeByPlayer(AActor* Player);
+	/** [F] / LMB Melee strike or shove against NPC. */
+	UFUNCTION(BlueprintCallable, Category = "PWR") void ReceiveMeleeHit(AActor* Attacker, const FVector& Impulse, float Damage = 28.f);
+	/** Put NPC into full physics ragdoll (car hit, hijack throw, knockout). */
 	UFUNCTION(BlueprintCallable, Category = "PWR") void PWRRagdoll(FVector Impulse, float DurationSec = 6.f);
+
+	/** Seat this NPC visibly inside a vehicle's driver seat (for AI cars & live GTA hijacks). */
+	void SetSeatedInVehicle(APWRVehicle* Car);
+	/** Detach from seat during hijack pull-out animation (position driven by vehicle). */
+	void BeginHijackPullOut();
+	/** Release into asphalt ragdoll after being ripped out of a car, remembering the hijacker! */
+	void FinishHijackThrow(const FVector& Impulse, AActor* Hijacker);
+
+	/** React to a nearby world event (0=crash, 1=fire/explosion, 2=crime/hijack/hit-and-run, 3=horn). */
+	void OnWorldEvent(const FVector& Origin, int32 EventType, AActor* SourceActor);
+
+	/** Broadcast an event to all NPCs within Radius and update Plant Security Alert if crime. */
+	static void BroadcastWorldEvent(UWorld* World, const FVector& Origin, float Radius, int32 EventType, AActor* SourceActor = nullptr);
+
+	/** Global Plant Security Alert level (0..3 stars) for HUD & security response. */
+	static int32 GetSecurityAlertLevel();
+	static void AddSecurityAlert(int32 Delta);
+	static void TickGlobalAlert(float Dt, bool bSecuritySeesPlayer);
 
 protected:
 	void ApplyLook();
 	void UpdateTag();
 	FVector AvoidSteer(const FVector& DesiredDir) const;
+	bool CheckOncomingTraffic(FVector& OutDodgeDir) const;
+	void SayLine(const FString& Text, const FColor& Col = FColor::White, float Dur = 4.2f);
+	void FaceActor(AActor* Target, float Dt, float Rate = 8.f);
 
 	UPROPERTY() TObjectPtr<UTextRenderComponent> Tag;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Hat;
@@ -80,12 +130,21 @@ protected:
 	bool bDwelling = false;
 	float StuckT = 0.f;
 	FVector LastPos = FVector::ZeroVector;
+
 	bool bRagdoll = false;
 	float RagdollLeft = 0.f;
 
-	bool bTalking = false;
-	float TalkLeft = 0.f;
-	TWeakObjectPtr<AActor> TalkTarget;
+	float StateTimer = 0.f;
+	int32 Annoyance = 0;
+	int32 GreetCount = 0;
+	float AttackCooldown = 0.f;
+	float BarkCooldown = 0.f;
+	float TrafficScanAccum = 0.f;
+	FVector DangerOrigin = FVector::ZeroVector;
+	FVector DodgeDir = FVector::ZeroVector;
+
+	TWeakObjectPtr<AActor> FocusTarget;
+	TWeakObjectPtr<AActor> PendingGrudge;
+	TWeakObjectPtr<APWRVehicle> SeatedVehicle;
 	mutable int32 LineSalt = 0;
-	float NearBarkCooldown = 0.f;
 };

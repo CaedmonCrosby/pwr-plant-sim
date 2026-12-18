@@ -215,16 +215,15 @@ def make_cars():
         PROPS['wheel_' + k] = w
     for c in CAR_COLORS:
         for k in CAR_KINDS:
-            body = cars.car_body(c, k)
+            body = cars.car_body(c, k, detail=True, open_driver_door=True)
+            door = cars.car_door_left(c, k)
             PROPS['carb_%s_%s' % (c, k)] = body
-            full = MB('car_%s_%s' % (c, k))
-            full.merge(body)
-            for (x, y, z, st) in cars.wheel_positions(k):
-                full.merge(wheels[k], x, y, z, rot=0.0 if y > 0 else math.pi)
-            PROPS['car_%s_%s' % (c, k)] = full
+            PROPS['cardoor_%s_%s' % (c, k)] = door
+            PROPS['car_%s_%s' % (c, k)] = cars.car_full(c, k)
     PROPS['bus'] = car('car_yellow', 'bus')
     PROPS['van_white'] = cars.car_full('car_white', 'van')
-    PROPS['carb_car_white_van'] = cars.car_body('car_white', 'van')
+    PROPS['carb_car_white_van'] = cars.car_body('car_white', 'van', detail=True, open_driver_door=True)
+    PROPS['cardoor_car_white_van'] = cars.car_door_left('car_white', 'van')
 
 
 def place_car(x, y, z, rot_deg, rng, kinds=CAR_KINDS, force_static=False):

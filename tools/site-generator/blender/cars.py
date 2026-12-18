@@ -1,9 +1,14 @@
-"""Lofted passenger-car bodies + separate wheel meshes (sedan / hatch / suv / pickup / van).
+"""High-detail modern passenger vehicles + separate hinged driver doors + alloy wheels.
 
-Car frame: +x forward, +y left, +z up, origin on the ground under the middle of the car.
-Body is lofted from cross-sections along the length (side-view tables for belt line, width, ground clearance and
-greenhouse), wheel arches are cut into the sill, glass / pillars / bumpers get their own material.  Wheels are separate
-meshes (axis = y, outer face = +y) so the game can spin and steer them.
+Car frame (Blender): +x forward, +y left (becomes -y left / US driver side in UE FBX), +z up,
+origin on the ground under the longitudinal center of the car.
+
+Exports per (color, kind):
+  - carb_<color>_<kind>      : drivable body shell (with recessed wheel wells, interior cabin,
+                               front/rear sculpted fascias, and driver-door opening on +y)
+  - cardoor_<color>_<kind>   : hinged left (driver) door pivoted at its front hinge (0,0,0)
+  - wheel_<kind>             : sculpted tire + deep twin-spoke alloy rim + brake rotor & caliper
+  - car_<color>_<kind>       : merged static/traffic car (body + closed driver door + 4 wheels)
 """
 import math
 import numpy as np
@@ -30,46 +35,66 @@ def pchip(pts):
         i = min(int(np.searchsorted(xs, x, 'right')) - 1, len(xs) - 2)
         t = (x - xs[i]) / h[i]
         t2, t3 = t * t, t * t * t
-        return float((2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h[i] * m[i] + (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * h[i] * m[i + 1])
+        return float((2 * t3 - 3 * t2 + 1) * ys[i]
+                     + (t3 - 2 * t2 + t) * h[i] * m[i]
+                     + (-2 * t3 + 3 * t2) * ys[i + 1]
+                     + (t3 - t2) * h[i] * m[i + 1])
     return f
 
 
 KINDS = {
     'sedan': dict(
-        L=4.80, W=1.86, R=0.335, tw=0.225, rear_ax=0.98, front_ax=3.84, track=1.58, mass=1500.0, cg=0.52,
-        belt=[(0, 0.80), (0.12, 0.90), (0.5, 0.97), (1.2, 1.0), (2.0, 1.01), (3.2, 1.01), (3.8, 1.0), (4.2, 0.96), (4.55, 0.86), (4.72, 0.74), (4.80, 0.64)],
-        hw=[(0, 0.74), (0.1, 0.85), (0.35, 0.915), (0.9, 0.93), (3.6, 0.93), (4.3, 0.915), (4.65, 0.86), (4.80, 0.76)],
-        bot=[(0, 0.32), (0.25, 0.24), (0.5, 0.16), (4.0, 0.16), (4.5, 0.20), (4.8, 0.30)],
-        cab=[(1.10, 1.0), (1.40, 1.17), (1.72, 1.33), (2.1, 1.42), (2.5, 1.445), (2.8, 1.42), (3.05, 1.28), (3.42, 1.02)],
-        roof=(1.85, 2.75), wins=[(1.62, 2.45), (2.57, 3.12)], doors=(3.2, 2.52, 1.62), mir=3.10),
+        L=4.82, W=1.88, R=0.34, tw=0.235, rear_ax=0.98, front_ax=3.86, track=1.60, mass=1500.0, cg=0.48,
+        belt=[(0.0, 0.86), (0.14, 0.95), (0.55, 0.99), (1.15, 1.00), (2.20, 0.98), (3.30, 0.97),
+              (3.95, 0.95), (4.42, 0.87), (4.68, 0.76), (4.82, 0.56)],
+        hw=[(0.0, 0.70), (0.12, 0.86), (0.40, 0.92), (1.00, 0.94), (3.70, 0.94),
+            (4.35, 0.92), (4.66, 0.84), (4.82, 0.66)],
+        bot=[(0.0, 0.28), (0.25, 0.21), (0.55, 0.16), (4.10, 0.16), (4.55, 0.19), (4.82, 0.24)],
+        cab=[(0.92, 0.99), (1.28, 1.18), (1.68, 1.35), (2.05, 1.42), (2.60, 1.43),
+             (2.96, 1.37), (3.26, 1.18), (3.56, 0.97)],
+        roof=(1.78, 2.86), wins=[(1.48, 2.34), (2.46, 3.22)],
+        doors=(3.34, 2.40, 1.42), mir=3.18, spoiler=True, dual_exhaust=True),
     'hatch': dict(
-        L=4.10, W=1.80, R=0.31, tw=0.195, rear_ax=0.67, front_ax=3.22, track=1.54, mass=1200.0, cg=0.50,
-        belt=[(0, 0.78), (0.15, 0.92), (0.5, 0.98), (2.8, 0.98), (3.4, 0.94), (3.8, 0.84), (4.0, 0.72), (4.1, 0.62)],
-        hw=[(0, 0.72), (0.1, 0.83), (0.35, 0.89), (0.9, 0.90), (3.2, 0.90), (3.8, 0.87), (4.1, 0.76)],
-        bot=[(0, 0.32), (0.25, 0.22), (0.5, 0.15), (3.5, 0.15), (4.1, 0.28)],
-        cab=[(0.55, 0.98), (0.62, 1.15), (0.8, 1.35), (1.15, 1.46), (2.0, 1.48), (2.35, 1.44), (2.65, 1.28), (3.0, 0.99)],
-        roof=(1.2, 2.2), wins=[(0.9, 1.8), (1.92, 2.55)], doors=(2.65, 1.85, 1.05), mir=2.55),
+        L=4.22, W=1.82, R=0.32, tw=0.215, rear_ax=0.72, front_ax=3.32, track=1.56, mass=1240.0, cg=0.47,
+        belt=[(0.0, 0.82), (0.16, 0.94), (0.55, 0.98), (2.95, 0.97), (3.52, 0.93),
+              (3.92, 0.83), (4.12, 0.72), (4.22, 0.54)],
+        hw=[(0.0, 0.68), (0.14, 0.84), (0.40, 0.90), (0.95, 0.91), (3.35, 0.91),
+            (3.88, 0.88), (4.10, 0.80), (4.22, 0.64)],
+        bot=[(0.0, 0.28), (0.25, 0.20), (0.50, 0.15), (3.62, 0.15), (4.00, 0.18), (4.22, 0.23)],
+        cab=[(0.42, 0.97), (0.54, 1.18), (0.78, 1.38), (1.18, 1.46), (2.15, 1.47),
+             (2.55, 1.42), (2.86, 1.24), (3.16, 0.97)],
+        roof=(1.05, 2.42), wins=[(0.82, 1.80), (1.92, 2.74)],
+        doors=(2.84, 1.86, 0.94), mir=2.70, roof_spoiler=True, dual_exhaust=True),
     'suv': dict(
-        L=4.85, W=1.95, R=0.37, tw=0.235, rear_ax=0.95, front_ax=3.80, track=1.65, mass=2000.0, cg=0.68,
-        belt=[(0, 0.98), (0.15, 1.08), (0.5, 1.12), (3.4, 1.12), (4.0, 1.10), (4.4, 1.02), (4.7, 0.88), (4.85, 0.72)],
-        hw=[(0, 0.80), (0.1, 0.90), (0.35, 0.96), (4.2, 0.97), (4.6, 0.90), (4.85, 0.80)],
-        bot=[(0, 0.42), (0.3, 0.32), (0.6, 0.22), (4.0, 0.22), (4.5, 0.26), (4.85, 0.36)],
-        cab=[(0.50, 1.12), (0.60, 1.50), (0.85, 1.74), (1.4, 1.80), (2.8, 1.80), (3.1, 1.70), (3.4, 1.45), (3.72, 1.13)],
-        roof=(0.9, 2.85), wins=[(0.85, 1.5), (1.62, 2.4), (2.52, 3.2)], doors=(3.25, 2.45, 1.55), mir=3.15),
+        L=4.90, W=1.96, R=0.38, tw=0.255, rear_ax=0.98, front_ax=3.86, track=1.68, mass=2050.0, cg=0.64,
+        belt=[(0.0, 0.98), (0.16, 1.09), (0.55, 1.13), (3.45, 1.13), (4.10, 1.11),
+              (4.52, 1.03), (4.76, 0.90), (4.90, 0.68)],
+        hw=[(0.0, 0.76), (0.14, 0.90), (0.42, 0.97), (4.25, 0.98), (4.65, 0.91), (4.90, 0.74)],
+        bot=[(0.0, 0.38), (0.30, 0.30), (0.60, 0.23), (4.10, 0.23), (4.58, 0.27), (4.90, 0.34)],
+        cab=[(0.40, 1.12), (0.54, 1.48), (0.82, 1.75), (1.35, 1.80), (2.90, 1.80),
+             (3.22, 1.71), (3.52, 1.45), (3.82, 1.12)],
+        roof=(0.86, 2.98), wins=[(0.74, 1.46), (1.58, 2.40), (2.52, 3.30)],
+        doors=(3.38, 2.46, 1.50), mir=3.24, roof_rails=True, roof_spoiler=True, dual_exhaust=True),
     'pickup': dict(
-        L=5.80, W=2.03, R=0.40, tw=0.265, rear_ax=1.25, front_ax=4.80, track=1.70, mass=2400.0, cg=0.72,
-        belt=[(0, 1.02), (0.1, 1.08), (0.4, 1.12), (3.0, 1.12), (3.8, 1.12), (4.4, 1.14), (5.0, 1.10), (5.45, 0.98), (5.7, 0.82), (5.8, 0.70)],
-        hw=[(0, 0.86), (0.1, 0.95), (0.3, 1.0), (5.2, 1.0), (5.6, 0.94), (5.8, 0.84)],
-        bot=[(0, 0.45), (0.3, 0.33), (0.6, 0.26), (5.0, 0.26), (5.5, 0.30), (5.8, 0.40)],
-        cab=[(3.0, 1.12), (3.04, 1.50), (3.15, 1.78), (3.5, 1.95), (3.9, 1.96), (4.12, 1.90), (4.35, 1.55), (4.58, 1.14)],
-        roof=(3.3, 3.95), wins=[(3.2, 3.65), (3.78, 4.2)], doors=(4.28, 3.72, 3.12), mir=4.15, bed=(0.10, 2.95, 0.90)),
+        L=5.82, W=2.04, R=0.41, tw=0.275, rear_ax=1.26, front_ax=4.82, track=1.74, mass=2400.0, cg=0.68,
+        belt=[(0.0, 1.08), (0.12, 1.14), (0.45, 1.16), (3.00, 1.16), (3.90, 1.16),
+              (4.50, 1.18), (5.12, 1.15), (5.52, 1.06), (5.72, 0.92), (5.82, 0.72)],
+        hw=[(0.0, 0.84), (0.12, 0.96), (0.38, 1.01), (5.24, 1.02), (5.62, 0.95), (5.82, 0.80)],
+        bot=[(0.0, 0.44), (0.32, 0.34), (0.62, 0.27), (5.05, 0.27), (5.52, 0.31), (5.82, 0.38)],
+        cab=[(2.98, 1.16), (3.04, 1.54), (3.18, 1.84), (3.52, 1.97), (4.00, 1.97),
+             (4.24, 1.90), (4.48, 1.56), (4.70, 1.18)],
+        roof=(3.28, 4.06), wins=[(3.16, 3.68), (3.80, 4.30)],
+        doors=(4.38, 3.74, 3.08), mir=4.22, bed=(0.12, 2.94, 0.88), dual_exhaust=True),
     'van': dict(
-        L=5.30, W=2.00, R=0.345, tw=0.215, rear_ax=1.05, front_ax=4.35, track=1.70, mass=2200.0, cg=0.80,
-        belt=[(0, 0.85), (0.12, 0.95), (0.5, 1.02), (4.4, 1.02), (4.8, 0.98), (5.1, 0.84), (5.3, 0.64)],
-        hw=[(0, 0.85), (0.1, 0.94), (0.35, 0.99), (4.5, 0.995), (4.9, 0.94), (5.3, 0.85)],
-        bot=[(0, 0.42), (0.3, 0.30), (0.6, 0.24), (4.8, 0.24), (5.3, 0.32)],
-        cab=[(0.05, 1.02), (0.10, 1.5), (0.2, 2.0), (0.5, 2.08), (3.7, 2.08), (4.1, 1.98), (4.45, 1.55), (4.85, 1.04)],
-        roof=(0.5, 4.0), wins=[(1.0, 2.4), (3.45, 4.3)], doors=(4.5, 3.4, 2.6), mir=4.3),
+        L=5.32, W=2.02, R=0.35, tw=0.225, rear_ax=1.06, front_ax=4.36, track=1.72, mass=2200.0, cg=0.76,
+        belt=[(0.0, 0.88), (0.14, 0.98), (0.50, 1.04), (4.40, 1.04), (4.82, 0.99),
+              (5.12, 0.84), (5.32, 0.62)],
+        hw=[(0.0, 0.82), (0.14, 0.94), (0.40, 1.00), (4.55, 1.00), (4.94, 0.94), (5.32, 0.78)],
+        bot=[(0.0, 0.38), (0.30, 0.28), (0.60, 0.23), (4.80, 0.23), (5.32, 0.30)],
+        cab=[(0.08, 1.04), (0.16, 1.56), (0.32, 2.02), (0.65, 2.12), (3.72, 2.12),
+             (4.14, 2.00), (4.50, 1.56), (4.88, 1.04)],
+        roof=(0.55, 4.02), wins=[(3.44, 4.38)],
+        doors=(4.48, 3.38, 2.30), mir=4.30, dual_exhaust=False),
 }
 
 
@@ -79,10 +104,11 @@ def _sm(x):
 
 
 def _orient(pts, ref):
-    """Return pts ordered so the face normal points away from the reference point."""
     a, b, c = pts[0], pts[1], pts[2]
     n = cross(sub(b, a), sub(c, a))
-    cen = (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts), sum(p[2] for p in pts) / len(pts))
+    cen = (sum(p[0] for p in pts) / len(pts),
+           sum(p[1] for p in pts) / len(pts),
+           sum(p[2] for p in pts) / len(pts))
     if dot(n, sub(cen, ref)) < 0:
         return pts[::-1]
     return pts
@@ -94,7 +120,181 @@ def _facing(pts, want):
     return pts if dot(n, want) >= 0 else pts[::-1]
 
 
-def car_body(color, kind, detail=True):
+def door_hinge(kind):
+    """Return (hinge_x, hinge_y, door_rear_x, door_front_x) in car local metres (+y = left/driver in Blender)."""
+    K = KINDS[kind]
+    L = K['L']
+    fhw = pchip(K['hw'])
+    s_front, s_mid = K['doors'][0], K['doors'][1]
+    hx = s_front - L / 2.0
+    hy = fhw(s_front) * 0.965
+    return hx, hy, s_mid - L / 2.0, s_front - L / 2.0
+
+
+def _add_wheel_wells(mb, K):
+    """Add dark recessed inner wheel-well tubs and sculpted fender-arch flare lips on all 4 corners."""
+    L, R = K['L'], K['R']
+    fhw = pchip(K['hw'])
+    fbot = pchip(K['bot'])
+    Ra = R + 0.085
+    depth = 0.34
+    n_arc = 16
+    for ax in (K['rear_ax'], K['front_ax']):
+        cx = ax - L / 2.0
+        hw = fhw(ax)
+        bot = fbot(ax) + 0.01
+        for side in (1, -1):
+            y_out = side * (hw * 0.99)
+            y_in = side * (hw - depth)
+            # Inner semicircular tub ceiling + back wall
+            pts_out, pts_in = [], []
+            for k in range(n_arc + 1):
+                ang = math.pi * (1.0 - k / n_arc)  # pi (rear) -> 0 (front)
+                px = cx + Ra * math.cos(ang)
+                pz = max(bot, R + Ra * math.sin(ang))
+                pts_out.append((px, y_out, pz))
+                pts_in.append((px, y_in, pz))
+            for k in range(n_arc):
+                q = [pts_out[k], pts_out[k + 1], pts_in[k + 1], pts_in[k]]
+                mb.face(_orient(q, (cx, side * (hw - 0.12), R - 0.35)), 'paint_black', smooth=True)
+            # Back wall closing inner tub so you never see through the car behind the wheel
+            center_in = (cx, y_in, R * 0.75)
+            for k in range(n_arc):
+                tri = [pts_in[k], pts_in[k + 1], center_in]
+                mb.face(_facing(tri, (0.0, side, 0.0)), 'paint_black', smooth=False)
+            # Flared wheel-arch outer lip trim
+            lip_out = side * (hw * 1.022)
+            for k in range(n_arc):
+                ang0 = math.pi * (1.0 - k / n_arc)
+                ang1 = math.pi * (1.0 - (k + 1) / n_arc)
+                p0 = (cx + Ra * math.cos(ang0), y_out, max(bot, R + Ra * math.sin(ang0)))
+                p1 = (cx + Ra * math.cos(ang1), y_out, max(bot, R + Ra * math.sin(ang1)))
+                q0 = (cx + (Ra + 0.045) * math.cos(ang0), lip_out, max(bot, R + (Ra + 0.045) * math.sin(ang0)))
+                q1 = (cx + (Ra + 0.045) * math.cos(ang1), lip_out, max(bot, R + (Ra + 0.045) * math.sin(ang1)))
+                mb.face(_facing([p0, p1, q1, q0], (0.0, side, 0.25)), 'paint_black', smooth=True)
+
+
+def _add_interior(mb, K):
+    """Build visible cabin interior: dark tub, dashboard, steering wheel (driver +Y), seats & headrests."""
+    L = K['L']
+    fbelt, fhw, fbot = pchip(K['belt']), pchip(K['hw']), pchip(K['bot'])
+    s_front, s_mid, s_rear = K['doors'][0], K['doors'][1], K['doors'][2]
+    x_dash = s_front - L / 2.0 + 0.08
+    x_seat_f = (s_front + s_mid) * 0.5 - L / 2.0 - 0.14
+    x_seat_r = (s_mid + s_rear) * 0.5 - L / 2.0 - 0.10
+    hw_cab = fhw(s_mid) * 0.80
+    z_floor = fbot(s_mid) + 0.18
+    z_belt = fbelt(s_mid)
+
+    # Interior floor & center console
+    cab_len = max(1.1, (s_front - s_rear) + 0.25)
+    cab_cx = 0.5 * (s_front + s_rear) - L / 2.0
+    box(mb, cab_cx, 0.0, z_floor, cab_len, hw_cab * 1.9, 0.06, 'car_interior')
+    box(mb, cab_cx + 0.15, 0.0, z_floor + 0.06, cab_len * 0.75, 0.22, 0.26, 'car_interior')
+
+    # Dashboard & instrument binnacle
+    box(mb, x_dash, 0.0, z_belt - 0.28, 0.34, hw_cab * 1.88, 0.26, 'car_interior')
+    box(mb, x_dash - 0.05, 0.38, z_belt - 0.04, 0.20, 0.42, 0.12, 'paint_black')
+
+    # Steering column & steering wheel on driver side (+Y in Blender -> -Y left in UE!)
+    sw_x, sw_y, sw_z = x_dash - 0.24, 0.38, z_belt - 0.02
+    strut(mb, (x_dash + 0.05, sw_y, z_belt - 0.10), (sw_x, sw_y, sw_z), 0.035, 'paint_black')
+    # Steering wheel rim (octagonal ring tilted toward driver)
+    n_sw = 12
+    sw_r = 0.175
+    sw_pts = []
+    for k in range(n_sw + 1):
+        a = 2.0 * math.pi * k / n_sw
+        sw_pts.append((sw_x + math.sin(a) * 0.05, sw_y + math.cos(a) * sw_r, sw_z + math.sin(a) * sw_r))
+    tube(mb, sw_pts, 0.020, 6, 'paint_black', caps=False)
+    box(mb, sw_x, sw_y, sw_z, 0.04, 0.10, 0.08, 'car_interior')
+
+    # Front bucket seats + headrests
+    for sy in (0.39, -0.39):
+        box(mb, x_seat_f + 0.06, sy, z_floor + 0.08, 0.48, 0.46, 0.14, 'car_interior')
+        box(mb, x_seat_f - 0.18, sy, z_floor + 0.20, 0.14, 0.44, 0.56, 'car_interior')
+        box(mb, x_seat_f - 0.20, sy, z_floor + 0.78, 0.11, 0.22, 0.18, 'car_interior')
+
+    # Rear bench seat (except cargo van)
+    if K.get('wins') and len(K['wins']) >= 2:
+        box(mb, x_seat_r + 0.05, 0.0, z_floor + 0.08, 0.46, hw_cab * 1.68, 0.15, 'car_interior')
+        box(mb, x_seat_r - 0.20, 0.0, z_floor + 0.22, 0.14, hw_cab * 1.64, 0.54, 'car_interior')
+        for sy in (-0.42, 0.42):
+            box(mb, x_seat_r - 0.22, sy, z_floor + 0.78, 0.10, 0.22, 0.16, 'car_interior')
+
+    # Interior rearview mirror
+    box(mb, x_dash - 0.12, 0.0, z_belt + 0.34, 0.05, 0.22, 0.06, 'paint_black')
+
+
+def car_door_left(color, kind):
+    """Build separate hinged left (driver) door mesh pivoted at its front hinge (0,0,0) in Blender."""
+    K = KINDS[kind]
+    L = K['L']
+    fbelt, fhw, fbot, fcab = pchip(K['belt']), pchip(K['hw']), pchip(K['bot']), pchip(K['cab'])
+    hx, hy, _, _ = door_hinge(kind)
+    s0, s1 = K['doors'][1], K['doors'][0]  # rear -> front of driver door
+    mb = MB('cardoor_%s_%s' % (color, kind))
+
+    ns = 14
+    S = [s0 + (s1 - s0) * i / (ns - 1) for i in range(ns)]
+    secs = []
+    for s in S:
+        belt, hw, bot = fbelt(s), fhw(s), fbot(s)
+        k = max(0.0, fcab(s) - belt)
+        zs = bot + 0.06
+        hgb = hw * 0.90
+        tumble = 0.17 * min(1.0, k / 0.35) * (hw / 0.93)
+        hgt = hgb - tumble
+        # Outer door skin from rocker to roof rail (relative to hinge)
+        dx = (s - L / 2.0) - hx
+        pts = [
+            (hw * 0.94 - hy, zs),
+            (hw * 1.00 - hy, zs + (belt - zs) * 0.28),
+            (hw * 1.015 - hy, zs + (belt - zs) * 0.62),  # crisp shoulder crease
+            (hw * 0.98 - hy, belt - 0.05),
+            (hw * 0.94 - hy, belt),
+            (hgb - hy, belt + 0.025),
+            (hgt - hy, belt + 0.94 * k),
+        ]
+        secs.append((dx, pts, k, belt, hw))
+
+    NP = len(secs[0][1])
+    for si in range(ns - 1):
+        dx0, p0, k0, _, _ = secs[si]
+        dx1, p1, k1, _, _ = secs[si + 1]
+        sm = 0.5 * (S[si] + S[si + 1])
+        kk = 0.5 * (k0 + k1)
+        for i in range(NP - 1):
+            q = [(dx0, p0[i][0], p0[i][1]), (dx1, p1[i][0], p1[i][1]),
+                 (dx1, p1[i + 1][0], p1[i + 1][1]), (dx0, p0[i + 1][0], p0[i + 1][1])]
+            mat = color
+            if i == 4:
+                mat = 'paint_black'  # beltline rubber seal
+            elif i == 5:
+                in_win = any(a <= sm <= b for a, b in K['wins'])
+                mat = 'car_glass' if (kk > 0.14 and in_win) else 'paint_black'
+            mb.face(_facing(q, (0.0, 1.0, 0.15)), mat, smooth=True)
+            # Inner door panel (slightly inset in -Y)
+            qi = [(dx0, p0[i][0] - 0.05, p0[i][1]), (dx0, p0[i + 1][0] - 0.05, p0[i + 1][1]),
+                  (dx1, p1[i + 1][0] - 0.05, p1[i + 1][1]), (dx1, p1[i][0] - 0.05, p1[i][1])]
+            imat = 'car_glass' if mat == 'car_glass' else 'car_interior'
+            mb.face(_facing(qi, (0.0, -1.0, 0.0)), imat, smooth=False)
+
+    # Door handle + aerodynamic driver side mirror (attached to door so mirror swings with door!)
+    sh = s0 + (s1 - s0) * 0.24
+    box(mb, (sh - L / 2.0) - hx, fhw(sh) * 1.01 - hy + 0.015, fbelt(sh) - 0.13, 0.16, 0.032, 0.032, 'car_chrome')
+    sm_x = K['mir']
+    mx = (sm_x - L / 2.0) - hx
+    my = (fhw(sm_x) * 0.96 + 0.13) - hy
+    mz = fbelt(sm_x) + 0.11
+    strut(mb, (mx + 0.02, fhw(sm_x) * 0.92 - hy, mz - 0.05), (mx, my - 0.04, mz), 0.026, 'paint_black')
+    box(mb, mx, my, mz - 0.04, 0.12, 0.19, 0.10, color)
+    box(mb, mx - 0.055, my + 0.01, mz - 0.03, 0.015, 0.15, 0.075, 'car_glass')
+    return mb
+
+
+def car_body(color, kind, detail=True, open_driver_door=True):
+    """Build sculpted modern car body shell (with wheel wells, interior, bumpers, grille, lights)."""
     K = KINDS[kind]
     L, W, R = K['L'], K['W'], K['R']
     mb = MB('carb_%s_%s' % (color, kind))
@@ -103,40 +303,76 @@ def car_body(color, kind, detail=True):
     cab0, cab1 = K['cab'][0][0], K['cab'][-1][0]
     bed = K.get('bed')
     axles = (K['rear_ax'], K['front_ax'])
-    Ra = R + 0.075
+    Ra = R + 0.085
     wz = R
+    d_front, d_mid = K['doors'][0], K['doors'][1]
+
+    # Dense station spacing for crisp curves and realistic 3D crash crumpling
     ns = int(L / 0.055) + 1
     S = [L * i / (ns - 1) for i in range(ns)]
 
     def section(s):
         belt, hw, bot = fbelt(s), fhw(s), fbot(s)
+        # Round off the front & rear corners smoothly in plan view
+        end_d = min(s, L - s)
+        end_round = _sm(end_d / 0.22)
+        hw_eff = hw * (0.78 + 0.22 * end_round)
+
         zs = bot + 0.03
+        flare = 0.0
         for ax in axles:
             d = abs(s - ax)
             if d < Ra:
                 zs = max(zs, wz + math.sqrt(Ra * Ra - d * d))
+                flare = max(flare, 0.028 * math.sqrt(max(0.0, 1.0 - (d / Ra) ** 2)))
+            elif d < Ra + 0.14:
+                flare = max(flare, 0.014 * (1.0 - (d - Ra) / 0.14))
+
         k = max(0.0, fcab(s) - belt) if cab0 <= s <= cab1 else 0.0
         c = _sm(k / 0.10)
-        hgb = hw * 0.90
-        tumble = 0.17 * min(1.0, k / 0.35) * (hw / 0.93)
+        hgb = hw_eff * 0.90
+        tumble = 0.18 * min(1.0, k / 0.35) * (hw_eff / 0.93)
         hgt = hgb - tumble
-        # non-cabin top (hood / deck) and cabin top, blended
-        nc = [(hw * 0.88, belt + 0.012), (hw * 0.66, belt + 0.030), (hw * 0.33, belt + 0.042), (0.0, belt + 0.046)]
-        cc = [(hgb, belt + 0.012), (hgt, belt + 0.94 * k + 0.012), (hgt * 0.5, belt + k + 0.022), (0.0, belt + k + 0.034)]
+
+        # Hood center power-dome bulge on front hood
+        hood_bulge = 0.028 * _sm((s - cab1) / 0.35) * _sm((L - 0.18 - s) / 0.35) if s > cab1 else 0.0
+
+        nc = [
+            (hw_eff * 0.88, belt + 0.010),
+            (hw_eff * 0.66, belt + 0.030 + hood_bulge * 0.4),
+            (hw_eff * 0.34, belt + 0.044 + hood_bulge),
+            (0.0, belt + 0.050 + hood_bulge),
+        ]
+        cc = [
+            (hgb, belt + 0.014),
+            (hgt, belt + 0.94 * k + 0.014),
+            (hgt * 0.52, belt + k + 0.026),
+            (0.0, belt + k + 0.038),
+        ]
         top = [(nc[i][0] + (cc[i][0] - nc[i][0]) * c, nc[i][1] + (cc[i][1] - nc[i][1]) * c) for i in range(4)]
+
+        # Sculpted 12-point half cross-section: flat belly -> rocker skirt -> lower body ->
+        # sharp character shoulder crease -> upper door -> beltline -> greenhouse -> crowned roof
         pts = [
             (0.0, bot),
-            (hw * 0.86, zs),
-            (hw * 0.985, zs + 0.10),
-            (hw, zs + (belt - zs) * 0.42),
-            (hw * 0.975, belt - 0.07),
-            (hw * 0.93, belt),
+            (hw_eff * 0.84, zs),
+            (hw_eff * 0.96 + flare * 0.5, zs + 0.06),
+            (hw_eff * 0.995 + flare, zs + (belt - zs) * 0.32),
+            (hw_eff * 1.012 + flare * 0.6, zs + (belt - zs) * 0.65),   # body character line
+            (hw_eff * 0.975, belt - 0.06),
+            (hw_eff * 0.935, belt),
         ] + top
         if bed and bed[0] <= s <= bed[1]:
             wall = 0.13
             fl = bed[2]
-            pts = pts[:6] + [(hw * 0.93 - 0.02, belt + 0.005), (hw - wall - 0.03, belt + 0.005), (hw - wall - 0.03, fl), (0.0, fl)]
-        return dict(s=s, pts=pts, k=k, belt=belt, hw=hw, bot=bot, zs=zs, inbed=bool(bed and bed[0] <= s <= bed[1]))
+            pts = pts[:7] + [
+                (hw_eff * 0.92, belt + 0.008),
+                (hw_eff - wall, belt + 0.008),
+                (hw_eff - wall, fl),
+                (0.0, fl),
+            ]
+        return dict(s=s, pts=pts, k=k, belt=belt, hw=hw_eff, bot=bot, zs=zs,
+                    inbed=bool(bed and bed[0] <= s <= bed[1]))
 
     secs = [section(s) for s in S]
     NP = len(secs[0]['pts'])
@@ -147,93 +383,189 @@ def car_body(color, kind, detail=True):
         inbed = A['inbed'] and B['inbed']
         for side in (1, -1):
             for i in range(NP - 1):
+                # Cut out driver-side (+1 in Blender -> -Y left in UE) door skin so hinged door swings open cleanly!
+                if open_driver_door and side == 1 and d_mid <= sm <= d_front and (2 <= i <= 7):
+                    continue
+
                 def P(sec, j):
                     y, z = sec['pts'][j]
-                    return (sec['s'] - L / 2, side * y, z)
+                    return (sec['s'] - L / 2.0, side * y, z)
+
                 q = [P(A, i), P(B, i), P(B, i + 1), P(A, i + 1)]
                 mat = color
                 if i == 0:
-                    mat = 'paint_black'               # belly
-                elif i <= 1 and (sm < 0.30 or sm > L - 0.30):
-                    mat = 'paint_black'               # bumper valance
-                elif i == 1 or i == 2:
-                    mat = color if False else color
+                    mat = 'paint_black'  # underbody
+                elif i == 1:
+                    mat = 'paint_black'  # dark side rocker skirt / lower bumper valance
+                elif i == 2 and (sm < 0.34 or sm > L - 0.34):
+                    mat = 'paint_black'  # front splitter & rear diffuser valance
                 kk = 0.5 * (A['k'] + B['k'])
-                if i == 5 and kk > 0.03:
-                    mat = 'paint_black'               # belt moulding / window seal
-                if i == 6 and kk > 0.15 and any(a <= sm <= b for a, b in K['wins']):
-                    mat = 'car_glass'                 # side windows (pillars stay painted)
-                if i in (7, 8) and kk > 0.12 and (sm < K['roof'][0] or sm > K['roof'][1]):
-                    mat = 'car_glass'                 # windscreen / backlight
-                if inbed and i >= 6:
-                    mat = color if i == 6 else 'paint_black'
-                    want = (0.0, -side, 0.0) if i == 7 else (0.0, 0.0, 1.0)     # bed interior faces into the bed
+                if i == 6 and kk > 0.03:
+                    mat = 'paint_black'  # black rubber beltline window trim
+                if i == 7 and kk > 0.14 and any(a <= sm <= b for a, b in K['wins']):
+                    mat = 'car_glass'    # tinted side windows (A/B/C pillars stay body color!)
+                if i in (8, 9) and kk > 0.12 and (sm < K['roof'][0] or sm > K['roof'][1]):
+                    mat = 'car_glass'    # raked front windshield & rear glass
+                if inbed and i >= 7:
+                    mat = color if i == 7 else 'paint_black'
+                    want = (0.0, -side, 0.0) if i == 8 else (0.0, 0.0, 1.0)
                     f = _facing(q, want)
                 else:
-                    ref = (0.5 * (A['s'] + B['s']) - L / 2, 0.0, 0.5 * (A['bot'] + A['belt'] + A['k']) * 0.9)
+                    ref = (0.5 * (A['s'] + B['s']) - L / 2.0, 0.0, 0.5 * (A['bot'] + A['belt'] + A['k']) * 0.88)
                     f = _orient(q, ref)
                 mb.face(f, mat, smooth=True)
-    # end caps (rear s=0, front s=L): horizontal strips between mirrored point rows
+
+    # Smooth curved nose & tail caps (bowed outward along X so ends look sculpted, NOT flat!)
     for (sec, front) in ((secs[0], False), (secs[-1], True)):
+        sign_x = 1.0 if front else -1.0
         for i in range(NP - 1):
+            if sec['inbed'] and i >= 7:
+                continue
             y0, z0 = sec['pts'][i]
             y1, z1 = sec['pts'][i + 1]
-            q = [(sec['s'] - L / 2, -y0, z0), (sec['s'] - L / 2, y0, z0), (sec['s'] - L / 2, y1, z1), (sec['s'] - L / 2, -y1, z1)]
-            mat = color
-            if i <= 1:
-                mat = 'paint_black'
-            if i in (3, 4) and front:
-                mat = 'paint_black' if False else color
-            if sec['inbed'] and i >= 6:
-                continue
-            f = _facing(q, (1.0 if front else -1.0, 0, 0))
-            mb.face(f, mat, smooth=False)
+            # Split into 4 curved lateral segments across the nose/tail
+            ts = (-1.0, -0.55, 0.0, 0.55, 1.0)
+            for k in range(len(ts) - 1):
+                u0, u1 = ts[k], ts[k + 1]
+                bulge0 = 0.11 * (1.0 - u0 * u0) * (0.4 + 0.6 * _sm((z0 - sec['bot']) / 0.45))
+                bulge1 = 0.11 * (1.0 - u1 * u1) * (0.4 + 0.6 * _sm((z0 - sec['bot']) / 0.45))
+                bulge0_t = 0.11 * (1.0 - u0 * u0) * (0.4 + 0.6 * _sm((z1 - sec['bot']) / 0.45))
+                bulge1_t = 0.11 * (1.0 - u1 * u1) * (0.4 + 0.6 * _sm((z1 - sec['bot']) / 0.45))
+                bx = sec['s'] - L / 2.0
+                q = [
+                    (bx + sign_x * bulge0, u0 * y0, z0),
+                    (bx + sign_x * bulge1, u1 * y0, z0),
+                    (bx + sign_x * bulge1_t, u1 * y1, z1),
+                    (bx + sign_x * bulge0_t, u0 * y1, z1),
+                ]
+                mat = 'paint_black' if i <= 1 else color
+                mb.face(_facing(q, (sign_x, 0.0, 0.0)), mat, smooth=True)
+
     if not detail:
         return mb
-    # ---- details
-    sB = fbelt
-    zf = sB(L - 0.12)
-    # front lamps / grille / plate
+
+    # ---- Recessed wheel wells + visible cabin interior
+    _add_wheel_wells(mb, K)
+    _add_interior(mb, K)
+
+    # ---- Sculpted Front Fascia: grille, slats, chrome surround, badge, multi-element headlights, fogs, plate
+    zf = fbelt(L - 0.12)
+    hwf = fhw(L - 0.14)
+    xf = L / 2.0
+    # Lower bumper air intake + splitter
+    box(mb, xf + 0.04, 0.0, fbot(L - 0.1) + 0.09, 0.10, hwf * 1.48, 0.14, 'paint_black')
+    # Upper radiator grille (dark mesh + 3 horizontal chrome/dark slats + chrome frame + center emblem)
+    gr_w = hwf * (1.02 if kind in ('pickup', 'suv') else 0.88)
+    gr_h = 0.28 if kind in ('pickup', 'suv') else 0.19
+    gr_z = zf - 0.12 - gr_h * 0.5
+    box(mb, xf + 0.06, 0.0, gr_z, 0.09, gr_w, gr_h, 'paint_black')
+    box(mb, xf + 0.075, 0.0, gr_z + gr_h * 0.48, 0.06, gr_w + 0.04, 0.022, 'car_chrome')
+    box(mb, xf + 0.075, 0.0, gr_z - gr_h * 0.48, 0.06, gr_w + 0.04, 0.022, 'car_chrome')
+    for slat in (-0.22, 0.0, 0.22):
+        box(mb, xf + 0.08, 0.0, gr_z + gr_h * slat, 0.05, gr_w * 0.94, 0.016, 'steel_dark')
+    box(mb, xf + 0.095, 0.0, gr_z, 0.03, 0.11, 0.07, 'car_chrome')  # grille emblem
+
+    # Multi-element wrap-around headlights (housing + bright projector/DRL + outer amber turn signal + fogs)
     for sd in (-1, 1):
-        y = sd * fhw(L - 0.12) * 0.64
-        box(mb, L / 2 - 0.085, y, zf - 0.13, 0.09, 0.40, 0.12, 'lamp', top='lamp')
-        box(mb, L / 2 - 0.07, y, zf - 0.21, 0.06, 0.30, 0.04, 'paint_black')
-    box(mb, L / 2 - 0.05, 0, zf - 0.20, 0.08, 0.78, 0.19, 'paint_black')
-    box(mb, L / 2 - 0.045, 0, zf - 0.12, 0.085, 0.82, 0.02, 'steel')
+        hy = sd * hwf * 0.68
+        # Dark recessed headlight housing
+        box(mb, xf - 0.01, hy, zf - 0.12, 0.16, 0.40, 0.12, 'paint_black')
+        # Main bright headlight lens + DRL bar
+        box(mb, xf + 0.03, hy - sd * 0.03, zf - 0.10, 0.10, 0.30, 0.085, 'car_headlight', top='car_headlight')
+        # Outer wrap-around amber turn indicator
+        box(mb, xf - 0.03, hy + sd * 0.15, zf - 0.11, 0.13, 0.09, 0.08, 'car_amber')
+        # Lower fog light bezel + bulb
+        box(mb, xf + 0.02, hy + sd * 0.02, fbot(L - 0.1) + 0.12, 0.08, 0.18, 0.08, 'paint_black')
+        box(mb, xf + 0.05, hy + sd * 0.02, fbot(L - 0.1) + 0.12, 0.04, 0.11, 0.05, 'car_headlight')
+
+    # Front license plate
     plate = 'ABCDEFGHJKLMNPRSTUVWXYZ'
-    tag = '%d%s%s%s%03d' % ((len(kind) * 3) % 7 + 1, plate[(len(color) * 3) % 23], plate[(len(kind) * 5) % 23], plate[(len(color) + len(kind)) % 23], (len(color) * 137 + len(kind) * 71) % 1000)
-    box(mb, L / 2 - 0.03, 0, 0.42, 0.04, 0.52, 0.12, 'paint_white')
-    text(mb, tag, L / 2 - 0.0, 0.0, 0.445, 0.07, 0.0, 'paint_black')
-    # rear lamps, plate, exhaust
-    zr = sB(0.14)
+    tag = '%d%s%s%s%03d' % (
+        (len(kind) * 3) % 7 + 1,
+        plate[(len(color) * 3) % 23],
+        plate[(len(kind) * 5) % 23],
+        plate[(len(color) + len(kind)) % 23],
+        (len(color) * 137 + len(kind) * 71) % 1000,
+    )
+    box(mb, xf + 0.085, 0.0, fbot(L - 0.1) + 0.15, 0.03, 0.36, 0.14, 'paint_white')
+    text(mb, tag, xf + 0.102, 0.0, fbot(L - 0.1) + 0.19, 0.055, 0.0, 'paint_black')
+
+    # ---- Sculpted Rear Fascia: wrap-around taillights, brake light, diffuser, dual exhaust, spoiler
+    zr = fbelt(0.14)
+    hwr = fhw(0.14)
+    xr = -L / 2.0
+    # Rear lower diffuser
+    box(mb, xr - 0.03, 0.0, fbot(0.15) + 0.08, 0.12, hwr * 1.56, 0.16, 'paint_black')
+    # Wrap-around taillights (red brake bar + white reverse + amber blinker)
     for sd in (-1, 1):
-        y = sd * fhw(0.14) * 0.70
-        box(mb, -L / 2 + 0.05, y, zr - 0.15, 0.08, 0.34, 0.11, 'led_red')
-    box(mb, -L / 2 + 0.03, 0, 0.42 if kind != 'pickup' else 0.60, 0.04, 0.52, 0.12, 'paint_white')
-    text(mb, tag, -L / 2 - 0.0, 0.0, (0.445 if kind != 'pickup' else 0.625), 0.07, 180.0, 'paint_black')
-    ze = fbot(0.2) + 0.07
-    tube(mb, [(-L / 2 + 0.25, -0.55, ze), (-L / 2 - 0.05, -0.55, ze)], 0.04, 8, 'steel', caps=True)
-    # door shut lines, handles, mirrors, B pillar
+        ty = sd * hwr * 0.67
+        box(mb, xr + 0.01, ty, zr - 0.13, 0.14, 0.44, 0.13, 'paint_black')
+        box(mb, xr - 0.03, ty, zr - 0.11, 0.09, 0.40, 0.085, 'car_taillight')
+        box(mb, xr - 0.035, ty - sd * 0.11, zr - 0.16, 0.06, 0.12, 0.035, 'paint_white')  # reverse lens
+        box(mb, xr + 0.01, ty + sd * 0.18, zr - 0.12, 0.12, 0.07, 0.075, 'car_amber')     # side marker
+        # Lower bumper reflector
+        box(mb, xr - 0.04, ty + sd * 0.04, fbot(0.15) + 0.18, 0.05, 0.18, 0.03, 'car_taillight')
+    # Center trunk trim bar & license plate
+    pz = 0.48 if kind != 'pickup' else 0.62
+    box(mb, xr - 0.06, 0.0, pz, 0.03, 0.36, 0.14, 'paint_white')
+    text(mb, tag, xr - 0.078, 0.0, pz + 0.04, 0.055, 180.0, 'paint_black')
+    box(mb, xr - 0.05, 0.0, zr - 0.06, 0.05, hwr * 0.72, 0.025, 'car_chrome')
+
+    # Exhaust tips (dual chrome on sedan/hatch/suv/pickup, single on van)
+    ze = fbot(0.2) + 0.06
+    ex_ys = (-0.54, 0.54) if K.get('dual_exhaust') else (-0.55,)
+    for ey in ex_ys:
+        tube(mb, [(xr + 0.20, ey, ze), (xr - 0.08, ey, ze)], 0.044, 10, 'car_chrome', caps=True)
+        tube(mb, [(xr - 0.06, ey, ze), (xr - 0.085, ey, ze)], 0.032, 8, 'paint_black', caps=True)
+
+    # Lip spoiler / roof spoiler / roof rails
+    if K.get('spoiler'):
+        box(mb, xr + 0.10, 0.0, zr + 0.02, 0.14, hwr * 1.48, 0.035, color)
+    if K.get('roof_spoiler'):
+        sr = K['roof'][0] - 0.10
+        box(mb, sr - L / 2.0, 0.0, fcab(K['roof'][0]) + 0.02, 0.22, fhw(sr) * 1.38, 0.05, 'paint_black')
+    if K.get('roof_rails'):
+        r0, r1 = K['roof']
+        rcx = 0.5 * (r0 + r1) - L / 2.0
+        rlen = (r1 - r0) * 0.88
+        rz = fcab(0.5 * (r0 + r1)) + 0.055
+        for sd in (-1, 1):
+            ry = sd * fhw(0.5 * (r0 + r1)) * 0.62
+            box(mb, rcx, ry, rz, rlen, 0.045, 0.04, 'steel_dark')
+
+    # Door shut lines, passenger handles & passenger mirror (driver door handle+mirror are on cardoor_L!)
     for sx in K['doors']:
         for sd in (-1, 1):
             hwx = fhw(sx)
-            zs = fbot(sx) + 0.16
+            zs = fbot(sx) + 0.14
             hb = fbelt(sx)
-            box(mb, sx - L / 2, sd * (hwx * 0.992 + 0.001), zs + 0.02, 0.012, 0.008, hb - zs - 0.08, 'paint_black')
-    for (a, b) in zip(K['doors'][:-1], K['doors'][1:]):
+            box(mb, sx - L / 2.0, sd * (hwx * 1.005), zs + 0.02, 0.012, 0.010, hb - zs - 0.06, 'paint_black')
+    for idx_d, (a, b) in enumerate(zip(K['doors'][:-1], K['doors'][1:])):
         for sd in (-1, 1):
-            sx = (a + b) / 2 - 0.12
-            box(mb, sx - L / 2, sd * (fhw(sx) * 0.99 + 0.002), fbelt(sx) - 0.14, 0.16, 0.012, 0.025, 'steel')
-    for sd in (-1, 1):
+            if open_driver_door and sd == 1 and idx_d == 0:
+                continue  # driver handle is on hinged cardoor_L
+            sx = (a + b) * 0.5 - 0.14
+            box(mb, sx - L / 2.0, sd * (fhw(sx) * 1.01 + 0.012), fbelt(sx) - 0.13, 0.16, 0.030, 0.030, 'car_chrome')
+
+    # Passenger-side mirror (sd == -1; driver mirror sd == +1 is on hinged cardoor_L unless closed)
+    mir_sides = (-1,) if open_driver_door else (-1, 1)
+    for sd in mir_sides:
         sx = K['mir']
-        y = sd * (fhw(sx) * 0.92 + 0.10)
-        zb = fbelt(sx) + 0.16
-        strut(mb, (sx - L / 2, sd * fhw(sx) * 0.80, zb - 0.07), (sx - L / 2 - 0.02, y - sd * 0.03, zb), 0.03, 'paint_black')
-        box(mb, sx - L / 2 - 0.02, y, zb - 0.05, 0.11, 0.20, 0.12, color)
-    # roof antenna, wipers
-    rs = 0.5 * (K['roof'][0] + K['roof'][1])
-    zroof = fcab(rs) + 0.04
-    strut(mb, (K['roof'][1] - 0.35 - L / 2, 0, zroof), (K['roof'][1] - 0.45 - L / 2, 0, zroof + 0.22), 0.012, 'paint_black')
+        y = sd * (fhw(sx) * 0.96 + 0.13)
+        zb = fbelt(sx) + 0.11
+        strut(mb, (sx - L / 2.0 + 0.02, sd * fhw(sx) * 0.92, zb - 0.05),
+              (sx - L / 2.0, y - sd * 0.04, zb), 0.026, 'paint_black')
+        box(mb, sx - L / 2.0, y, zb - 0.04, 0.12, 0.19, 0.10, color)
+        box(mb, sx - L / 2.0 - 0.055, y + sd * 0.01, zb - 0.03, 0.015, 0.15, 0.075, 'car_glass')
+
+    # Windshield wipers + modern shark-fin roof antenna
+    wx = cab1 - 0.06 - L / 2.0
+    wz_w = fbelt(cab1) + 0.04
+    box(mb, wx, 0.28, wz_w, 0.03, 0.52, 0.02, 'paint_black')
+    box(mb, wx - 0.02, -0.26, wz_w, 0.03, 0.48, 0.02, 'paint_black')
+    arx = K['roof'][0] + 0.35 - L / 2.0
+    arz = fcab(K['roof'][0] + 0.35) + 0.045
+    box(mb, arx, 0.0, arz, 0.18, 0.045, 0.075, 'paint_black')
     return mb
 
 
@@ -257,54 +589,69 @@ def _revolve(mb, prof, mat, n=28, smooth=True, ref=None, want=None):
 
 
 def wheel(kind):
+    """High-detail tire + deep 5-twin-spoke alloy rim + slotted brake rotor & painted caliper."""
     K = KINDS[kind]
     R, tw = K['R'], K['tw']
-    h = tw / 2
-    Rr = R * 0.60                     # rim radius
+    h = tw / 2.0
+    Rr = R * 0.64  # modern alloy rim size
     mb = MB('wheel_' + kind)
     n = 32
-    tr = (R + Rr) / 2
-    tire = [(Rr + 0.01, -h * 0.92), (Rr + 0.045, -h), (R * 0.90, -h * 1.0), (R * 0.965, -h * 0.90), (R * 0.995, -h * 0.60), (R, -h * 0.30), (R, h * 0.30), (R * 0.995, h * 0.60), (R * 0.965, h * 0.90), (R * 0.90, h), (Rr + 0.045, h), (Rr + 0.01, h * 0.92)]
+    tr = (R + Rr) / 2.0
+    tire = [
+        (Rr + 0.008, -h * 0.90), (Rr + 0.045, -h), (R * 0.90, -h),
+        (R * 0.965, -h * 0.92), (R * 0.996, -h * 0.64), (R, -h * 0.28),
+        (R, h * 0.28), (R * 0.996, h * 0.64), (R * 0.965, h * 0.92),
+        (R * 0.90, h), (Rr + 0.045, h), (Rr + 0.008, h * 0.90),
+    ]
     _revolve(mb, tire, 'rubber', n, True, ref=lambda am, cen: (tr * math.cos(am), 0.0, tr * math.sin(am)))
-    # rim barrel (inside), face lip, dark disc behind, brake disc + caliper
-    _revolve(mb, [(Rr + 0.01, h * 0.92), (Rr - 0.02, h * 0.96), (Rr - 0.02, -h * 0.9)], 'steel', n, True, ref=lambda am, cen: (cen[0] * 4.0, cen[1], cen[2] * 4.0))
-    _revolve(mb, [(Rr - 0.02, -h * 0.55), (0.0, -h * 0.55)], 'paint_black', n, False, want=(0, 1, 0))
-    # brake disc
-    _revolve(mb, [(0.08, h * 0.10), (Rr * 0.86, h * 0.10), (Rr * 0.86, h * 0.30)], 'steel_dark', n, False, want=(0, 1, 0))
-    box(mb, 0.0, h * 0.20, Rr * 0.56, 0.17, 0.09, 0.10, 'paint_red', rot=0.0)
-    # spokes (5) on the outer face + hub cap
-    ns = 5
-    y_o = h * 0.93
-    for s_ in range(ns):
-        a = 2 * math.pi * s_ / ns + 0.3
-        ca, sa = math.cos(a), math.sin(a)
-        pa = lambda r, off: (r * ca - off * sa, y_o, r * sa + off * ca)
-        w0, w1 = 0.020, 0.036
-        mb.face(_facing([pa(0.06, -w0), pa(Rr * 0.97, -w1), pa(Rr * 0.97, w1), pa(0.06, w0)], (0, 1, 0)), 'steel', smooth=False)
-        # spoke side walls for depth
-        yi = y_o - 0.035
-        pb = lambda r, off: (r * ca - off * sa, yi, r * sa + off * ca)
-        mb.face(_facing([pa(Rr * 0.97, w1), pa(Rr * 0.97, -w1), pb(Rr * 0.97, -w1), pb(Rr * 0.97, w1)], (1, 0, 0) if False else (ca, 0, sa)), 'steel', smooth=False)
-    _revolve(mb, [(0.0, y_o + 0.012), (0.07, y_o + 0.008), (0.085, y_o - 0.005)], 'steel', n, True, ref=lambda am, cen: (cen[0], -2.0, cen[2]))
-    # outer rim lip ring
-    _revolve(mb, [(Rr * 0.97, y_o), (Rr + 0.012, y_o - 0.004), (Rr + 0.012, h * 0.80)], 'steel', n, True, ref=lambda am, cen: (0.0, 0.0, 0.0) if False else (cen[0] * 0.2, cen[1] - 0.5, cen[2] * 0.2))
+    # Deep alloy rim barrel + outer lip
+    _revolve(mb, [(Rr + 0.008, h * 0.90), (Rr - 0.018, h * 0.94), (Rr - 0.022, -h * 0.88)],
+             'car_chrome', n, True, ref=lambda am, cen: (cen[0] * 4.0, cen[1], cen[2] * 4.0))
+    _revolve(mb, [(Rr - 0.022, -h * 0.55), (0.0, -h * 0.55)], 'paint_black', n, False, want=(0, 1, 0))
+    # Brake rotor + red/performance caliper
+    _revolve(mb, [(0.075, h * 0.08), (Rr * 0.84, h * 0.08), (Rr * 0.84, h * 0.26)],
+             'steel', n, False, want=(0, 1, 0))
+    box(mb, 0.02, h * 0.18, Rr * 0.58, 0.18, 0.08, 0.11, 'paint_red', rot=0.0)
+    # 5 twin-spokes (10 sculpted spokes total!)
+    y_o = h * 0.91
+    for s_ in range(5):
+        base_a = 2 * math.pi * s_ / 5.0 + 0.25
+        for sub_a in (-0.13, 0.13):
+            a = base_a + sub_a
+            ca, sa = math.cos(a), math.sin(a)
+            pa = lambda r, off: (r * ca - off * sa, y_o, r * sa + off * ca)
+            pb = lambda r, off: (r * ca - off * sa, y_o - 0.04, r * sa + off * ca)
+            w0, w1 = 0.013, 0.020
+            mb.face(_facing([pa(0.055, -w0), pa(Rr * 0.96, -w1), pa(Rr * 0.96, w1), pa(0.055, w0)], (0, 1, 0)),
+                    'car_chrome', smooth=False)
+            mb.face(_facing([pa(Rr * 0.96, w1), pa(Rr * 0.96, -w1), pb(Rr * 0.96, -w1), pb(Rr * 0.96, w1)],
+                            (ca, 0, sa)), 'steel_dark', smooth=False)
+    # Center hub cap + 5 lug nuts
+    _revolve(mb, [(0.0, y_o + 0.016), (0.062, y_o + 0.010), (0.075, y_o - 0.008)],
+             'steel_dark', n, True, ref=lambda am, cen: (cen[0], -2.0, cen[2]))
+    for k in range(5):
+        a = 2 * math.pi * k / 5.0
+        box(mb, 0.042 * math.cos(a), y_o + 0.008, 0.042 * math.sin(a), 0.014, 0.018, 0.014, 'car_chrome')
+    # Outer rim lip ring
+    _revolve(mb, [(Rr * 0.95, y_o), (Rr + 0.010, y_o - 0.004), (Rr + 0.010, h * 0.78)],
+             'car_chrome', n, True, ref=lambda am, cen: (cen[0] * 0.2, cen[1] - 0.5, cen[2] * 0.2))
     return mb
 
 
 def wheel_positions(kind):
-    """[(x, y, z)] front-left, front-right, rear-left, rear-right (wheel centres, car frame) and steering flags."""
+    """[(x, y, z, steer)] front-left, front-right, rear-left, rear-right (Blender frame)."""
     K = KINDS[kind]
     L = K['L']
-    xf, xr = K['front_ax'] - L / 2, K['rear_ax'] - L / 2
-    t = K['track'] / 2
+    xf, xr = K['front_ax'] - L / 2.0, K['rear_ax'] - L / 2.0
+    t = K['track'] / 2.0
     z = K['R']
     return [(xf, t, z, True), (xf, -t, z, True), (xr, t, z, False), (xr, -t, z, False)]
 
 
 def car_full(color, kind):
+    """Static / traffic merged car (body + closed driver door + 4 wheels)."""
     mb = MB('car_%s_%s' % (color, kind))
-    body = car_body(color, kind)
-    mb.merge(body)
+    mb.merge(car_body(color, kind, detail=True, open_driver_door=False))
     w = wheel(kind)
     for (x, y, z, st) in wheel_positions(kind):
         mb.merge(w, x, y, z, rot=0.0 if y > 0 else math.pi)
@@ -313,6 +660,12 @@ def car_full(color, kind):
 
 def vehicle_info(kind):
     K = KINDS[kind]
-    wp = wheel_positions(kind)
-    return dict(L=K['L'], W=K['W'], R=K['R'], mass=K['mass'], cg=K['cg'], track=K['track'], tw=K['tw'],
-                front_x=wp[0][0], rear_x=wp[2][0], H=max(c[1] for c in K['cab']) if K['cab'] else 1.5)
+    L = K['L']
+    hx, hy, _, _ = door_hinge(kind)
+    return dict(
+        L=L, W=K['W'], R=K['R'], track=K['track'], mass=K['mass'],
+        front_x=round(K['front_ax'] - L / 2.0, 3),
+        rear_x=round(K['rear_ax'] - L / 2.0, 3),
+        door_hinge_x=round(hx, 3),
+        door_hinge_y=round(hy, 3),
+    )

@@ -158,6 +158,7 @@ APWRVehicle* APWRTraffic::PromoteCarToVehicle(int32 CarIdx)
 	if (V)
 	{
 		V->bHasNPCDriver = true;
+		V->bTrafficPromoted = true;
 	}
 	return V;
 }
@@ -178,10 +179,13 @@ void APWRTraffic::Tick(float Dt)
 		Tf[m].SetNum(MeshCount[m]);
 	}
 
-	// Check if player is driving a car — promote any traffic car within crash range so highway pileups are 100% real physics!
-	APWRVehicle* PlayerCar = Cast<APWRVehicle>(UGameplayStatics::GetPlayerPawn(this, 0));
-	const bool bCheckTrafficCrash = (PlayerCar != nullptr);
-	const FVector PlayerCarLoc = bCheckTrafficCrash ? PlayerCar->GetActorLocation() : FVector::ZeroVector;
+	// Promote highway traffic cars near the player (whether driving OR on foot!) so:
+	// - Driving near traffic causes full-physics highway pileups
+	// - Walking into highway traffic genuinely lets speeding cars honk, brake & RUN YOU OVER!
+	APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(this, 0);
+	const bool bHasPlayer = (PlayerPawn != nullptr);
+	const FVector PlayerLoc = bHasPlayer ? PlayerPawn->GetActorLocation() : FVector::ZeroVector;
+	const float PromoteRadSq = (Cast<APWRVehicle>(PlayerPawn) != nullptr) ? (750.f * 750.f) : (1050.f * 1050.f);
 
 	for (int32 idx = 0; idx < Cars.Num(); ++idx)
 	{
@@ -204,7 +208,7 @@ void APWRTraffic::Tick(float Dt)
 		{
 			Car.LastPos = Pos;
 			Car.LastRot = Rot;
-			if (bCheckTrafficCrash && FVector::DistSquared(Pos, PlayerCarLoc) < 420.f * 420.f)
+			if (bHasPlayer && FVector::DistSquared(Pos, PlayerLoc) < PromoteRadSq)
 			{
 				PromoteCarToVehicle(idx);
 				Tf[Car.Mesh][Car.Slot] = FTransform(FRotator::ZeroRotator, FVector(0, 0, -100000.f), FVector::ZeroVector);
