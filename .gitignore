@@ -5,7 +5,8 @@ obj/
 .vs/
 
 ## Unreal Engine
-unreal/**/Binaries/
+unreal/**/Binaries/Win64/*.pdb
+unreal/**/Binaries/Win64/*.patch_*
 unreal/**/Intermediate/
 unreal/**/Saved/
 unreal/**/DerivedDataCache/
