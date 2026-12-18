@@ -17,6 +17,7 @@ class UAudioComponent;
 class USoundWaveProcedural;
 class ACharacter;
 class APWRNPC;
+class APWRTraffic;
 class UStaticMesh;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
@@ -181,6 +182,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PWR") void RepairCar();
 	UFUNCTION(BlueprintCallable, Category = "PWR") void LaunchCrashTest(float SpeedCms = 4200.f);
 	void YankDriverOutByNPC(APWRNPC* Attacker);
+	void BindToTrafficLane(APWRTraffic* InTraffic, int32 InPathIdx, float InS, float InDesiredSpeedCms);
+	/** True only when the human player is the one driving (used so AI/traffic collisions never count as crimes). */
+	bool IsPlayerDriven() const;
+	/** Squash a standing mannequin into a seated occupant (or restore it) so it never pokes through the roof. */
+	static void SetCharacterSeatedVisuals(ACharacter* Ch, bool bSeated);
 
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsOccupied() const { return DriverPawn != nullptr || ActionState != EPWRCarAction::None; }
 	UFUNCTION(BlueprintPure, Category = "PWR") float SpeedCms() const { return Velocity.Size(); }
@@ -223,6 +229,8 @@ protected:
 	void ResolveVehicleCollisions(float SubDt);
 	void ResolvePedestrianHits(float SubDt);
 	void TickAI(float Dt);
+	void TickTrafficPromotedAI(float Dt);
+
 	void TickGearboxAndAudio(float Dt);
 	void TickVFXAndFire(float Dt);
 	void TickCamera(float Dt);
@@ -310,10 +318,19 @@ protected:
 	float WindLp = 0.f;
 	uint32 RngState = 2463534242u;
 
-	// AI path cache
+	// AI path cache & smart highway lane state
 	TArray<float> AI_Cum;
 	float AI_Len = 0.f;
 	float AI_S = 0.f;
 	float AIHonkCooldown = 0.f;
+	float AILateralOffset = 0.f;
+	float AIStuckTimer = 0.f;
+	float AIReverseTimer = 0.f;
+	float AILaneChangeCooldown = 0.f;
 	float TrafficDespawnTimer = 0.f;
+	float FireExtinguishProgress = 0.f;
+	TWeakObjectPtr<APWRTraffic> TrafficOwner;
+	int32 TrafficPathIdx = INDEX_NONE;
+	float TrafficS = 0.f;
+	float TrafficDesiredSpeed = 2800.f;
 };

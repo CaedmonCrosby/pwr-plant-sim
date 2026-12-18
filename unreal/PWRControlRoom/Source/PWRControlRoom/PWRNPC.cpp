@@ -20,6 +20,16 @@
 static int32 GSecurityAlert = 0;
 static float GSecurityDecayTimer = 0.f;
 
+// Only the HUMAN player's actions are crimes. AI/traffic cars and NPCs hitting each other must never
+// raise the Plant Security alert or send guards after the player.
+static bool IsPlayerCrimeSource(const AActor* Source)
+{
+	if (!Source) return false;
+	if (Cast<APWRCharacter>(Source)) return true;
+	if (const APWRVehicle* V = Cast<APWRVehicle>(Source)) return V->IsPlayerDriven();
+	return false;
+}
+
 int32 APWRNPC::GetSecurityAlertLevel() { return GSecurityAlert; }
 
 void APWRNPC::AddSecurityAlert(int32 Delta)
@@ -420,7 +430,8 @@ void APWRNPC::ReceiveMeleeHit(AActor* Attacker, const FVector& Impulse, float Da
 {
 	if (State == EPWRNPCState::SeatedDriver) return;
 	Health = FMath::Max(0.f, Health - Damage);
-	PendingGrudge = Attacker;
+	const bool bPlayerAttacker = IsPlayerCrimeSource(Attacker);
+	if (bPlayerAttacker) PendingGrudge = Attacker; // only the player earns a grudge; an AI car bump is an accident
 
 	if (Health <= 35.f || Impulse.Size() > 380.f)
 	{
@@ -431,7 +442,11 @@ void APWRNPC::ReceiveMeleeHit(AActor* Attacker, const FVector& Impulse, float Da
 	{
 		// Stagger back + escalate immediately!
 		LaunchCharacter(Impulse * 0.65f + FVector(0, 0, 110.f), true, false);
-		if (bBrave || JobRole == EPWRRole::SecurityOfficer)
+		if (!bPlayerAttacker)
+		{
+			// Hit by an ordinary AI/traffic car: a startled stagger, no fight and no grudge against the player.
+		}
+		else if (bBrave || JobRole == EPWRRole::SecurityOfficer)
 		{
 			State = EPWRNPCState::Hostile;
 			StateTimer = 24.f;
@@ -469,11 +484,13 @@ void APWRNPC::SetSeatedInVehicle(APWRVehicle* Car)
 	AttachToComponent(Car->Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
 	SetActorRelativeLocation(Car->GetDriverSeatLocalPos());
 	SetActorRelativeRotation(FRotator(0.f, 0.f, 0.f));
+	APWRVehicle::SetCharacterSeatedVisuals(this, true); // squash to seated height: no heads through the roof
 }
 
 void APWRNPC::BeginHijackPullOut()
 {
 	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	APWRVehicle::SetCharacterSeatedVisuals(this, false);
 	SeatedVehicle.Reset();
 	if (Tag) Tag->SetVisibility(true);
 	State = EPWRNPCState::Annoyed;
@@ -550,8 +567,20 @@ void APWRNPC::OnWorldEvent(const FVector& Origin, int32 EventType, AActor* Sourc
 		return;
 	}
 
-	if (EventType == 2) // Crime: hijack, assault, hit-and-run
+	if (EventType == 2) // Crime: hijack, assault, hit-and-run (player-caused only; AI collisions are just accidents)
 	{
+		const bool bPlayerCrime = IsPlayerCrimeSource(SourceActor);
+		if (!bPlayerCrime)
+		{
+			if (Dist < 1200.f && (State == EPWRNPCState::Routine || State == EPWRNPCState::Talking))
+			{
+				State = EPWRNPCState::Gawking;
+				StateTimer = 6.f;
+				DangerOrigin = Origin;
+			}
+			UpdateTag();
+			return;
+		}
 		if (JobRole == EPWRRole::SecurityOfficer)
 		{
 			State = EPWRNPCState::Hostile;
@@ -605,7 +634,7 @@ void APWRNPC::OnWorldEvent(const FVector& Origin, int32 EventType, AActor* Sourc
 void APWRNPC::BroadcastWorldEvent(UWorld* World, const FVector& Origin, float Radius, int32 EventType, AActor* SourceActor)
 {
 	if (!World) return;
-	if (EventType == 2)
+	if (EventType == 2 && IsPlayerCrimeSource(SourceActor))
 	{
 		AddSecurityAlert(1);
 	}

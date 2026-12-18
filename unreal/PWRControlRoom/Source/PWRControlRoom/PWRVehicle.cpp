@@ -2,6 +2,7 @@
 #include "PWRVehicle.h"
 #include "PWRCharacter.h"
 #include "PWRNPC.h"
+#include "PWRTraffic.h"
 #include "ProceduralMeshComponent.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -723,6 +724,7 @@ void APWRVehicle::SeatDriverVisibly(APawn* Driver)
 	Driver->AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
 	Driver->SetActorRelativeLocation(GetDriverSeatLocalPos());
 	Driver->SetActorRelativeRotation(FRotator(0.f, 0.f, 0.f));
+	SetCharacterSeatedVisuals(Cast<ACharacter>(Driver), true); // head stays under the roofline
 	Driver->SetActorHiddenInGame(CamMode == 2); // Visible through windows in 3rd-person!
 }
 
@@ -1059,6 +1061,7 @@ void APWRVehicle::Exit()
 		Ch->GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 		Ch->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 		Ch->GetCharacterMovement()->Velocity = FVector::ZeroVector;
+		SetCharacterSeatedVisuals(Ch, false);
 		// Snap skeletal mesh physics bodies to the NEW exit location before any ragdoll!
 		if (USkeletalMeshComponent* M = Ch->GetMesh())
 		{
@@ -1188,32 +1191,8 @@ void APWRVehicle::Tick(float Dt)
 	}
 	else if (bTrafficPromoted && !DriverPawn && !bWrecked)
 	{
-		// Highway traffic promoted car: drive forward at cruise speed, brake & honk if player/NPC/car ahead!
-		FHitResult Hit;
-		FCollisionQueryParams Q(SCENE_QUERY_STAT(PWRTrafAI), false, this);
-		Q.AddIgnoredActor(this);
-		if (SeatedNPCDriver) Q.AddIgnoredActor(SeatedNPCDriver);
-		const FVector Fwd = GetActorForwardVector().GetSafeNormal2D();
-		const bool bAhead = GetWorld()->SweepSingleByChannel(Hit, GetActorLocation() + FVector(0, 0, 85.f),
-			GetActorLocation() + FVector(0, 0, 85.f) + Fwd * 900.f, FQuat::Identity,
-			ECC_Pawn, FCollisionShape::MakeSphere(95.f), Q);
-		if (bAhead)
-		{
-			ThrottleIn = -1.f;
-			HandbrakeIn = 0.5f;
-			if (AIHonkCooldown <= 0.f)
-			{
-				AIHonkCooldown = 2.0f;
-				PlayProceduralOneShot(1, 0.9f);
-			}
-		}
-		else
-		{
-			ThrottleIn = (Velocity.Size2D() < 2100.f) ? 0.55f : 0.1f;
-			HandbrakeIn = 0.f;
-		}
-		SteerIn = 0.f;
-		// Clean up far-away promoted highway cars once player is > 250 m away
+		TickTrafficPromotedAI(Dt);
+		// Clean up far-away promoted highway cars once the player is > 260 m away
 		if (APawn* P = UGameplayStatics::GetPlayerPawn(this, 0))
 		{
 			if (FVector::Dist2D(P->GetActorLocation(), GetActorLocation()) > 26000.f)
@@ -1240,6 +1219,110 @@ void APWRVehicle::Tick(float Dt)
 	if (DriverPawn)
 	{
 		TickCamera(Dt);
+	}
+}
+
+bool APWRVehicle::IsPlayerDriven() const
+{
+	return Cast<APWRCharacter>(DriverPawn) != nullptr;
+}
+
+void APWRVehicle::BindToTrafficLane(APWRTraffic* InTraffic, int32 InPathIdx, float InS, float InDesiredSpeedCms)
+{
+	TrafficOwner = InTraffic;
+	TrafficPathIdx = InPathIdx;
+	TrafficS = InS;
+	TrafficDesiredSpeed = FMath::Clamp(InDesiredSpeedCms, 900.f, 4200.f);
+	bTrafficPromoted = true;
+	bAIDrive = false;
+	bHasNPCDriver = true;
+}
+
+void APWRVehicle::SetCharacterSeatedVisuals(ACharacter* Ch, bool bSeated)
+{
+	if (!Ch) return;
+	USkeletalMeshComponent* M = Ch->GetMesh();
+	if (!M) return;
+	// The mannequin is a standing rig (no sit pose). Squash it vertically while seated so the head
+	// stays inside the cabin roofline instead of poking out through the roof.
+	M->SetRelativeScale3D(bSeated ? FVector(1.f, 1.f, 0.64f) : FVector::OneVector);
+}
+
+// Highway traffic AI for a promoted car: IDM car-following against the real lane leader (ISM cars AND live
+// vehicles), MOBIL-style lane change to an open adjacent lane when impeded, and steering that tracks the lane.
+void APWRVehicle::TickTrafficPromotedAI(float Dt)
+{
+	APWRTraffic* T = TrafficOwner.Get();
+	AIHonkCooldown = FMath::Max(0.f, AIHonkCooldown - Dt);
+	AILaneChangeCooldown = FMath::Max(0.f, AILaneChangeCooldown - Dt);
+
+	if (!T || TrafficPathIdx == INDEX_NONE)
+	{
+		// Owner gone: keep a gentle cruise so the car never freezes in mid-lane
+		ThrottleIn = 0.3f;
+		HandbrakeIn = 0.f;
+		SteerIn = 0.f;
+		return;
+	}
+
+	const FVector MyLoc = GetActorLocation();
+	const FVector Fwd = GetActorForwardVector().GetSafeNormal2D();
+	const float Spd = Velocity.Size2D();
+
+	// Track our true position along the lane (hinted projection = cheap)
+	TrafficS = T->ProjectOntoLane(TrafficPathIdx, MyLoc, TrafficS);
+
+	// ---- Steering: follow a look-ahead point on the lane
+	const float LookAhead = FMath::Clamp(850.f + Spd * 0.85f, 850.f, 2400.f);
+	FVector LanePt;
+	FRotator LaneRot;
+	T->EvalLane(TrafficPathIdx, TrafficS + LookAhead, LanePt, LaneRot);
+	const FVector Want = (LanePt - MyLoc).GetSafeNormal2D();
+	const float Cross = Fwd.X * Want.Y - Fwd.Y * Want.X;
+	SteerIn = FMath::Clamp(FMath::Asin(FMath::Clamp(Cross, -1.f, 1.f)) / FMath::DegreesToRadians(MaxSteerDeg) * 1.35f, -1.f, 1.f);
+
+	// ---- Longitudinal: IDM against the true leader in our lane (ISM traffic + live vehicles, excluding self)
+	float LeaderSpd = 99999.f;
+	bool bStopped = false;
+	const float CenterGap = T->FindLeaderInLane(TrafficPathIdx, TrafficS, -1, this, LeaderSpd, bStopped);
+	const float NetGap = FMath::Max(10.f, CenterGap - 480.f);
+	const float V0 = FMath::Max(500.f, TrafficDesiredSpeed);
+	const float DeltaV = Spd - FMath::Min(LeaderSpd, 99999.f);
+	const float A = 260.f, B = 380.f, T_hw = 1.5f, S0 = 320.f;
+	const float SStar = S0 + FMath::Max(0.f, Spd * T_hw + (Spd * DeltaV) / (2.f * FMath::Sqrt(A * B)));
+	const float Free = 1.f - FMath::Pow(Spd / V0, 4.f);
+	const float Inter = (CenterGap < 18000.f) ? FMath::Square(SStar / FMath::Max(NetGap, 10.f)) : 0.f;
+	float Accel = FMath::Clamp(A * (Free - Inter), -1100.f, A);
+
+	// ---- Smart lane change: when impeded by a slower/stopped car or wreck, look for an open adjacent lane
+	const bool bImpeded = (CenterGap < 6500.f) && (LeaderSpd < V0 * 0.86f || bStopped);
+	if (bImpeded && AILaneChangeCooldown <= 0.f)
+	{
+		const int32 Open = T->FindBestOpenLane(TrafficPathIdx, TrafficS, Spd, this);
+		if (Open != INDEX_NONE)
+		{
+			TrafficPathIdx = Open;
+			TrafficS = T->ProjectOntoLane(Open, MyLoc, TrafficS);
+			AILaneChangeCooldown = 6.5f;
+			Accel = FMath::Max(Accel, 60.f); // commit to the merge, don't brake into it
+		}
+	}
+
+	// ---- Map IDM acceleration to pedal inputs
+	if (Accel >= 0.f)
+	{
+		ThrottleIn = FMath::Clamp(Accel / A, 0.f, 1.f) * 0.9f + 0.05f;
+		HandbrakeIn = 0.f;
+	}
+	else
+	{
+		ThrottleIn = -FMath::Clamp(-Accel / 980.f, 0.f, 1.f);
+		HandbrakeIn = (-Accel > 800.f) ? 0.55f : 0.f;
+		if (-Accel > 800.f && AIHonkCooldown <= 0.f && CenterGap < 2600.f)
+		{
+			AIHonkCooldown = 7.0f;
+			PlayProceduralOneShot(1, 0.6f);
+		}
 	}
 }
 
@@ -1291,10 +1374,10 @@ void APWRVehicle::TickAI(float Dt)
 		if (Hit.GetActor() && Hit.GetActor() != this)
 		{
 			bBlocked = true;
-			if (AIHonkCooldown <= 0.f)
+			if (AIHonkCooldown <= 0.f && Spd > 350.f)
 			{
-				AIHonkCooldown = 2.5f;
-				PlayProceduralOneShot(1, 0.85f);
+				AIHonkCooldown = 7.0f; // a real driver taps the horn once, not a constant alarm
+				PlayProceduralOneShot(1, 0.6f);
 			}
 		}
 	}
@@ -1812,19 +1895,17 @@ void APWRVehicle::ApplyPedestrianHit(AActor* Other, const FVector& ImpactVel, co
 		Impulse = ImpactVel * 0.55f + Side * 180.f + FVector(0, 0, 175.f);
 		RagDur = 4.5f;
 	}
-	else if (Spd < 2100.f) // 19 - 47 mph: hood-scoop & windshield launch!
+	else if (Spd < 2100.f) // 19 - 47 mph: launch off the bumper/hood (body stays intact, only a light scuff)
 	{
 		Impulse = ImpactVel * 0.62f + Side * 160.f + FVector(0, 0, 340.f);
 		RagDur = 6.0f;
-		DeformBodyAt(FVector(HullHalfExtents.X * 0.85f, FMath::FRandRange(-35.f, 35.f), 92.f), FVector(-0.7f, 0.f, -0.7f), 0.30f);
-		CrackWindshield();
+		DeformBodyAt(FVector(HullHalfExtents.X * 0.9f, FMath::FRandRange(-30.f, 30.f), 40.f), FVector(-0.7f, 0.f, -0.2f), 0.06f);
 	}
-	else // 47 - 150+ mph: catastrophic over-the-roof ragdoll launch!
+	else // 47 - 150+ mph: over-the-roof ragdoll launch (light bodywork only, no glass blowout on a person)
 	{
 		Impulse = ImpactVel * 0.72f + Side * 240.f + FVector(0, 0, FMath::Clamp(Spd * 0.24f, 420.f, 780.f));
 		RagDur = 7.5f;
-		DeformBodyAt(FVector(HullHalfExtents.X * 0.85f, 0.f, 96.f), FVector(-0.8f, 0.f, -0.6f), 0.52f);
-		ShatterGlass();
+		DeformBodyAt(FVector(HullHalfExtents.X * 0.9f, 0.f, 50.f), FVector(-0.8f, 0.f, -0.3f), 0.10f);
 	}
 
 	PlayProceduralOneShot(6, FMath::Clamp(Spd / 1200.f, 0.35f, 1.0f));
@@ -2609,7 +2690,7 @@ void APWRVehicle::PlayProceduralOneShot(int32 SoundType, float Intensity)
 	Wave->bLooping = false;
 
 	const float Dur = (SoundType == 3) ? 1.25f
-		: (SoundType == 1) ? 0.44f
+		: (SoundType == 1) ? 0.55f
 		: (SoundType == 0) ? 0.62f
 		: (SoundType == 2) ? 0.38f
 		: (SoundType == 4 || SoundType == 5) ? 0.22f
@@ -2629,11 +2710,19 @@ void APWRVehicle::PlayProceduralOneShot(int32 SoundType, float Intensity)
 		Lp += (Noise - Lp) * 0.18f;
 		float S = 0.f;
 
-		if (SoundType == 1) // Realistic automotive dual-tone Klaxon horn (415 Hz + 518 Hz)
+		if (SoundType == 1) // Passenger-car horn: two air-reed tones (~392 & ~494 Hz) with a buzzy harmonic stack
 		{
-			const float Gate = (T < 0.018f) ? (T / 0.018f) : (T > Dur - 0.045f ? (Dur - T) / 0.045f : 1.f);
-			const float H1 = FMath::Tanh((FMath::Sin(2.f * PI * 415.f * T) + FMath::Sin(2.f * PI * 518.f * T)) * 1.4f);
-			S = H1 * 0.28f * Gate;
+			const float Attack = FMath::Clamp(T / 0.03f, 0.f, 1.f);
+			const float Release = FMath::Clamp((Dur - T) / 0.09f, 0.f, 1.f);
+			const float Gate = Attack * Release;
+			float Reed = 0.f;
+			for (int32 h = 1; h <= 7; ++h)
+			{
+				const float Amp = 1.f / float(h);
+				Reed += Amp * (FMath::Sin(2.f * PI * 392.f * h * T) + 0.85f * FMath::Sin(2.f * PI * 494.f * h * T));
+			}
+			// Gentle reed buzz (not a siren/alarm): soft saturation and a little breath noise
+			S = (FMath::Tanh(Reed * 0.22f) * 0.85f + Lp * 0.06f) * 0.24f * Gate;
 		}
 		else if (SoundType == 2) // Window smash / glass shatter (crisp twinkling shards)
 		{
