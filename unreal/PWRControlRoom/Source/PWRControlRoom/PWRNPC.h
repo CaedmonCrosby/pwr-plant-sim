@@ -7,6 +7,8 @@
 
 class UTextRenderComponent;
 class UStaticMeshComponent;
+class UPointLightComponent;
+class UAnimSequence;
 class APWRVehicle;
 
 UENUM(BlueprintType)
@@ -35,6 +37,8 @@ enum class EPWRNPCState : uint8
 	Dodging,
 	Gawking,
 	SeatedDriver,
+	Extinguishing,
+	RoleActing,
 };
 
 USTRUCT(BlueprintType)
@@ -114,6 +118,10 @@ public:
 
 protected:
 	void ApplyLook();
+	void SetupRoleProp();
+	void PlayRoleAnim(const TCHAR* AssetPath, bool bLoop);
+	void StopRoleAnim();
+	void TickRoleDwellBehavior(float Dt);
 	void UpdateTag();
 	FVector AvoidSteer(const FVector& DesiredDir) const;
 	bool CheckOncomingTraffic(FVector& OutDodgeDir) const;
@@ -123,11 +131,18 @@ protected:
 	UPROPERTY() TObjectPtr<UTextRenderComponent> Tag;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Hat;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Hair;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> ToolProp;
+	UPROPERTY() TObjectPtr<UPointLightComponent> CameraFlash;
 
 	int32 StopIdx = 0;
 	int32 Dir = 1;
 	float DwellLeft = 0.f;
 	bool bDwelling = false;
+	bool bPlayingRoleAnim = false;
+	float RoleActionTimer = 0.f;
+	float RoleInteractCooldown = 0.f;
+	float FlashTimer = 0.f;
+	float BaseDwellYaw = 0.f;
 	float StuckT = 0.f;
 	FVector LastPos = FVector::ZeroVector;
 
@@ -146,5 +161,6 @@ protected:
 	TWeakObjectPtr<AActor> FocusTarget;
 	TWeakObjectPtr<AActor> PendingGrudge;
 	TWeakObjectPtr<APWRVehicle> SeatedVehicle;
+	TWeakObjectPtr<APWRVehicle> TargetFireCar;
 	mutable int32 LineSalt = 0;
 };

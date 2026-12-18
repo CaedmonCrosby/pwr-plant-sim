@@ -8,7 +8,10 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/TextRenderComponent.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/AnimInstance.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -19,6 +22,7 @@
 
 static int32 GSecurityAlert = 0;
 static float GSecurityDecayTimer = 0.f;
+static TWeakObjectPtr<UWorld> GAlertWorld;
 
 // Only the HUMAN player's actions are crimes. AI/traffic cars and NPCs hitting each other must never
 // raise the Plant Security alert or send guards after the player.
@@ -91,6 +95,20 @@ APWRNPC::APWRNPC()
 	Hair->SetupAttachment(GetMesh());
 	Hair->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Hair->SetCastShadow(true);
+
+	ToolProp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ToolProp"));
+	ToolProp->SetupAttachment(GetMesh());
+	ToolProp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	ToolProp->SetCastShadow(false);
+	ToolProp->SetVisibility(false);
+
+	CameraFlash = CreateDefaultSubobject<UPointLightComponent>(TEXT("CameraFlash"));
+	CameraFlash->SetupAttachment(RootComponent);
+	CameraFlash->SetRelativeLocation(FVector(55.f, 0.f, 45.f));
+	CameraFlash->SetIntensity(0.f);
+	CameraFlash->SetAttenuationRadius(650.f);
+	CameraFlash->SetLightColor(FLinearColor(0.95f, 0.97f, 1.f));
+	CameraFlash->SetCastShadows(false);
 }
 
 void APWRNPC::PostInitializeComponents()
@@ -187,11 +205,107 @@ void APWRNPC::ApplyLook()
 		Hair->SetRelativeScale3D(FVector(bWearHat ? 1.0f : 1.1f));
 		Hair->SetVisibility(true);
 	}
+	SetupRoleProp();
+}
+
+void APWRNPC::SetupRoleProp()
+{
+	if (!ToolProp || !GetMesh()) return;
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UStaticMesh* Cyl  = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	if (!Cube || !Cyl) return;
+
+	const FName SocketName = GetMesh()->DoesSocketExist(TEXT("hand_r")) ? FName(TEXT("hand_r")) : NAME_None;
+	if (SocketName != NAME_None)
+	{
+		ToolProp->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, SocketName);
+	}
+
+	UStaticMesh* Chosen = Cube;
+	const TCHAR* MatName = TEXT("MI_steel_dark");
+	FVector Loc(10.f, 4.f, 0.f);
+	FRotator Rot(0.f, 0.f, 0.f);
+	FVector Sc(0.18f, 0.06f, 0.24f);
+
+	switch (JobRole)
+	{
+	case EPWRRole::Firefighter: // Bright red fire extinguisher canister!
+		Chosen = Cyl; MatName = TEXT("MI_paint_red");
+		Loc = FVector(12.f, 4.f, -8.f); Rot = FRotator(15.f, 0.f, 0.f); Sc = FVector(0.16f, 0.16f, 0.42f);
+		break;
+	case EPWRRole::HealthPhysicist: // Yellow Geiger-Muller survey wand!
+		Chosen = Cube; MatName = TEXT("MI_paint_yellow");
+		Loc = FVector(18.f, 2.f, 2.f); Rot = FRotator(0.f, 0.f, 0.f); Sc = FVector(0.32f, 0.09f, 0.09f);
+		break;
+	case EPWRRole::Maintenance: // Heavy steel wrench!
+		Chosen = Cube; MatName = TEXT("MI_steel_dark");
+		Loc = FVector(16.f, 2.f, 0.f); Rot = FRotator(0.f, 20.f, 0.f); Sc = FVector(0.34f, 0.06f, 0.04f);
+		break;
+	case EPWRRole::SecurityOfficer: // Dark tactical flashlight / patrol radio!
+		Chosen = Cyl; MatName = TEXT("MI_paint_black");
+		Loc = FVector(14.f, 2.f, 0.f); Rot = FRotator(80.f, 0.f, 0.f); Sc = FVector(0.06f, 0.06f, 0.26f);
+		break;
+	case EPWRRole::Engineer: // Blue engineering tablet!
+		Chosen = Cube; MatName = TEXT("MI_car_blue");
+		Loc = FVector(12.f, 4.f, 4.f); Rot = FRotator(25.f, 0.f, 0.f); Sc = FVector(0.24f, 0.18f, 0.025f);
+		break;
+	case EPWRRole::Chemist: // Cyan glass sample flask!
+		Chosen = Cyl; MatName = TEXT("MI_glass_blue");
+		Loc = FVector(10.f, 2.f, 6.f); Rot = FRotator(0.f, 0.f, 0.f); Sc = FVector(0.09f, 0.09f, 0.20f);
+		break;
+	case EPWRRole::Visitor: // Black handheld camera!
+		Chosen = Cube; MatName = TEXT("MI_paint_black");
+		Loc = FVector(11.f, 2.f, 3.f); Rot = FRotator(0.f, 0.f, 0.f); Sc = FVector(0.11f, 0.16f, 0.11f);
+		break;
+	default: // ControlRoomOperator, ShiftSupervisor, FieldOperator: shift log clipboard!
+		Chosen = Cube; MatName = TEXT("MI_plaster_grey");
+		Loc = FVector(12.f, 5.f, 4.f); Rot = FRotator(22.f, 0.f, 0.f); Sc = FVector(0.26f, 0.20f, 0.02f);
+		break;
+	}
+
+	ToolProp->SetStaticMesh(Chosen);
+	if (UMaterialInterface* MI = LoadMI(MatName)) ToolProp->SetMaterial(0, MI);
+	ToolProp->SetRelativeLocation(Loc);
+	ToolProp->SetRelativeRotation(Rot);
+	ToolProp->SetRelativeScale3D(Sc);
+	ToolProp->SetVisibility(true);
+}
+
+void APWRNPC::PlayRoleAnim(const TCHAR* AssetPath, bool bLoop)
+{
+	USkeletalMeshComponent* M = GetMesh();
+	if (!M || bRagdoll) return;
+	if (UAnimSequence* Seq = LoadObject<UAnimSequence>(nullptr, AssetPath))
+	{
+		M->PlayAnimation(Seq, bLoop);
+		bPlayingRoleAnim = true;
+	}
+}
+
+void APWRNPC::StopRoleAnim()
+{
+	if (!bPlayingRoleAnim) return;
+	bPlayingRoleAnim = false;
+	if (USkeletalMeshComponent* M = GetMesh())
+	{
+		if (UClass* Abp = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed.ABP_Unarmed_C")))
+		{
+			M->SetAnimationMode(EAnimationMode::AnimationBlueprint);
+			M->SetAnimInstanceClass(Abp);
+		}
+	}
 }
 
 void APWRNPC::BeginPlay()
 {
 	Super::BeginPlay();
+	// Reset global Security Alert cleanly whenever a new world / play session starts!
+	if (GAlertWorld.Get() != GetWorld())
+	{
+		GAlertWorld = GetWorld();
+		GSecurityAlert = 0;
+		GSecurityDecayTimer = 0.f;
+	}
 	GetCharacterMovement()->MaxWalkSpeed = PaceSpeed;
 	LastPos = GetActorLocation();
 	LineSalt = GetTypeHash(PersonName);
@@ -200,6 +314,7 @@ void APWRNPC::BeginPlay()
 		StopIdx = 0;
 		bDwelling = false;
 	}
+	SetupRoleProp();
 	UpdateTag();
 }
 
@@ -230,8 +345,18 @@ FString APWRNPC::GetActivity() const
 	case EPWRNPCState::Hostile:      return (JobRole == EPWRRole::SecurityOfficer) ? TEXT("PURSUING SUSPECT") : TEXT("FIGHTING");
 	case EPWRNPCState::Fleeing:      return TEXT("PANICKING!");
 	case EPWRNPCState::Dodging:      return TEXT("Dodging traffic!");
-	case EPWRNPCState::Gawking:      return TEXT("Watching wreck");
-	case EPWRNPCState::SeatedDriver: return TEXT("Driving");
+	case EPWRNPCState::Gawking:       return TEXT("Watching wreck");
+	case EPWRNPCState::SeatedDriver:  return TEXT("Driving");
+	case EPWRNPCState::Extinguishing: return TEXT("FIGHTING FIRE!");
+	case EPWRNPCState::RoleActing:
+		switch (JobRole)
+		{
+		case EPWRRole::SecurityOfficer: return TEXT("Checking badge / security");
+		case EPWRRole::HealthPhysicist: return TEXT("Frisking / Rad survey");
+		case EPWRRole::ShiftSupervisor: return TEXT("Briefing operator");
+		case EPWRRole::Visitor:         return TEXT("Taking photos");
+		default:                        return TEXT("Coordinating shift");
+		}
 	default: break;
 	}
 	if (Stops.IsValidIndex(StopIdx))
@@ -480,6 +605,8 @@ void APWRNPC::SetSeatedInVehicle(APWRVehicle* Car)
 		M->SetAllBodiesSimulatePhysics(false);
 	}
 	if (Tag) Tag->SetVisibility(false);
+	if (ToolProp) ToolProp->SetVisibility(false);
+	StopRoleAnim();
 	// Attach cleanly inside the left-hand driver seat behind the steering wheel!
 	AttachToComponent(Car->Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
 	SetActorRelativeLocation(Car->GetDriverSeatLocalPos());
@@ -517,6 +644,25 @@ void APWRNPC::OnWorldEvent(const FVector& Origin, int32 EventType, AActor* Sourc
 
 	if (EventType == 1) // Fire / Explosion
 	{
+		// Firefighters DO NOT FLEE — they sprint straight to the burning car to extinguish it!
+		if (JobRole == EPWRRole::Firefighter)
+		{
+			if (APWRVehicle* BurnCar = Cast<APWRVehicle>(SourceActor))
+			{
+				TargetFireCar = BurnCar;
+				State = EPWRNPCState::Extinguishing;
+				StateTimer = 30.f;
+				StopRoleAnim();
+				if (BarkCooldown <= 0.f)
+				{
+					BarkCooldown = 5.f;
+					SayLine(TEXT("FIRE BRIGADE RESPONDING — CLEAR THE AREA!"), FColor(255, 145, 55), 4.f);
+				}
+				UpdateTag();
+				return;
+			}
+		}
+		StopRoleAnim();
 		State = EPWRNPCState::Fleeing;
 		StateTimer = 16.f;
 		DangerOrigin = Origin;
@@ -536,6 +682,20 @@ void APWRNPC::OnWorldEvent(const FVector& Origin, int32 EventType, AActor* Sourc
 
 	if (EventType == 0) // Car Crash
 	{
+		if (JobRole == EPWRRole::SecurityOfficer && Dist < 3600.f && State == EPWRNPCState::Routine)
+		{
+			StopRoleAnim();
+			State = EPWRNPCState::Gawking;
+			StateTimer = 11.f;
+			DangerOrigin = Origin;
+			if (BarkCooldown <= 0.f)
+			{
+				BarkCooldown = 6.f;
+				SayLine(TEXT("Security responding to vehicle collision — stand clear!"), FColor(255, 210, 100), 3.8f);
+			}
+			UpdateTag();
+			return;
+		}
 		if (Dist < 750.f)
 		{
 			State = EPWRNPCState::Fleeing;
@@ -785,6 +945,12 @@ void APWRNPC::Tick(float Dt)
 
 	BarkCooldown = FMath::Max(0.f, BarkCooldown - Dt);
 	AttackCooldown = FMath::Max(0.f, AttackCooldown - Dt);
+	RoleInteractCooldown = FMath::Max(0.f, RoleInteractCooldown - Dt);
+	if (FlashTimer > 0.f)
+	{
+		FlashTimer -= Dt;
+		if (CameraFlash) CameraFlash->SetIntensity(FlashTimer > 0.f ? 26000.f * (FlashTimer / 0.14f) : 0.f);
+	}
 
 	// Billboard overhead tag toward player camera (only show when close so world looks clean)
 	if (APlayerCameraManager* CM = UGameplayStatics::GetPlayerCameraManager(this, 0))
@@ -870,6 +1036,7 @@ void APWRNPC::Tick(float Dt)
 	// ---- DODGING ONCOMING CARS
 	if (State == EPWRNPCState::Dodging)
 	{
+		StopRoleAnim();
 		Mv->MaxWalkSpeed = 520.f;
 		AddMovementInput(AvoidSteer(DodgeDir), 1.f);
 		StateTimer -= Dt;
@@ -882,9 +1049,75 @@ void APWRNPC::Tick(float Dt)
 		return;
 	}
 
+	// ---- FIRE BRIGADE: SPRINT TO BURNING CAR & EXTINGUISH FIRE!
+	if (State == EPWRNPCState::Extinguishing)
+	{
+		APWRVehicle* BurnCar = TargetFireCar.Get();
+		StateTimer -= Dt;
+		if (!BurnCar || !BurnCar->bOnFire || StateTimer <= 0.f)
+		{
+			StopRoleAnim();
+			TargetFireCar.Reset();
+			State = EPWRNPCState::Routine;
+			Mv->MaxWalkSpeed = PaceSpeed;
+			UpdateTag();
+			return;
+		}
+		const FVector ToCar = BurnCar->GetActorLocation() - GetActorLocation();
+		const float DistCar = ToCar.Size2D();
+		if (DistCar > 440.f)
+		{
+			StopRoleAnim();
+			Mv->MaxWalkSpeed = 485.f;
+			AddMovementInput(AvoidSteer(ToCar.GetSafeNormal2D()), 1.f);
+		}
+		else
+		{
+			Mv->StopMovementImmediately();
+			FaceActor(BurnCar, Dt, 10.f);
+			if (!bPlayingRoleAnim)
+			{
+				PlayRoleAnim(TEXT("/Game/Characters/Mannequins/Anims/Pistol/MF_Pistol_Idle_ADS.MF_Pistol_Idle_ADS"), true);
+			}
+			if (BurnCar->ExtinguishFire(Dt))
+			{
+				SayLine(TEXT("Fire's out! Scene is safe — watch the hot hood."), FColor(135, 240, 155), 4.f);
+				StopRoleAnim();
+				TargetFireCar.Reset();
+				State = EPWRNPCState::Routine;
+				UpdateTag();
+			}
+		}
+		return;
+	}
+
+	// ---- ACTIVE ROLE INTERACTION (Security badge check, HP frisking, Shift briefing, Coworker chat!)
+	if (State == EPWRNPCState::RoleActing)
+	{
+		Mv->StopMovementImmediately();
+		FaceActor(FocusTarget.Get(), Dt, 9.f);
+		StateTimer -= Dt;
+		if (JobRole == EPWRRole::HealthPhysicist)
+		{
+			// Gentle Geiger-wand sweep across the person being frisked
+			const float Sweep = FMath::Sin(GetWorld()->GetTimeSeconds() * 3.8f) * 18.f;
+			AddActorLocalRotation(FRotator(0.f, Sweep * Dt, 0.f));
+		}
+		if (StateTimer <= 0.f || !FocusTarget.IsValid() || FVector::Dist2D(FocusTarget->GetActorLocation(), GetActorLocation()) > 750.f)
+		{
+			StopRoleAnim();
+			FocusTarget.Reset();
+			State = EPWRNPCState::Routine;
+			Mv->MaxWalkSpeed = PaceSpeed;
+			UpdateTag();
+		}
+		return;
+	}
+
 	// ---- FLEEING / PANICKING
 	if (State == EPWRNPCState::Fleeing)
 	{
+		StopRoleAnim();
 		Mv->MaxWalkSpeed = 475.f;
 		const FVector Away = (GetActorLocation() - DangerOrigin).GetSafeNormal2D();
 		AddMovementInput(AvoidSteer(Away.IsNearlyZero() ? GetActorForwardVector() : Away), 1.f);
@@ -940,13 +1173,18 @@ void APWRNPC::Tick(float Dt)
 			}
 			else if (AttackCooldown <= 0.f)
 			{
-				// Throw melee punch at player!
+				// Throw real melee punch animation at player!
 				AttackCooldown = 1.25f;
+				PlayRoleAnim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_01.MM_Attack_01"), false);
 				LaunchCharacter(To.GetSafeNormal2D() * 180.f, false, false);
 				if (APWRCharacter* PC = Cast<APWRCharacter>(Target))
 				{
 					PC->ReceiveNPCMeleeHit(this, To.GetSafeNormal2D() * 290.f + FVector(0, 0, 120.f));
 				}
+			}
+			else if (AttackCooldown < 0.65f && bPlayingRoleAnim)
+			{
+				StopRoleAnim();
 			}
 		}
 		return;
@@ -987,18 +1225,108 @@ void APWRNPC::Tick(float Dt)
 
 	// ---- ROUTINE PATROL / WORK
 	Mv->MaxWalkSpeed = PaceSpeed;
+
+	// Proactive role awareness while on duty!
+	if (RoleInteractCooldown <= 0.f)
+	{
+		// 1) Firefighters actively scan for any burning car within 55m
+		if (JobRole == EPWRRole::Firefighter)
+		{
+			for (TActorIterator<APWRVehicle> It(GetWorld()); It; ++It)
+			{
+				if (It->bOnFire && FVector::Dist2D(It->GetActorLocation(), GetActorLocation()) < 5500.f)
+				{
+					TargetFireCar = *It;
+					State = EPWRNPCState::Extinguishing;
+					StateTimer = 30.f;
+					StopRoleAnim();
+					SayLine(TEXT("Vehicle fire spotted! Fire Brigade moving in!"), FColor(255, 145, 55), 3.8f);
+					UpdateTag();
+					return;
+				}
+			}
+		}
+
+		// 2) Security Officers & Health Physicists interact naturally when the player approaches on foot!
+		if (APawn* PP = UGameplayStatics::GetPlayerPawn(this, 0))
+		{
+			const float PDist = FVector::Dist2D(PP->GetActorLocation(), GetActorLocation());
+			if (JobRole == EPWRRole::SecurityOfficer && PDist < 420.f && GSecurityAlert == 0)
+			{
+				RoleInteractCooldown = 28.f;
+				State = EPWRNPCState::RoleActing;
+				StateTimer = 3.8f;
+				FocusTarget = PP;
+				PlayRoleAnim(TEXT("/Game/Characters/Mannequins/Anims/Pistol/MF_Pistol_Idle_ADS.MF_Pistol_Idle_ADS"), true);
+				static const TCHAR* SecCheck[] = {
+					TEXT("Hold up — badge check. Keep your plant ID visible at all times."),
+					TEXT("Checkpoint clear. Stay on marked pedestrian routes."),
+					TEXT("All clear — proceed through the sally port."),
+				};
+				SayLine(SecCheck[FMath::RandHelper(3)], FColor(180, 220, 255), 3.6f);
+				UpdateTag();
+				return;
+			}
+			if (JobRole == EPWRRole::HealthPhysicist && PDist < 340.f && Cast<APWRCharacter>(PP))
+			{
+				RoleInteractCooldown = 32.f;
+				State = EPWRNPCState::RoleActing;
+				StateTimer = 4.0f;
+				FocusTarget = PP;
+				PlayRoleAnim(TEXT("/Game/Characters/Mannequins/Anims/Pistol/MF_Pistol_Idle_ADS.MF_Pistol_Idle_ADS"), true);
+				SayLine(TEXT("Hold still a sec — scanning your boots with the Geiger wand... 0.06 mrem/hr, clean!"), FColor(255, 240, 120), 4.f);
+				UpdateTag();
+				return;
+			}
+		}
+
+		// 3) Shift Supervisors & coworkers pause briefly to coordinate when passing each other!
+		if (!bDwelling && (JobRole == EPWRRole::ShiftSupervisor || JobRole == EPWRRole::Engineer || JobRole == EPWRRole::FieldOperator))
+		{
+			for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
+			{
+				APWRNPC* Other = *It;
+				if (!Other || Other == this || Other->State != EPWRNPCState::Routine || Other->bRagdoll) continue;
+				if (FVector::Dist2D(Other->GetActorLocation(), GetActorLocation()) < 220.f)
+				{
+					RoleInteractCooldown = 26.f;
+					Other->RoleInteractCooldown = 26.f;
+					State = EPWRNPCState::RoleActing;
+					StateTimer = 3.2f;
+					FocusTarget = Other;
+					Other->State = EPWRNPCState::RoleActing;
+					Other->StateTimer = 3.2f;
+					Other->FocusTarget = this;
+					UpdateTag();
+					Other->UpdateTag();
+					if (APawn* PP = UGameplayStatics::GetPlayerPawn(this, 0))
+					{
+						if (FVector::Dist2D(PP->GetActorLocation(), GetActorLocation()) < 1400.f)
+						{
+							if (JobRole == EPWRRole::ShiftSupervisor)
+								SayLine(TEXT("Status on Unit 2 secondary side? Everything holding nominal?"), FColor(215, 235, 255), 3.4f);
+							else if (JobRole == EPWRRole::Engineer)
+								SayLine(TEXT("Hey — got the updated work package for the main feed pump."), FColor(215, 235, 255), 3.4f);
+							else
+								SayLine(TEXT("Morning! Pump bay looks quiet today."), FColor(215, 235, 255), 3.0f);
+						}
+					}
+					return;
+				}
+			}
+		}
+	}
+
 	if (Stops.Num() == 0) return;
 
 	const FPWRStop& S = Stops[StopIdx];
 	if (bDwelling)
 	{
 		DwellLeft -= Dt;
-		if (S.FaceYaw > -500.f)
-		{
-			SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0.f, S.FaceYaw, 0.f), Dt, 4.f));
-		}
+		TickRoleDwellBehavior(Dt);
 		if (DwellLeft <= 0.f)
 		{
+			StopRoleAnim();
 			bDwelling = false;
 			if (bPingPong)
 			{
@@ -1016,6 +1344,7 @@ void APWRNPC::Tick(float Dt)
 		return;
 	}
 
+	StopRoleAnim();
 	const FVector Cur = GetActorLocation();
 	FVector To = S.Location - Cur;
 	To.Z = 0.f;
@@ -1024,6 +1353,8 @@ void APWRNPC::Tick(float Dt)
 	{
 		bDwelling = true;
 		DwellLeft = S.Dwell;
+		RoleActionTimer = 0.f;
+		BaseDwellYaw = (S.FaceYaw > -500.f) ? S.FaceYaw : GetActorRotation().Yaw;
 		Mv->StopMovementImmediately();
 		UpdateTag();
 		return;
@@ -1046,3 +1377,134 @@ void APWRNPC::Tick(float Dt)
 		LastPos = Cur;
 	}
 }
+
+void APWRNPC::TickRoleDwellBehavior(float Dt)
+{
+	RoleActionTimer += Dt;
+	const float T = RoleActionTimer;
+
+	APawn* PP = UGameplayStatics::GetPlayerPawn(this, 0);
+	const bool bPlayerNear = PP && (FVector::Dist2D(PP->GetActorLocation(), GetActorLocation()) < 1350.f);
+
+	switch (JobRole)
+	{
+	case EPWRRole::SecurityOfficer:
+	{
+		// Active perimeter watch: sweep left-to-right scanning the checkpoint/access road
+		const float ScanYaw = BaseDwellYaw + FMath::Sin(T * 0.85f) * 42.f;
+		SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0.f, ScanYaw, 0.f), Dt, 4.f));
+		if (bPlayerNear && BarkCooldown <= 0.f && T > 4.f)
+		{
+			BarkCooldown = 18.f;
+			SayLine(TEXT("Control, Post 2 — perimeter clear, normal shift traffic."), FColor(190, 220, 255), 3.4f);
+		}
+		break;
+	}
+	case EPWRRole::HealthPhysicist:
+	{
+		// Hold yellow Geiger-Muller wand out and sweep slowly side-to-side surveying surfaces!
+		if (!bPlayingRoleAnim)
+		{
+			PlayRoleAnim(TEXT("/Game/Characters/Mannequins/Anims/Pistol/MF_Pistol_Idle_ADS.MF_Pistol_Idle_ADS"), true);
+		}
+		const float SweepYaw = BaseDwellYaw + FMath::Sin(T * 1.4f) * 38.f;
+		SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0.f, SweepYaw, 0.f), Dt, 5.f));
+		if (bPlayerNear && BarkCooldown <= 0.f && T > 3.f)
+		{
+			BarkCooldown = 16.f;
+			SayLine(TEXT("Survey reading 0.08 mrem/hr — smear test clean."), FColor(255, 240, 120), 3.4f);
+		}
+		break;
+	}
+	case EPWRRole::Maintenance:
+	{
+		// Face equipment and perform periodic wrenching / tightening work motions!
+		SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0.f, BaseDwellYaw, 0.f), Dt, 4.5f));
+		if (FMath::Fmod(T, 2.8f) < 0.12f && !bPlayingRoleAnim)
+		{
+			PlayRoleAnim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_01.MM_Attack_01"), false);
+		}
+		else if (FMath::Fmod(T, 2.8f) > 1.1f && bPlayingRoleAnim)
+		{
+			StopRoleAnim();
+		}
+		if (bPlayerNear && BarkCooldown <= 0.f && T > 3.f)
+		{
+			BarkCooldown = 16.f;
+			SayLine(TEXT("Torquing flange bolts to spec — work order almost signed off."), FColor(235, 220, 175), 3.4f);
+		}
+		break;
+	}
+	case EPWRRole::Visitor:
+	{
+		// Raise handheld camera, pan across the containment domes, and fire visible camera flashes!
+		if (!bPlayingRoleAnim)
+		{
+			PlayRoleAnim(TEXT("/Game/Characters/Mannequins/Anims/Pistol/MF_Pistol_Idle_ADS.MF_Pistol_Idle_ADS"), true);
+		}
+		const float PanYaw = BaseDwellYaw + FMath::Sin(T * 0.7f) * 32.f;
+		SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0.f, PanYaw, 0.f), Dt, 3.5f));
+		if (FMath::Fmod(T, 3.6f) < Dt * 1.5f && T > 1.2f)
+		{
+			FlashTimer = 0.14f; // Visible white camera flash!
+			if (bPlayerNear && BarkCooldown <= 0.f)
+			{
+				BarkCooldown = 14.f;
+				SayLine(TEXT("*CLICK* Whoa, awesome shot of the containment domes!"), FColor(240, 240, 255), 3.2f);
+			}
+		}
+		break;
+	}
+	case EPWRRole::ControlRoomOperator:
+	{
+		// Scan gauges left-right across the main control boards and call out live PWR readings!
+		const float BoardYaw = BaseDwellYaw + FMath::Sin(T * 0.9f) * 20.f;
+		SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0.f, BoardYaw, 0.f), Dt, 4.f));
+		if (bPlayerNear && BarkCooldown <= 0.f && T > 3.5f)
+		{
+			BarkCooldown = 14.f;
+			static const TCHAR* Readings[] = {
+				TEXT("RCS pressure holding 2,235 psig — pressurizer level 56%."),
+				TEXT("Unit 2 turbine output steady at 1,120 MWe, T-avg 580 degrees F."),
+				TEXT("Steam Generator B narrow-range level nominal, boron 1,180 ppm."),
+			};
+			SayLine(Readings[FMath::RandHelper(3)], FColor(160, 235, 255), 3.8f);
+		}
+		break;
+	}
+	case EPWRRole::Firefighter:
+	{
+		// Inspect hydrants / extinguishers sweeping left-right at fire watch stations
+		const float InspectYaw = BaseDwellYaw + FMath::Sin(T * 1.1f) * 28.f;
+		SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0.f, InspectYaw, 0.f), Dt, 4.f));
+		if (bPlayerNear && BarkCooldown <= 0.f && T > 4.f)
+		{
+			BarkCooldown = 18.f;
+			SayLine(TEXT("Hydrant pressure verified — fire main at 135 psig, ready."), FColor(255, 190, 130), 3.4f);
+		}
+		break;
+	}
+	case EPWRRole::Chemist:
+	{
+		// Draw & inspect water sample flask
+		if (!bPlayingRoleAnim)
+		{
+			PlayRoleAnim(TEXT("/Game/Characters/Mannequins/Anims/Pistol/MF_Pistol_Idle_ADS.MF_Pistol_Idle_ADS"), true);
+		}
+		SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0.f, BaseDwellYaw, 0.f), Dt, 4.f));
+		if (bPlayerNear && BarkCooldown <= 0.f && T > 4.f)
+		{
+			BarkCooldown = 16.f;
+			SayLine(TEXT("Secondary sample clear — pH 9.2, conductivity right on spec."), FColor(175, 245, 235), 3.4f);
+		}
+		break;
+	}
+	default: // ShiftSupervisor, FieldOperator, Engineer
+	{
+		const float LookYaw = BaseDwellYaw + FMath::Sin(T * 0.75f) * 24.f;
+		SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0.f, LookYaw, 0.f), Dt, 3.5f));
+		break;
+	}
+	}
+}
+

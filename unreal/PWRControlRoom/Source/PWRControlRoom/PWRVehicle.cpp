@@ -1227,6 +1227,29 @@ bool APWRVehicle::IsPlayerDriven() const
 	return Cast<APWRCharacter>(DriverPawn) != nullptr;
 }
 
+bool APWRVehicle::ExtinguishFire(float Dt)
+{
+	if (!bOnFire) return true;
+	// Slow explosion countdown while Fire Brigade is actively dousing the engine!
+	FireTimer = FMath::Max(0.f, FireTimer - Dt * 1.4f);
+	FireExtinguishProgress += Dt * 0.34f;
+	if (FMath::FRand() < 0.35f)
+	{
+		const FVector Hood = GetActorTransform().TransformPosition(FVector(HullHalfExtents.X * 0.65f, 0.f, 105.f));
+		SpawnVolumetricPuff(Hood, 0, 1.15f); // Billowing white steam as fire is knocked down!
+	}
+	if (FireExtinguishProgress >= 1.f)
+	{
+		bOnFire = false;
+		FireTimer = 0.f;
+		FireExtinguishProgress = 0.f;
+		if (FireLight) FireLight->SetIntensity(0.f);
+		EngineHealth = FMath::Max(EngineHealth, 0.22f);
+		return true;
+	}
+	return false;
+}
+
 void APWRVehicle::BindToTrafficLane(APWRTraffic* InTraffic, int32 InPathIdx, float InS, float InDesiredSpeedCms)
 {
 	TrafficOwner = InTraffic;
@@ -1323,12 +1346,38 @@ void APWRVehicle::TickTrafficPromotedAI(float Dt)
 
 void APWRVehicle::TickAI(float Dt)
 {
-	if (AI_Len < 100.f) return;
-	AI_S = FMath::Fmod(AI_S + AISpeed * Dt, AI_Len);
+	if (AI_Len < 100.f || AIPath.Num() < 2) return;
+
+	const FVector MyLoc = GetActorLocation();
+	const FVector Fwd = GetActorForwardVector().GetSafeNormal2D();
+	const FVector Right(-Fwd.Y, Fwd.X, 0.f);
+	const float Spd = Velocity.Size2D();
+
+	// 1) Project our ACTUAL position onto the closed AIPath so the carrot never runs away when stopped!
+	float BestDSq = FLT_MAX;
+	float BestS = AI_S;
+	for (int32 i = 0; i < AIPath.Num(); ++i)
+	{
+		const FVector A = AIPath[i];
+		const FVector B = AIPath[(i + 1) % AIPath.Num()];
+		const FVector2D A2(A.X, A.Y), B2(B.X, B.Y), P2(MyLoc.X, MyLoc.Y);
+		const FVector2D AB = B2 - A2;
+		const float L2 = AB.SizeSquared();
+		const float T = (L2 > 1.f) ? FMath::Clamp(FVector2D::DotProduct(P2 - A2, AB) / L2, 0.f, 1.f) : 0.f;
+		const FVector2D C2 = A2 + AB * T;
+		const float DSq = FVector2D::DistSquared(P2, C2);
+		if (DSq < BestDSq)
+		{
+			BestDSq = DSq;
+			BestS = AI_Cum[i] + FMath::Sqrt(L2) * T;
+		}
+	}
+	AI_S = BestS;
+
 	auto At = [&](float S, FVector& Pos, FVector& Dir)
 	{
 		S = FMath::Fmod(S, AI_Len);
-		if (S < 0) S += AI_Len;
+		if (S < 0.f) S += AI_Len;
 		for (int32 i = 0; i < AIPath.Num(); ++i)
 		{
 			const FVector A = AIPath[i];
@@ -1339,47 +1388,141 @@ void APWRVehicle::TickAI(float Dt)
 			{
 				const float T = (Seg1 > Seg0) ? (S - Seg0) / (Seg1 - Seg0) : 0.f;
 				Pos = FMath::Lerp(A, B, FMath::Clamp(T, 0.f, 1.f));
-				Dir = (B - A).GetSafeNormal();
+				Dir = (B - A).GetSafeNormal2D();
 				return;
 			}
 		}
 		Pos = AIPath[0];
-		Dir = (AIPath[1] - AIPath[0]).GetSafeNormal();
+		Dir = (AIPath[1] - AIPath[0]).GetSafeNormal2D();
 	};
-	FVector Pos, Dir, Look;
-	At(AI_S, Pos, Dir);
-	At(AI_S + 600.f, Look, Dir);
-	const FVector Want = (Look - GetActorLocation()).GetSafeNormal2D();
-	const FVector Fwd = GetActorForwardVector().GetSafeNormal2D();
-	const float Cross = Fwd.X * Want.Y - Fwd.Y * Want.X;
-	const float Dot = FVector::DotProduct(Fwd, Want);
-	SteerIn = FMath::Clamp(FMath::Asin(FMath::Clamp(Cross, -1.f, 1.f)) / FMath::DegreesToRadians(MaxSteerDeg), -1.f, 1.f);
-	const float Spd = Velocity.Size2D();
 
-	// Brake & honk if another car or pedestrian is directly in front
-	bool bBlocked = false;
+	// 2) Curvature-aware cornering speed: slow smoothly BEFORE turnaround bulbs!
+	FVector PNow, DNow, PNear, DNear, PFar, DFar;
+	At(AI_S, PNow, DNow);
+	At(AI_S + 750.f, PNear, DNear);
+	At(AI_S + 1600.f, PFar, DFar);
+	const float TurnCos = FMath::Min(FVector::DotProduct(DNow, DNear), FVector::DotProduct(DNow, DFar));
+	float TargetSpd = AISpeed;
+	if (TurnCos < 0.85f)
+	{
+		TargetSpd = FMath::Lerp(AISpeed * 0.44f, AISpeed * 0.82f, FMath::Clamp((TurnCos + 0.2f) / 1.05f, 0.f, 1.f));
+	}
+
+	// 3) Obstacle & vehicle perception (other APWRVehicles, pedestrians, static walls/poles)
+	bool bHardBlocked = false;
+	bool bObstacleAhead = false;
+	float ClosestVehGap = 99999.f;
+	float LeaderSpd = TargetSpd;
+	const float BrakeLook = FMath::Clamp(750.f + Spd * 0.9f, 750.f, 2000.f);
+
+	for (TActorIterator<APWRVehicle> It(GetWorld()); It; ++It)
+	{
+		APWRVehicle* Other = *It;
+		if (!Other || Other == this) continue;
+		const FVector Delta = Other->GetActorLocation() - MyLoc;
+		if (Delta.SizeSquared2D() > BrakeLook * BrakeLook) continue;
+		const float Along = FVector::DotProduct(Delta, Fwd);
+		if (Along <= 80.f || Along >= BrakeLook) continue;
+		const float Lat = FMath::Abs(FVector::DotProduct(Delta, Right));
+		if (Lat < HullHalfExtents.Y + Other->HullHalfExtents.Y + 45.f)
+		{
+			if (Along < ClosestVehGap)
+			{
+				ClosestVehGap = Along;
+				LeaderSpd = FMath::Max(0.f, FVector::DotProduct(Other->GetVelocityVec(), Fwd));
+				bObstacleAhead = true;
+				if (Along < 820.f) bHardBlocked = true;
+			}
+		}
+	}
+
 	FHitResult Hit;
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(PWRAI), false, this);
 	Q.AddIgnoredActor(this);
 	if (SeatedNPCDriver) Q.AddIgnoredActor(SeatedNPCDriver);
-	if (GetWorld()->SweepSingleByChannel(Hit, GetActorLocation() + FVector(0, 0, 80.f),
-		GetActorLocation() + FVector(0, 0, 80.f) + Fwd * 580.f, FQuat::Identity, ECC_Pawn,
-		FCollisionShape::MakeSphere(80.f), Q))
+	const FVector RayStart = MyLoc + FVector(0, 0, 82.f);
+	if (GetWorld()->SweepSingleByChannel(Hit, RayStart, RayStart + Fwd * FMath::Min(BrakeLook, 950.f), FQuat::Identity,
+		ECC_Pawn, FCollisionShape::MakeSphere(82.f), Q))
 	{
 		if (Hit.GetActor() && Hit.GetActor() != this)
 		{
-			bBlocked = true;
+			bHardBlocked = true;
+			bObstacleAhead = true;
 		}
 	}
-	if (bBlocked)
+	const bool bStaticAhead = GetWorld()->SweepSingleByChannel(Hit, RayStart, RayStart + Fwd * 520.f, FQuat::Identity,
+		ECC_WorldStatic, FCollisionShape::MakeSphere(68.f), Q);
+	if (bStaticAhead)
 	{
-		ThrottleIn = -0.9f;
-		HandbrakeIn = 0.5f;
+		bHardBlocked = true;
+	}
+
+	// Smoothly offset laterally to bypass a stopped/parked obstacle if the adjacent side is clear!
+	float DesiredLat = 0.f;
+	if (bObstacleAhead && LeaderSpd < 180.f && !bStaticAhead)
+	{
+		const bool bLeftClear = !GetWorld()->SweepSingleByChannel(Hit, RayStart - Right * 240.f,
+			RayStart - Right * 240.f + Fwd * 950.f, FQuat::Identity, ECC_WorldStatic, FCollisionShape::MakeSphere(70.f), Q);
+		if (bLeftClear) DesiredLat = -240.f;
+	}
+	AILateralOffset = FMath::FInterpTo(AILateralOffset, DesiredLat, Dt, 2.2f);
+
+	// 4) Stuck recovery: if blocked against a static obstacle for > 1.8s, gently back up and re-align
+	if (AIReverseTimer > 0.f)
+	{
+		AIReverseTimer -= Dt;
+		ThrottleIn = -0.55f;
+		HandbrakeIn = 0.f;
+		SteerIn = -0.65f;
+		return;
+	}
+	if (bStaticAhead && Spd < 70.f)
+	{
+		AIStuckTimer += Dt;
+		if (AIStuckTimer > 1.8f)
+		{
+			AIStuckTimer = 0.f;
+			AIReverseTimer = 1.25f;
+			return;
+		}
 	}
 	else
 	{
-		ThrottleIn = (Spd < AISpeed * 0.95f) ? 0.58f : 0.14f;
-		HandbrakeIn = (Dot < 0.2f && Spd > 300.f) ? 0.55f : 0.f;
+		AIStuckTimer = 0.f;
+	}
+
+	// 5) Steer smoothly toward look-ahead point + lateral bypass offset
+	const float LookDist = FMath::Clamp(520.f + Spd * 0.45f, 520.f, 1100.f);
+	FVector LookPos, LookDir;
+	At(AI_S + LookDist, LookPos, LookDir);
+	const FVector LookRight(-LookDir.Y, LookDir.X, 0.f);
+	const FVector TargetPt = LookPos + LookRight * AILateralOffset;
+	const FVector Want = (TargetPt - MyLoc).GetSafeNormal2D();
+	const float Cross = Fwd.X * Want.Y - Fwd.Y * Want.X;
+	SteerIn = FMath::Clamp(FMath::Asin(FMath::Clamp(Cross, -1.f, 1.f)) / FMath::DegreesToRadians(MaxSteerDeg) * 1.25f, -1.f, 1.f);
+
+	// 6) Smooth throttle / IDM car-following braking
+	if (bHardBlocked)
+	{
+		ThrottleIn = -0.85f;
+		HandbrakeIn = (Spd > 260.f) ? 0.35f : 0.f;
+	}
+	else
+	{
+		if (bObstacleAhead && ClosestVehGap < BrakeLook)
+		{
+			TargetSpd = FMath::Min(TargetSpd, LeaderSpd * FMath::Clamp((ClosestVehGap - 750.f) / 1000.f, 0.f, 1.f));
+		}
+		if (Spd > TargetSpd + 110.f)
+		{
+			ThrottleIn = -FMath::Clamp((Spd - TargetSpd) / 800.f, 0.15f, 0.85f);
+			HandbrakeIn = 0.f;
+		}
+		else
+		{
+			ThrottleIn = (Spd < TargetSpd * 0.94f) ? FMath::Clamp((TargetSpd - Spd) / 700.f, 0.18f, 0.55f) : 0.08f;
+			HandbrakeIn = 0.f;
+		}
 	}
 }
 

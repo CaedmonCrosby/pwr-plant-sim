@@ -300,22 +300,20 @@ try:
 
     # ---------- drivable plant vehicles (APWRVehicle) ----------
     try:
+        import math as _m
         kinds = man.get("vehicle_kinds", {})
         routes = man.get("plant_routes", [])
-        route_pts = []
-        if routes:
-            route_pts = [V(q[0], q[1], q[2]) for q in routes[0]["pts"]]
-        n_ai = 0
-        for i, v in enumerate(man.get("vehicles", [])):
-            kind = v.get("kind", "sedan")
-            color = v.get("color", "car_white")
+        raw_route = routes[0]["pts"] if routes else []
+        route_pts = [V(q[0], q[1], q[2]) for q in raw_route]
+
+        def _setup_car(pos_v, rot_r, kind, color, label):
             body = load("carb_%s_%s" % (color, kind)) or load("car_%s_%s" % (color, kind))
             wheel = load("wheel_%s" % kind) or load("wheel_sedan")
             if body is None:
-                log("MISSING VEHICLE BODY", color, kind); continue
+                log("MISSING VEHICLE BODY", color, kind)
+                return None
             info = kinds.get(kind, {})
-            a = spawn(unreal.PWRVehicle, V(v["x"], v["y"], v["z"]), unreal.Rotator(0, 0, -float(v.get("rot", 0.0))),
-                      label="Car_%03d_%s" % (i, kind), folder="Vehicles")
+            a = spawn(unreal.PWRVehicle, pos_v, rot_r, label=label, folder="Vehicles")
             a.body.set_static_mesh(body)
             a.set_editor_property("kind", kind)
             a.set_editor_property("mass_kg", float(info.get("mass", 1500)))
@@ -332,16 +330,45 @@ try:
                 a.set_editor_property("wheel_radius_cm", rr)
             except Exception:
                 pass
-            # every 4th parked car becomes an AI driver on the plant loop
-            if route_pts and i % 4 == 0:
-                a.set_editor_property("ai_path", route_pts)
-                a.set_editor_property("ai_speed", float(routes[0].get("v", 7.0)) * 100.0)
-                try:
-                    a.set_editor_property("ai_drive", True)
-                except Exception:
-                    a.b_ai_drive = True
-                n_ai += 1
-        log("vehicles", len(man.get("vehicles", [])), "AI", n_ai)
+            return a
+
+        # 1) Parked cars in parking lots ONLY (y < -175) — never AI, never blocking the access road!
+        n_parked = 0
+        road_specs = []
+        for i, v in enumerate(man.get("vehicles", [])):
+            kind = v.get("kind", "sedan")
+            color = v.get("color", "car_white")
+            if float(v["y"]) < -175.0:
+                if _setup_car(V(v["x"], v["y"], v["z"]), unreal.Rotator(0, 0, -float(v.get("rot", 0.0))),
+                              kind, color, "Car_%03d_%s" % (i, kind)):
+                    n_parked += 1
+            else:
+                road_specs.append((color, kind))
+
+        # 2) Dedicated AI drivers spawned cleanly ON PLANT_LOOP (evenly spaced, facing exact lane tangent!)
+        n_ai = 0
+        if route_pts and len(raw_route) >= 8:
+            num_ai = 4
+            for k in range(num_ai):
+                idx = (k * len(raw_route)) // num_ai
+                p0 = raw_route[idx]
+                p1 = raw_route[(idx + 1) % len(raw_route)]
+                # Blender -> UE: X stays X, Y is negated in V(), so tangent in UE is (dx, -dy)
+                dx = p1[0] - p0[0]
+                dy = -(p1[1] - p0[1])
+                yaw_deg = _m.degrees(_m.atan2(dy, dx))
+                color, kind = road_specs[k % len(road_specs)] if road_specs else ("car_white", "sedan")
+                a = _setup_car(V(p0[0], p0[1], p0[2]), unreal.Rotator(0, 0, yaw_deg),
+                               kind, color, "Car_AI_%02d_%s" % (k, kind))
+                if a:
+                    a.set_editor_property("ai_path", route_pts)
+                    a.set_editor_property("ai_speed", 950.0)
+                    try:
+                        a.set_editor_property("ai_drive", True)
+                    except Exception:
+                        a.b_ai_drive = True
+                    n_ai += 1
+        log("vehicles parked", n_parked, "AI", n_ai)
     except Exception:
         log("VEHICLE EXC", traceback.format_exc())
 
