@@ -5,6 +5,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $Repo = "CaedmonCrosby/pwr-plant-sim"
 $ReleaseTag = "standalone-latest"
 $BaseDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -12,21 +13,37 @@ $InstallDir = Join-Path $BaseDir "Windows"
 $VersionFile = Join-Path $BaseDir "version.json"
 $TempDir = Join-Path $BaseDir "_update_tmp"
 
+function Get-RemoteText {
+    param([string]$Url, [int]$TimeoutSec = 15)
+    $Resp = Invoke-WebRequest -UseBasicParsing -TimeoutSec $TimeoutSec -Uri $Url
+    $Text = if ($Resp.Content -is [byte[]]) {
+        [System.Text.Encoding]::UTF8.GetString($Resp.Content)
+    } else {
+        [string]$Resp.Content
+    }
+    return ($Text -replace '^\uFEFF', '')
+}
+
 Write-Host "==============================================" -ForegroundColor Cyan
 Write-Host "  PWR Plant Simulator (San Onofre) Launcher" -ForegroundColor Cyan
 Write-Host "==============================================" -ForegroundColor Cyan
 
 # Self-update this script from main (non-fatal if offline)
-try {
-    $RemoteScriptUrl = "https://raw.githubusercontent.com/$Repo/main/standalone/Update-PWRSim.ps1"
-    $RemoteScript = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 -Uri $RemoteScriptUrl).Content
-    $LocalScript = Get-Content -Raw -Path $MyInvocation.MyCommand.Path
-    if ($RemoteScript -and $RemoteScript.Trim() -ne $LocalScript.Trim() -and $RemoteScript -match "PWR Plant Simulator") {
-        Set-Content -Path $MyInvocation.MyCommand.Path -Value $RemoteScript -Encoding UTF8
-        Write-Host "[Updater] Updated launcher script to latest version." -ForegroundColor DarkGray
+if (-not $env:PWRSIM_REEXEC) {
+    try {
+        $RemoteScriptUrl = "https://raw.githubusercontent.com/$Repo/main/standalone/Update-PWRSim.ps1"
+        $RemoteScript = Get-RemoteText -Url $RemoteScriptUrl -TimeoutSec 10
+        $LocalScript = Get-Content -Raw -Path $MyInvocation.MyCommand.Path
+        if ($RemoteScript -and $RemoteScript.Trim() -ne $LocalScript.Trim() -and $RemoteScript -match "PWR Plant Simulator") {
+            [System.IO.File]::WriteAllText($MyInvocation.MyCommand.Path, $RemoteScript, (New-Object System.Text.UTF8Encoding($false)))
+            Write-Host "[Updater] Updated launcher script to latest version; restarting updater..." -ForegroundColor DarkGray
+            $env:PWRSIM_REEXEC = "1"
+            & $MyInvocation.MyCommand.Path @PSBoundParameters
+            exit $LASTEXITCODE
+        }
+    } catch {
+        # Offline or GitHub rate limit; continue gracefully
     }
-} catch {
-    # Offline or GitHub rate limit; continue gracefully
 }
 
 # Load local installed state
@@ -58,8 +75,11 @@ $Manifest = $null
 try {
     Write-Host "Checking GitHub for updates..." -ForegroundColor Yellow
     $ManifestUrl = "https://github.com/$Repo/releases/download/$ReleaseTag/standalone-manifest.json"
-    $ManifestJson = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -Uri $ManifestUrl).Content
+    $ManifestJson = Get-RemoteText -Url $ManifestUrl -TimeoutSec 15
     $Manifest = $ManifestJson | ConvertFrom-Json
+    if (-not $Manifest -or -not $Manifest.packages -or $Manifest.packages.Count -eq 0) {
+        throw "Manifest did not contain any packages."
+    }
 } catch {
     Write-Host "Could not reach GitHub release ($($_.Exception.Message))." -ForegroundColor DarkYellow
     if (Test-Path (Join-Path $InstallDir "PWRControlRoom.exe")) {
@@ -135,7 +155,8 @@ if ($Manifest) {
 
         $LocalState.commit = $Manifest.commit
         $LocalState.built_at = $Manifest.built_at
-        $LocalState | ConvertTo-Json -Depth 5 | Set-Content -Path $VersionFile -Encoding UTF8
+        $VersionJson = $LocalState | ConvertTo-Json -Depth 5
+        [System.IO.File]::WriteAllText($VersionFile, $VersionJson, (New-Object System.Text.UTF8Encoding($false)))
         Write-Host "`nUpdate complete!" -ForegroundColor Green
     }
 }

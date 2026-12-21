@@ -51,8 +51,9 @@ with zipfile.ZipFile(out_zip, 'w', compression=zipfile.ZIP_DEFLATED, compresslev
         if os.path.isfile(full):
             zf.write(full, item.replace('\\\\', '/'))
         elif os.path.isdir(full):
-            for dp, _, fns in os.walk(full):
-                for fn in fns:
+            for dp, dns, fns in os.walk(full):
+                dns.sort()
+                for fn in sorted(fns):
                     fp = os.path.join(dp, fn)
                     arc = os.path.relpath(fp, root).replace('\\\\', '/')
                     zf.write(fp, arc)
@@ -106,7 +107,8 @@ $ManifestObj = @{
     packages = $Packages
 }
 $ManifestPath = Join-Path $StageDir "standalone-manifest.json"
-$ManifestObj | ConvertTo-Json -Depth 6 | Set-Content -Path $ManifestPath -Encoding UTF8
+$ManifestJson = $ManifestObj | ConvertTo-Json -Depth 6
+[System.IO.File]::WriteAllText($ManifestPath, $ManifestJson, (New-Object System.Text.UTF8Encoding($false)))
 
 # Fetch GitHub token from git credential manager (exact ASCII LF bytes via Python)
 $CredOut = (& python -c "import subprocess; print(subprocess.check_output(['git','credential','fill'], input=b'protocol=https\nhost=github.com\n\n').decode())") -join "`n"
@@ -168,7 +170,9 @@ if (-not $Release) {
 # Check existing remote manifest so we skip re-uploading unchanged big zips (like Engine)!
 $OldHashes = @{}
 try {
-    $OldMan = Invoke-RestMethod -TimeoutSec 10 -Uri "https://github.com/$Owner/$Repo/releases/download/$Tag/standalone-manifest.json"
+    $OldResp = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 -Uri "https://github.com/$Owner/$Repo/releases/download/$Tag/standalone-manifest.json"
+    $OldText = if ($OldResp.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($OldResp.Content) } else { [string]$OldResp.Content }
+    $OldMan = ($OldText -replace '^\uFEFF', '') | ConvertFrom-Json
     foreach ($op in $OldMan.packages) { $OldHashes[$op.file] = $op.sha256.ToLower() }
 } catch {}
 
