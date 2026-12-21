@@ -817,41 +817,53 @@ void APWRVehicle::TickCarAction(float Dt)
 
 	if (ActionState == EPWRCarAction::Entering)
 	{
-		// Stage 1 (0.00 - 0.28s): Step right up to driver door handle, facing car
-		if (ActionTimer < 0.28f)
+		// Helper to progressively duck character mesh under roofline during seat entry
+		auto SetDuckProgress = [&](float Duck01)
 		{
-			const float T = FMath::SmoothStep(0.f, 0.28f, ActionTimer);
-			DriverPawn->SetActorRelativeLocation(FMath::Lerp(ActionStartRelLoc, DoorStand, T));
-			DriverPawn->SetActorRelativeRotation(FRotator(0.f, 90.f, 0.f)); // Face +Y (into driver door)
+			if (ACharacter* Ch = Cast<ACharacter>(DriverPawn))
+			{
+				if (USkeletalMeshComponent* M = Ch->GetMesh())
+				{
+					M->SetRelativeScale3D(FVector(1.f, 1.f, FMath::Lerp(1.f, 0.64f, Duck01)));
+					M->SetRelativeLocation(FVector(0.f, 0.f, FMath::Lerp(-90.f, -52.f, Duck01)));
+				}
+			}
+		};
+
+		// Stage 1 (0.00 - 0.40s): Natural walk-up to driver door handle with subtle stride bob
+		if (ActionTimer < 0.40f)
+		{
+			const float T = FMath::SmoothStep(0.f, 0.40f, ActionTimer);
+			const float Bob = FMath::Abs(FMath::Sin(ActionTimer * 14.f)) * 4.5f * (1.f - T);
+			FVector Rel = FMath::Lerp(ActionStartRelLoc, DoorStand, T);
+			Rel.Z += Bob;
+			DriverPawn->SetActorRelativeLocation(Rel);
+			DriverPawn->SetActorRelativeRotation(FRotator(0.f, 90.f, 0.f));
 		}
-		// Stage 2 (0.28 - 0.62s): If locked, VISIBLY SMASH THE DRIVER WINDOW WITH ELBOW!
-		else if (bLocked && ActionTimer < 0.62f)
+		// Stage 2 (0.40 - 0.72s): If locked, reach/break driver window cleanly
+		else if (bLocked && ActionTimer < 0.72f)
 		{
-			const float T = (ActionTimer - 0.28f) / 0.34f;
-			const float Lunge = FMath::Sin(T * PI) * 28.f;
-			DriverPawn->SetActorRelativeLocation(DoorStand + FVector(0.f, Lunge, 4.f));
-			DriverPawn->SetActorRelativeRotation(FRotator(Lunge * 0.4f, 90.f, 0.f));
+			const float T = (ActionTimer - 0.40f) / 0.32f;
+			const float Lunge = FMath::Sin(T * PI) * 20.f;
+			DriverPawn->SetActorRelativeLocation(DoorStand + FVector(0.f, Lunge, 2.f));
+			DriverPawn->SetActorRelativeRotation(FRotator(Lunge * 0.25f, 90.f, 0.f));
 			if (!bBrokeWindowThisAction && T >= 0.45f)
 			{
 				bBrokeWindowThisAction = true;
 				bLocked = false;
-				PlayProceduralOneShot(2, 1.f); // Glass shatter!
+				PlayProceduralOneShot(2, 1.f);
 				const FVector WinWorld = GetActorTransform().TransformPosition(FVector(SeatPos.X + 8.f, -HullHalfExtents.Y, 122.f));
 				SpawnDebrisChunks(WinWorld, -GetActorRightVector(), 12, true);
-				CamShakeMag = FMath::Max(CamShakeMag, 1.6f);
+				CamShakeMag = FMath::Max(CamShakeMag, 1.4f);
 				APWRNPC::BroadcastWorldEvent(GetWorld(), GetActorLocation(), 1600.f, 2, DriverPawn);
-				if (GEngine)
-				{
-					GEngine->AddOnScreenDebugMessage(-1, 2.5f, FColor(255, 210, 110), TEXT("*SMASH* Broke driver window!"));
-				}
 			}
 		}
 		else
 		{
-			const float ClimbStart = bBrokeWindowThisAction ? 0.62f : 0.28f;
-			const float LocalT = ActionTimer - ClimbStart;
+			const float OpenStart = bBrokeWindowThisAction ? 0.72f : 0.40f;
+			const float LocalT = ActionTimer - OpenStart;
 
-			// Open driver door!
+			// Stage 3a (0.00 - 0.30s): Pull handle & WAIT for hinged door to swing open before stepping in!
 			if (!bOpenedDoorThisAction)
 			{
 				bOpenedDoorThisAction = true;
@@ -862,25 +874,36 @@ void APWRVehicle::TickCarAction(float Dt)
 				}
 			}
 
-			// Stage 3 (0.00 - 0.36s after open): Climb smoothly into driver seat
-			if (LocalT < 0.36f)
+			if (LocalT < 0.28f)
 			{
-				const float A = FMath::SmoothStep(0.f, 0.36f, LocalT);
-				DriverPawn->SetActorRelativeLocation(FMath::Lerp(DoorStand, SeatPos, A));
-				DriverPawn->SetActorRelativeRotation(FRotator(0.f, FMath::Lerp(90.f, 0.f, A), 0.f));
+				// Step back slightly so door clears the body naturally as it swings open
+				const float StepBack = FMath::Sin((LocalT / 0.28f) * PI) * 16.f;
+				DriverPawn->SetActorRelativeLocation(DoorStand + FVector(-8.f, -StepBack, 0.f));
+				DriverPawn->SetActorRelativeRotation(FRotator(0.f, 82.f, 0.f));
+			}
+			// Stage 3b (0.28 - 0.76s): Duck head progressively under roof frame & pivot smoothly onto driver seat
+			else if (LocalT < 0.76f)
+			{
+				const float A = FMath::SmoothStep(0.28f, 0.76f, LocalT);
+				FVector MidSeat = FMath::Lerp(DoorStand, SeatPos, A);
+				MidSeat.Z -= FMath::Sin(A * PI) * 12.f; // natural head duck under doorframe
+				DriverPawn->SetActorRelativeLocation(MidSeat);
+				DriverPawn->SetActorRelativeRotation(FRotator(0.f, FMath::Lerp(82.f, 0.f, A), 0.f));
+				SetDuckProgress(A);
 			}
 			else
 			{
-				// Stage 4: Seated! Slam door shut & crank starter motor!
+				// Stage 4: Seated! Close door & crank starter motor
 				SeatDriverVisibly(DriverPawn);
 				if (!bDoorDetached)
 				{
 					DoorTargetDeg = 0.f;
-					PlayProceduralOneShot(4, 1.f); // Heavy door slam!
+					PlayProceduralOneShot(4, 1.f);
 				}
 				StartEngineAudio(true);
+				if (UWorld* W = GetWorld()) LastPlayerDriveTime = W->GetTimeSeconds();
 				ActionState = EPWRCarAction::None;
-				CamIdleTimer = 1.6f; // Auto-swing camera behind car
+				CamIdleTimer = 1.6f;
 			}
 		}
 		return;
@@ -888,16 +911,19 @@ void APWRVehicle::TickCarAction(float Dt)
 
 	if (ActionState == EPWRCarAction::Hijacking)
 	{
-		// Startled driver brakes hard during hijack
-		Velocity *= FMath::Max(0.f, 1.f - 3.2f * Dt);
+		// Startled driver brakes smoothly to a halt
+		Velocity *= FMath::Max(0.f, 1.f - 4.5f * Dt);
 
-		// Stage 1 (0.00 - 0.30s): Sprint up alongside moving car & yank driver door wide open!
-		if (ActionTimer < 0.30f)
+		// Stage 1 (0.00 - 0.36s): Approach door & swing it wide open
+		if (ActionTimer < 0.36f)
 		{
-			const float T = FMath::SmoothStep(0.f, 0.30f, ActionTimer);
-			DriverPawn->SetActorRelativeLocation(FMath::Lerp(ActionStartRelLoc, DoorStand, T));
+			const float T = FMath::SmoothStep(0.f, 0.36f, ActionTimer);
+			const float Bob = FMath::Abs(FMath::Sin(ActionTimer * 14.f)) * 4.f * (1.f - T);
+			FVector Rel = FMath::Lerp(ActionStartRelLoc, DoorStand, T);
+			Rel.Z += Bob;
+			DriverPawn->SetActorRelativeLocation(Rel);
 			DriverPawn->SetActorRelativeRotation(FRotator(0.f, 90.f, 0.f));
-			if (!bOpenedDoorThisAction && ActionTimer >= 0.18f)
+			if (!bOpenedDoorThisAction && ActionTimer >= 0.16f)
 			{
 				bOpenedDoorThisAction = true;
 				if (bLocked)
@@ -914,10 +940,10 @@ void APWRVehicle::TickCarAction(float Dt)
 				}
 			}
 		}
-		// Stage 2 (0.30 - 0.96s): VISIBLY REACH IN & RIP THE NPC DRIVER OUT THROUGH THE OPEN DOOR!
-		else if (ActionTimer < 0.96f)
+		// Stage 2 (0.36 - 1.02s): Reach in & pull driver out cleanly at grounded pavement height (no mid-air spinning!)
+		else if (ActionTimer < 1.02f)
 		{
-			const float T = (ActionTimer - 0.30f) / 0.66f;
+			const float T = (ActionTimer - 0.36f) / 0.66f;
 			if (!bPulledVictimThisAction)
 			{
 				bPulledVictimThisAction = true;
@@ -926,46 +952,53 @@ void APWRVehicle::TickCarAction(float Dt)
 					HijackVictim->BeginHijackPullOut();
 					VictimSeatWorld = HijackVictim->GetActorLocation();
 				}
-				PlayProceduralOneShot(7, 1.f); // Grab/punch shove sound!
-				CamShakeMag = FMath::Max(CamShakeMag, 2.2f);
+				PlayProceduralOneShot(7, 1.f);
+				CamShakeMag = FMath::Max(CamShakeMag, 1.5f);
 			}
-			// Player leans in to grab, then yanks back & throws sideways!
-			const float Reach = FMath::Sin(T * PI) * 38.f;
-			DriverPawn->SetActorRelativeLocation(DoorStand + FVector(-14.f * T, Reach - 12.f * T, 0.f));
-			DriverPawn->SetActorRelativeRotation(FRotator(0.f, FMath::Lerp(90.f, 145.f, T), 0.f));
+			const float Reach = FMath::Sin(T * PI) * 24.f;
+			DriverPawn->SetActorRelativeLocation(DoorStand + FVector(-10.f * T, Reach - 18.f * T, 0.f));
+			DriverPawn->SetActorRelativeRotation(FRotator(0.f, FMath::Lerp(90.f, 125.f, T), 0.f));
 
-			// Physically pull the NPC driver out of the seat, through the doorway, and fling them outward!
 			if (HijackVictim)
 			{
 				const FVector LocalPullStart = SeatPos;
-				const FVector LocalPullMid = FVector(SeatPos.X + 4.f, -HullHalfExtents.Y - 35.f, 108.f);
-				const FVector LocalPullEnd = FVector(SeatPos.X - 35.f, -HullHalfExtents.Y - 125.f, 112.f);
+				const FVector LocalPullMid = FVector(SeatPos.X - 6.f, -HullHalfExtents.Y - 48.f, 92.f);
+				const FVector LocalPullEnd = FVector(SeatPos.X - 42.f, -HullHalfExtents.Y - 120.f, 92.f);
 				const FVector LocalPos = (T < 0.45f)
 					? FMath::Lerp(LocalPullStart, LocalPullMid, T / 0.45f)
 					: FMath::Lerp(LocalPullMid, LocalPullEnd, (T - 0.45f) / 0.55f);
 				const FVector WPos = GetActorTransform().TransformPosition(LocalPos);
-				const FRotator WRot = GetActorRotation() + FRotator(T * 28.f, T * -140.f, T * -35.f);
+				const FRotator WRot(0.f, GetActorRotation().Yaw - 90.f * T, 0.f);
 				HijackVictim->SetActorLocationAndRotation(WPos, WRot, false, nullptr, ETeleportType::TeleportPhysics);
 			}
 		}
-		// Stage 3 (0.96 - 1.38s): Release NPC into asphalt ragdoll & climb into driver seat!
-		else if (ActionTimer < 1.38f)
+		// Stage 3 (1.02 - 1.54s): Release driver onto pavement & duck smoothly into the seat
+		else if (ActionTimer < 1.54f)
 		{
 			if (!bThrewVictimThisAction)
 			{
 				bThrewVictimThisAction = true;
 				if (HijackVictim)
 				{
-					const FVector ThrowDir = (-GetActorRightVector() * 0.88f - GetActorForwardVector() * 0.35f).GetSafeNormal();
-					HijackVictim->FinishHijackThrow(ThrowDir * 440.f + FVector(0, 0, 155.f) + Velocity * 0.3f, DriverPawn);
+					const FVector ThrowDir = (-GetActorRightVector() * 0.85f - GetActorForwardVector() * 0.35f).GetSafeNormal();
+					HijackVictim->FinishHijackThrow(ThrowDir * 290.f + FVector(0, 0, 85.f), DriverPawn);
 					HijackVictim = nullptr;
 				}
-				PlayProceduralOneShot(6, 0.9f); // Asphalt body impact thud!
-				CamShakeMag = FMath::Max(CamShakeMag, 1.8f);
+				PlayProceduralOneShot(6, 0.7f);
 			}
-			const float A = FMath::SmoothStep(0.96f, 1.38f, ActionTimer);
-			DriverPawn->SetActorRelativeLocation(FMath::Lerp(DoorStand, SeatPos, A));
+			const float A = FMath::SmoothStep(1.02f, 1.54f, ActionTimer);
+			FVector MidSeat = FMath::Lerp(DoorStand, SeatPos, A);
+			MidSeat.Z -= FMath::Sin(A * PI) * 12.f;
+			DriverPawn->SetActorRelativeLocation(MidSeat);
 			DriverPawn->SetActorRelativeRotation(FRotator(0.f, FMath::Lerp(90.f, 0.f, A), 0.f));
+			if (ACharacter* Ch = Cast<ACharacter>(DriverPawn))
+			{
+				if (USkeletalMeshComponent* M = Ch->GetMesh())
+				{
+					M->SetRelativeScale3D(FVector(1.f, 1.f, FMath::Lerp(1.f, 0.64f, A)));
+					M->SetRelativeLocation(FVector(0.f, 0.f, FMath::Lerp(-90.f, -52.f, A)));
+				}
+			}
 		}
 		else
 		{
@@ -1225,6 +1258,13 @@ void APWRVehicle::Tick(float Dt)
 bool APWRVehicle::IsPlayerDriven() const
 {
 	return Cast<APWRCharacter>(DriverPawn) != nullptr;
+}
+
+bool APWRVehicle::WasRecentlyPlayerDriven() const
+{
+	if (IsPlayerDriven()) return true;
+	const UWorld* W = GetWorld();
+	return W && (W->GetTimeSeconds() - LastPlayerDriveTime) < 8.f;
 }
 
 bool APWRVehicle::ExtinguishFire(float Dt)
@@ -1861,16 +1901,15 @@ void APWRVehicle::ResolveWorldCollisions(float SubDt)
 			const FVector Vt = Velocity - Vn;
 			Velocity = Vt * (bHardWall ? 0.74f : 0.95f) - Vn * Restitution;
 
-			if (bHardWall && Closing > 240.f)
+			if (bHardWall && Closing > 240.f && WasRecentlyPlayerDriven())
 			{
-				// Dramatic 3D off-center spin-out & rollover torque!
+				// Dramatic 3D off-center spin-out & rollover torque (only for player-driven cars; AI cars never self-destruct off-screen!)
 				const FVector LocalHit = XF.InverseTransformPosition(Hit.ImpactPoint);
 				const FVector LocalN = XF.InverseTransformVectorNoScale(N);
 				const FVector Torque = FVector::CrossProduct(LocalHit * 0.01f, LocalN * (Closing * 0.0042f));
 				AngularVel.Z += FMath::Clamp(Torque.Z, -5.0f, 5.0f);
 				AngularVel.X += FMath::Clamp(Torque.X * 0.65f, -4.0f, 4.0f);
 				AngularVel.Y += FMath::Clamp(Torque.Y * 0.55f, -3.5f, 3.5f);
-				// High-speed barrier clip pops the car upward for cinematic flips/rollovers!
 				if (Closing > 1500.f && FMath::Abs(LocalHit.Y) > HullHalfExtents.Y * 0.45f)
 				{
 					Velocity.Z += FMath::Clamp(Closing * 0.18f, 150.f, 480.f);
@@ -1878,6 +1917,11 @@ void APWRVehicle::ResolveWorldCollisions(float SubDt)
 				}
 
 				ApplyCrashDamage(Hit.ImpactPoint, N, Closing);
+			}
+			else if (bHardWall && !WasRecentlyPlayerDriven())
+			{
+				// AI/unoccupied car gently deflects off curbs/walls without crashing or catching fire
+				Velocity *= 0.35f;
 			}
 			else if (Closing > 110.f && N.Z < 0.5f && FMath::FRand() < 0.40f)
 			{
@@ -1944,13 +1988,22 @@ void APWRVehicle::ResolveVehicleCollisions(float SubDt)
 					Other->AngularVel.X += FMath::Sign(LocalB.Y + 0.1f) * FMath::Clamp(Closing * 0.0018f, 1.5f, 4.5f);
 				}
 
-				if (Other->bAIDrive && Closing > 300.f) Other->bAIDrive = false;
-				if (bAIDrive && Closing > 300.f) bAIDrive = false;
-
-				if (Closing > 180.f)
+				// AI-to-AI bumps NEVER cause off-screen pileups, fire, or wrecks; only player-involved collisions do!
+				const bool bPlayerInvolved = WasRecentlyPlayerDriven() || Other->WasRecentlyPlayerDriven();
+				if (bPlayerInvolved)
 				{
-					ApplyCrashDamage(HitPt, -N, Closing);
-					Other->ApplyCrashDamage(HitPt, N, Closing);
+					if (Other->bAIDrive && Closing > 300.f) Other->bAIDrive = false;
+					if (bAIDrive && Closing > 300.f) bAIDrive = false;
+					if (Closing > 180.f)
+					{
+						ApplyCrashDamage(HitPt, -N, Closing);
+						Other->ApplyCrashDamage(HitPt, N, Closing);
+					}
+				}
+				else
+				{
+					Velocity *= 0.45f;
+					Other->Velocity *= 0.45f;
 				}
 			}
 		}
@@ -2028,58 +2081,35 @@ void APWRVehicle::ApplyPedestrianHit(AActor* Other, const FVector& ImpactVel, co
 		Impulse = ImpactVel * 0.55f + Side * 180.f + FVector(0, 0, 175.f);
 		RagDur = 4.5f;
 	}
-	else if (Spd < 2100.f) // 19 - 47 mph: launch off the bumper/hood (body stays intact, only a light scuff)
+	else if (Spd < 2100.f) // 19 - 47 mph: launch pedestrian (ZERO damage to car!)
 	{
 		Impulse = ImpactVel * 0.62f + Side * 160.f + FVector(0, 0, 340.f);
 		RagDur = 6.0f;
-		DeformBodyAt(FVector(HullHalfExtents.X * 0.9f, FMath::FRandRange(-30.f, 30.f), 40.f), FVector(-0.7f, 0.f, -0.2f), 0.06f);
 	}
-	else // 47 - 150+ mph: over-the-roof ragdoll launch (light bodywork only, no glass blowout on a person)
+	else // 47 - 150+ mph: over-the-roof launch (ZERO damage to car!)
 	{
 		Impulse = ImpactVel * 0.72f + Side * 240.f + FVector(0, 0, FMath::Clamp(Spd * 0.24f, 420.f, 780.f));
 		RagDur = 7.5f;
-		DeformBodyAt(FVector(HullHalfExtents.X * 0.9f, 0.f, 50.f), FVector(-0.8f, 0.f, -0.3f), 0.10f);
 	}
 
 	PlayProceduralOneShot(6, FMath::Clamp(Spd / 1200.f, 0.35f, 1.0f));
-	CamShakeMag = FMath::Max(CamShakeMag, FMath::Clamp(Spd / 900.f, 0.5f, 3.2f));
-	Velocity *= FMath::Lerp(0.95f, 0.86f, FMath::Clamp(Spd / 1800.f, 0.f, 1.f));
+	CamShakeMag = FMath::Max(CamShakeMag, FMath::Clamp(Spd / 1200.f, 0.3f, 1.8f));
+	Velocity *= FMath::Lerp(0.98f, 0.94f, FMath::Clamp(Spd / 1800.f, 0.f, 1.f));
 
 	if (APWRCharacter* PC = Cast<APWRCharacter>(Other))
 	{
-		if (bJustShove)
-		{
-			PC->LaunchCharacter(Impulse, true, false);
-		}
-		else
-		{
-			PC->PWRRagdoll(Impulse, RagDur);
-			if (GEngine)
-			{
-				GEngine->AddOnScreenDebugMessage(-1, 3.5f, FColor(255, 70, 50), TEXT("YOU GOT RUN OVER!"));
-			}
-		}
-		// Startled AI driver slams on brakes after hitting the player!
+		PC->ReceiveVehicleHit(Spd, Impulse, RagDur, bJustShove);
+		// Startled AI driver slams on brakes after hitting the player
 		if (bAIDrive || bTrafficPromoted)
 		{
-			Velocity *= 0.4f;
-			bAIDrive = false;
-			bTrafficPromoted = false;
+			Velocity *= 0.25f;
 		}
 		return;
 	}
 
 	if (APWRNPC* N = Cast<APWRNPC>(Other))
 	{
-		if (bJustShove)
-		{
-			N->ReceiveMeleeHit(DriverPawn ? Cast<AActor>(DriverPawn) : Cast<AActor>(this), Impulse, 8.f);
-		}
-		else
-		{
-			N->PWRRagdoll(Impulse, RagDur);
-			APWRNPC::BroadcastWorldEvent(GetWorld(), ContactPt, 3000.f, 2, DriverPawn ? Cast<AActor>(DriverPawn) : Cast<AActor>(this));
-		}
+		N->ReceiveVehicleHit(DriverPawn ? Cast<AActor>(DriverPawn) : Cast<AActor>(this), Impulse, Spd);
 	}
 }
 

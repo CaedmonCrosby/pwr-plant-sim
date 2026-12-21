@@ -3,6 +3,7 @@
 #include "PWRCharacter.h"
 #include "PWRVehicle.h"
 #include "PWRTraffic.h"
+#include "PWRSecurityPortal.h"
 #include "AIController.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
@@ -80,11 +81,12 @@ APWRNPC::APWRNPC()
 
 	Tag = CreateDefaultSubobject<UTextRenderComponent>(TEXT("Tag"));
 	Tag->SetupAttachment(RootComponent);
-	Tag->SetRelativeLocation(FVector(0, 0, 125.f));
+	Tag->SetRelativeLocation(FVector(0, 0, 118.f));
 	Tag->SetHorizontalAlignment(EHTA_Center);
-	Tag->SetWorldSize(10.f);
+	Tag->SetWorldSize(7.5f);
 	Tag->SetTextRenderColor(FColor(235, 240, 255));
 	Tag->SetCastShadow(false);
+	Tag->SetVisibility(false);
 
 	Hat = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Hat"));
 	Hat->SetupAttachment(GetMesh());
@@ -314,6 +316,20 @@ void APWRNPC::BeginPlay()
 		StopIdx = 0;
 		bDwelling = false;
 	}
+	// Assign realistic carried/equipped items per role (actually scanned when passing through SAF portals!)
+	switch (JobRole)
+	{
+	case EPWRRole::ControlRoomOperator:
+	case EPWRRole::ShiftSupervisor:     CarriedItems = EPWRItem::Badge | EPWRItem::Keycard; break;
+	case EPWRRole::SecurityOfficer:     CarriedItems = EPWRItem::Badge | EPWRItem::Radio; break;
+	case EPWRRole::Maintenance:         CarriedItems = EPWRItem::Badge | EPWRItem::Wrench; break;
+	case EPWRRole::HealthPhysicist:     CarriedItems = EPWRItem::Badge | EPWRItem::Geiger; break;
+	case EPWRRole::Firefighter:         CarriedItems = EPWRItem::Badge | EPWRItem::Radio; break;
+	case EPWRRole::FieldOperator:
+	case EPWRRole::Engineer:
+	case EPWRRole::Chemist:             CarriedItems = EPWRItem::Badge; break;
+	case EPWRRole::Visitor:             CarriedItems = (LineSalt % 3 == 0) ? EPWRItem::Radio : EPWRItem::None; break;
+	}
 	SetupRoleProp();
 	UpdateTag();
 }
@@ -449,22 +465,32 @@ FString APWRNPC::GetSpeech() const
 
 void APWRNPC::SayLine(const FString& Text, const FColor& Col, float Dur)
 {
+	APawn* PP = UGameplayStatics::GetPlayerPawn(this, 0);
+	const float Dist = PP ? FVector::Dist(PP->GetActorLocation(), GetActorLocation()) : 99999.f;
+	if (Dist > 1400.f) return; // Never spam speech from NPCs out of earshot!
 	if (GEngine)
 	{
 		GEngine->AddOnScreenDebugMessage(-1, Dur, Col, FString::Printf(TEXT("%s: \"%s\""), *PersonName, *Text));
 	}
+	PWRSpeakVoiceAsync(Text, bFemale, Dist, (GetTypeHash(PersonName) % 3) - 1);
 }
 
 FString APWRNPC::TalkToPlayer(AActor* Player)
 {
 	if (bRagdoll || State == EPWRNPCState::SeatedDriver) return FString();
+	auto SpeakReturn = [&](const FString& RawLine) -> FString
+	{
+		const float Dist = Player ? FVector::Dist(Player->GetActorLocation(), GetActorLocation()) : 200.f;
+		PWRSpeakVoiceAsync(RawLine, bFemale, Dist, (GetTypeHash(PersonName) % 3) - 1);
+		return FString::Printf(TEXT("%s: \"%s\""), *PersonName, *RawLine);
+	};
 	if (State == EPWRNPCState::Hostile)
 	{
-		return FString::Printf(TEXT("%s: \"Too late to talk now, pal!\""), *PersonName);
+		return SpeakReturn(TEXT("Too late to talk now — step back!"));
 	}
 	if (State == EPWRNPCState::Fleeing)
 	{
-		return FString::Printf(TEXT("%s: \"GET AWAY FROM ME!!\""), *PersonName);
+		return SpeakReturn(TEXT("Please, stay away from me!"));
 	}
 	State = EPWRNPCState::Talking;
 	StateTimer = 5.5f;
@@ -478,28 +504,35 @@ FString APWRNPC::TalkToPlayer(AActor* Player)
 		State = EPWRNPCState::Hostile;
 		StateTimer = 25.f;
 		UpdateTag();
-		return FString::Printf(TEXT("%s: \"HOLD IT! You match the dispatch description — HANDS UP!\""), *PersonName);
+		return SpeakReturn(TEXT("Hold it! You match the dispatch description — hands up!"));
 	}
 	if (Annoyance > 0)
 	{
 		Annoyance = FMath::Max(0, Annoyance - 1);
-		return FString::Printf(TEXT("%s: \"Alright, alright… just watch the attitude next time.\""), *PersonName);
+		return SpeakReturn(TEXT("Alright, alright... just keep it professional next time."));
 	}
 	if (GreetCount >= 3)
 	{
 		static const TCHAR* FollowUps[] = {
-			TEXT("You still hanging around? I got work to do."),
-			TEXT("Look, nice chatting, but my supervisor's watching."),
-			TEXT("Don't you have somewhere to be?"),
+			TEXT("You still hanging around? I have work to do."),
+			TEXT("Look, nice chatting, but my supervisor is watching."),
+			TEXT("Do you have somewhere you need to be?"),
 		};
-		return FString::Printf(TEXT("%s: \"%s\""), *PersonName, FollowUps[(GreetCount) % 3]);
+		return SpeakReturn(FollowUps[(GreetCount) % 3]);
 	}
-	return GetSpeech();
+	const TArray<FString>& L = LinesFor(JobRole);
+	return SpeakReturn(L[(LineSalt++) % L.Num()]);
 }
 
 FString APWRNPC::AntagonizeByPlayer(AActor* Player)
 {
 	if (bRagdoll || State == EPWRNPCState::SeatedDriver) return FString();
+	auto SpeakReturn = [&](const FString& RawLine) -> FString
+	{
+		const float Dist = Player ? FVector::Dist(Player->GetActorLocation(), GetActorLocation()) : 200.f;
+		PWRSpeakVoiceAsync(RawLine, bFemale, Dist, (GetTypeHash(PersonName) % 3) - 1);
+		return FString::Printf(TEXT("%s: \"%s\""), *PersonName, *RawLine);
+	};
 	FocusTarget = Player;
 	++Annoyance;
 	GetCharacterMovement()->StopMovementImmediately();
@@ -510,12 +543,12 @@ FString APWRNPC::AntagonizeByPlayer(AActor* Player)
 		StateTimer = 6.5f;
 		UpdateTag();
 		static const TCHAR* Warn[] = {
-			TEXT("Excuse me?! What's your problem, pal?"),
+			TEXT("Excuse me? What is your problem?"),
 			TEXT("Hey — back off before I call Security."),
 			TEXT("Whoa, easy! Don't talk to me like that."),
 			TEXT("You looking for trouble on a nuclear site? Keep walking."),
 		};
-		return FString::Printf(TEXT("%s: \"%s\""), *PersonName, Warn[FMath::RandHelper(4)]);
+		return SpeakReturn(Warn[FMath::RandHelper(4)]);
 	}
 
 	// Escalation! Brave/Security fight back; timid civilians panic and run!
@@ -527,14 +560,14 @@ FString APWRNPC::AntagonizeByPlayer(AActor* Player)
 		if (JobRole == EPWRRole::SecurityOfficer)
 		{
 			AddSecurityAlert(1);
-			return FString::Printf(TEXT("%s: \"Dispatch, belligerent individual at my 20 — engaging!\""), *PersonName);
+			return SpeakReturn(TEXT("Dispatch, belligerent individual at my location — engaging!"));
 		}
 		static const TCHAR* FightLines[] = {
-			TEXT("Alright, that's IT! Come here!"),
-			TEXT("You asked for it, buddy!"),
-			TEXT("I'm gonna knock your teeth out!"),
+			TEXT("Alright, that's enough! Step up!"),
+			TEXT("You asked for it!"),
+			TEXT("I'm not putting up with this!"),
 		};
-		return FString::Printf(TEXT("%s: \"%s\""), *PersonName, FightLines[FMath::RandHelper(3)]);
+		return SpeakReturn(FightLines[FMath::RandHelper(3)]);
 	}
 	else
 	{
@@ -543,11 +576,11 @@ FString APWRNPC::AntagonizeByPlayer(AActor* Player)
 		DangerOrigin = Player ? Player->GetActorLocation() : GetActorLocation();
 		UpdateTag();
 		static const TCHAR* Scared[] = {
-			TEXT("Whoa—crazy guy! Leave me alone!!"),
-			TEXT("SECURITY!! This guy's losing his mind!"),
-			TEXT("Nope, I'm out of here!"),
+			TEXT("Whoa — leave me alone!"),
+			TEXT("Security! This person is causing a disturbance!"),
+			TEXT("I'm getting out of here!"),
 		};
-		return FString::Printf(TEXT("%s: \"%s\""), *PersonName, Scared[FMath::RandHelper(3)]);
+		return SpeakReturn(Scared[FMath::RandHelper(3)]);
 	}
 }
 
@@ -622,12 +655,60 @@ void APWRNPC::BeginHijackPullOut()
 	if (Tag) Tag->SetVisibility(true);
 	State = EPWRNPCState::Annoyed;
 	static const TCHAR* Yells[] = {
-		TEXT("HEY!! WHAT THE HELL?! GET OFF ME!!"),
-		TEXT("WHOA—MY CAR!! LET GO!!"),
-		TEXT("STOP!! HELP—CARJACKER!!"),
-		TEXT("ARE YOU INSANE?! GET OUT OF MY CAR!!"),
+		TEXT("Hey! What are you doing?! Get off me!"),
+		TEXT("Whoa — my car! Let go!"),
+		TEXT("Stop! Help — someone is taking my car!"),
+		TEXT("Hey! Get out of my car!"),
 	};
 	SayLine(Yells[FMath::RandHelper(4)], FColor(255, 95, 70), 4.5f);
+}
+
+void APWRNPC::ReceiveVehicleHit(AActor* Vehicle, const FVector& Impulse, float ImpactSpeedCms)
+{
+	if (State == EPWRNPCState::SeatedDriver) return;
+	// Speed-proportional real pedestrian injury! (Car takes zero damage; person takes real impact injury)
+	const float Mph = ImpactSpeedCms * 0.0223694f;
+	const float Dmg = FMath::Clamp(Mph * 2.8f, 12.f, 100.f);
+	Health = FMath::Max(0.f, Health - Dmg);
+	const bool bPlayerAttacker = IsPlayerCrimeSource(Vehicle);
+	if (bPlayerAttacker) PendingGrudge = Vehicle;
+
+	const float RagDur = (Health <= 1.f) ? 14.f : FMath::Clamp(3.5f + Mph * 0.14f, 3.5f, 10.f);
+	PWRRagdoll(Impulse, RagDur);
+
+	if (Health <= 1.f)
+	{
+		SayLine(TEXT("Ugh... need medical assistance!"), FColor(255, 70, 60), 4.f);
+	}
+	else
+	{
+		SayLine(TEXT("Oof! Watch where you're driving!"), FColor(255, 160, 75), 3.5f);
+	}
+	if (bPlayerAttacker)
+	{
+		BroadcastWorldEvent(GetWorld(), GetActorLocation(), 2400.f, 2, Vehicle);
+	}
+}
+
+void APWRNPC::OnSecurityPortalAlarm(AActor* Subject, const FVector& PortalLoc, bool bProhibited, const FString& DetectedItems)
+{
+	if (bRagdoll || State == EPWRNPCState::SeatedDriver) return;
+	FocusTarget = Subject;
+	DangerOrigin = PortalLoc;
+	if (bProhibited)
+	{
+		State = EPWRNPCState::Hostile;
+		StateTimer = 18.f;
+		if (IsPlayerCrimeSource(Subject)) AddSecurityAlert(1);
+		SayLine(FString::Printf(TEXT("Stop right there! Portal alarm triggered for %s! Step back from the checkpoint!"), *DetectedItems), FColor(255, 70, 55), 5.f);
+	}
+	else
+	{
+		State = EPWRNPCState::Talking;
+		StateTimer = 6.5f;
+		SayLine(FString::Printf(TEXT("Hold on — you tripped the metal detector with %s. Please unequip metal items before passing through."), *DetectedItems), FColor(255, 200, 75), 5.f);
+	}
+	UpdateTag();
 }
 
 void APWRNPC::FinishHijackThrow(const FVector& Impulse, AActor* Hijacker)
@@ -670,8 +751,8 @@ void APWRNPC::OnWorldEvent(const FVector& Origin, int32 EventType, AActor* Sourc
 		{
 			BarkCooldown = 6.f;
 			static const TCHAR* Boom[] = {
-				TEXT("HOLY SHIT!! RUN!!"),
-				TEXT("IT'S GONNA BLOW!! GET BACK!!"),
+				TEXT("WATCH OUT!! RUN!!"),
+				TEXT("STAND BACK!! IT'S GOING TO BLOW!!"),
 				TEXT("FIRE!! EVACUATE THE ROAD!!"),
 			};
 			SayLine(Boom[FMath::RandHelper(3)], FColor(255, 130, 50), 3.8f);
@@ -716,9 +797,9 @@ void APWRNPC::OnWorldEvent(const FVector& Origin, int32 EventType, AActor* Sourc
 			{
 				BarkCooldown = 7.f;
 				static const TCHAR* Gawk[] = {
-					TEXT("Holy crap! Did you see that crash?!"),
-					TEXT("Somebody call medical — that looked brutal!"),
-					TEXT("Whoa… that car is completely mangled!"),
+					TEXT("Whoa! Did you see that crash?!"),
+					TEXT("Somebody call medical — that looked rough!"),
+					TEXT("Whoa... that car is completely wrecked!"),
 				};
 				SayLine(Gawk[FMath::RandHelper(3)], FColor(240, 230, 180), 3.6f);
 			}
@@ -815,7 +896,8 @@ void APWRNPC::UpdateTag()
 	else if (State == EPWRNPCState::Fleeing) Col = FColor(255, 200, 80);
 	else if (State == EPWRNPCState::Annoyed) Col = FColor(255, 160, 75);
 	Tag->SetTextRenderColor(Col);
-	Tag->SetText(FText::FromString(FString::Printf(TEXT("%s\n%s\n%s"), *PersonName, *GetRoleTitle(), *GetActivity())));
+	// Compact Name + Role ONLY (no giant "Heading to: ..." clutter!)
+	Tag->SetText(FText::FromString(FString::Printf(TEXT("%s\n%s"), *PersonName, *GetRoleTitle())));
 }
 
 void APWRNPC::PWRRagdoll(FVector Impulse, float DurationSec)
@@ -952,14 +1034,24 @@ void APWRNPC::Tick(float Dt)
 		if (CameraFlash) CameraFlash->SetIntensity(FlashTimer > 0.f ? 26000.f * (FlashTimer / 0.14f) : 0.f);
 	}
 
-	// Billboard overhead tag toward player camera (only show when close so world looks clean)
+	// Billboard compact nametag ONLY when player is within 5.5 m AND has unobstructed line-of-sight (never through walls/ceilings!)
 	if (APlayerCameraManager* CM = UGameplayStatics::GetPlayerCameraManager(this, 0))
 	{
-		const float CamDist = FVector::Dist(CM->GetCameraLocation(), GetActorLocation());
-		Tag->SetVisibility(CamDist < 1600.f);
-		if (CamDist < 1600.f)
+		const FVector CamLoc = CM->GetCameraLocation();
+		const FVector TagLoc = Tag->GetComponentLocation();
+		const float CamDist = FVector::Dist(CamLoc, GetActorLocation());
+		bool bShowTag = false;
+		if (CamDist < 550.f)
 		{
-			FVector ToCam = CM->GetCameraLocation() - Tag->GetComponentLocation();
+			FHitResult LOS;
+			FCollisionQueryParams Q(SCENE_QUERY_STAT(PWRNPCTagLOS), false, this);
+			if (APawn* PP = UGameplayStatics::GetPlayerPawn(this, 0)) Q.AddIgnoredActor(PP);
+			bShowTag = !GetWorld()->LineTraceSingleByChannel(LOS, CamLoc, TagLoc, ECC_WorldStatic, Q);
+		}
+		Tag->SetVisibility(bShowTag);
+		if (bShowTag)
+		{
+			FVector ToCam = CamLoc - TagLoc;
 			ToCam.Z = 0.f;
 			if (!ToCam.IsNearlyZero()) Tag->SetWorldRotation(ToCam.Rotation());
 		}

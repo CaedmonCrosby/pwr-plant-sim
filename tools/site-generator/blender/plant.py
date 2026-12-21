@@ -176,15 +176,17 @@ def build_control(mb, cx, cy, rng):
         ops.append(O('N', -22 + k * 7.5, 1.5, 1.2, sill=11.5, glass=True, mull=1))
     holes = [(5.5, (-sx / 2 + 1.5 + 3.4, -1.2, -sx / 2 + 1.5 + 8.6, 1.2)), (11.0, (-sx / 2 + 1.5 + 3.4, -1.2, -sx / 2 + 1.5 + 8.6, 1.2))]
     shell(mb, cx, cy, sx, sy, z0, H, 0.7, 'concrete', 0.0, ops=ops, floors=holes, parapet=1.0)
-    # exterior building ID
-    sign(mb, "CONTROL BUILDING", cx - sx / 2 - 0.05, cy, z0 + 4.2, 14.0, 1.1, 180.0, bg='steel_dark', fg='paint_white')
-    sign(mb, "UNITS 2 & 3", cx - sx / 2 - 0.05, cy, z0 + 3.0, 8.0, 0.7, 180.0, bg='steel_dark', fg='paint_yellow')
+    # exterior building ID + clear wayfinding to Level 2 Main Control Room
+    sign(mb, "CONTROL BUILDING", cx - sx / 2 - 0.05, cy, z0 + 4.6, 15.0, 1.15, 180.0, bg='steel_dark', fg='paint_white', border='paint_yellow')
+    sign(mb, "MAIN CONTROL ROOM  (LEVEL 2)", cx - sx / 2 - 0.05, cy, z0 + 3.3, 13.0, 0.72, 180.0, bg='paint_black', fg='paint_yellow')
+    sign(mb, "CONTROL BUILDING  —  MAIN CONTROL ROOM (LEVEL 2)", cx - 8.0, y0 - 0.06, z0 + 4.2, 18.0, 0.95, -90.0, bg='paint_black', fg='paint_yellow', border='paint_white')
     xs = x0 + 1.5
     for zr in (0.0, 5.5):
         straight_stairs(mb, xs, cy, z0 + zr, z0 + zr + 5.5, 2.0, 0.0)
-    # lobby plaque + corridor stripe
+    # lobby plaque + corridor stripe + clear stairwell wayfinding signs
     box2(mb, x0 + 1.0, cy - 2.0, x0 + 14.0, cy + 2.0, z0, z0 + 0.04, 'tile_floor')
-    sign(mb, "LOBBY / ACCESS", x0 + 8.0, cy - 2.0, z0 + 2.4, 5.0, 0.45, -90.0, bg='paint_black', fg='paint_white')
+    sign(mb, "STAIRS TO MAIN CONTROL ROOM (LEVEL 2) ->", x0 + 8.0, cy - 2.0, z0 + 2.6, 7.6, 0.52, -90.0, bg='paint_black', fg='paint_yellow', border='paint_white')
+    sign(mb, "LEVEL 1  —  UPSTAIRS TO MAIN CONTROL ROOM ->", x0 + 12.0, cy - 2.0, z0 + 8.0, 7.6, 0.46, -90.0, bg='paint_black', fg='paint_yellow')
     # level 0: lobby / switchgear / battery
     fill_room(mb, 'elec', x0 + 1.0, y0 + 1.0, cx - 2.0, cy - 3.5, z0, 5.5, rng)
     room_label(mb, "480V SWITCHGEAR", cx - 2.2, (y0 + 1.0 + cy - 3.5) / 2, z0 + 2.0, 0.0, "LEVEL 0")

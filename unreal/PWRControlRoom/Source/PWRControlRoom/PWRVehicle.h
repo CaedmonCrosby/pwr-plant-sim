@@ -185,6 +185,7 @@ public:
 	void BindToTrafficLane(APWRTraffic* InTraffic, int32 InPathIdx, float InS, float InDesiredSpeedCms);
 	/** True only when the human player is the one driving (used so AI/traffic collisions never count as crimes). */
 	bool IsPlayerDriven() const;
+	bool WasRecentlyPlayerDriven() const;
 	/** Called by Fire Brigade NPCs spraying a burning vehicle; returns true once fire is extinguished. */
 	bool ExtinguishFire(float Dt);
 	/** Squash a standing mannequin into a seated occupant (or restore it) so it never pokes through the roof. */
@@ -302,6 +303,7 @@ protected:
 	float UpsideDownTimer = 0.f;
 	float CamShakeMag = 0.f;
 	float CamIdleTimer = 0.f;
+	float LastPlayerDriveTime = -100.f;
 	float CamPullback = 0.f;
 	int32 CamMode = 0; // 0=close chase, 1=far chase, 2=driver hood
 

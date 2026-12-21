@@ -82,6 +82,8 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "PWR") EPWRNPCState State = EPWRNPCState::Routine;
 	UPROPERTY(BlueprintReadOnly, Category = "PWR") float Health = 100.f;
 	UPROPERTY(BlueprintReadOnly, Category = "PWR") bool bBrave = false;
+	/** Bitmask of EPWRItem flags carried/equipped by this NPC (scanned by SAF portals!). */
+	uint32 CarriedItems = 0;
 
 	UFUNCTION(BlueprintPure, Category = "PWR") FString GetSpeech() const;
 	UFUNCTION(BlueprintPure, Category = "PWR") FString GetRoleTitle() const;
@@ -95,6 +97,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PWR") FString AntagonizeByPlayer(AActor* Player);
 	/** [F] / LMB Melee strike or shove against NPC. */
 	UFUNCTION(BlueprintCallable, Category = "PWR") void ReceiveMeleeHit(AActor* Attacker, const FVector& Impulse, float Damage = 28.f);
+	/** Real speed-proportional vehicle impact damage to pedestrian (car takes zero damage!). */
+	void ReceiveVehicleHit(AActor* Vehicle, const FVector& Impulse, float ImpactSpeedCms);
+	/** React when a SAF walk-through portal detector alarms on Subject. */
+	void OnSecurityPortalAlarm(AActor* Subject, const FVector& PortalLoc, bool bProhibited, const FString& DetectedItems);
 	/** Put NPC into full physics ragdoll (car hit, hijack throw, knockout). */
 	UFUNCTION(BlueprintCallable, Category = "PWR") void PWRRagdoll(FVector Impulse, float DurationSec = 6.f);
 

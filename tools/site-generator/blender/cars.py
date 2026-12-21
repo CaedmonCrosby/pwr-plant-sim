@@ -313,10 +313,10 @@ def car_body(color, kind, detail=True, open_driver_door=True):
 
     def section(s):
         belt, hw, bot = fbelt(s), fhw(s), fbot(s)
-        # Round off the front & rear corners smoothly in plan view
+        # Smooth automotive plan-view taper at nose & tail so cars never look boxy/rectangular
         end_d = min(s, L - s)
-        end_round = _sm(end_d / 0.22)
-        hw_eff = hw * (0.78 + 0.22 * end_round)
+        end_round = _sm(end_d / 0.58)
+        hw_eff = hw * (0.64 + 0.36 * end_round)
 
         zs = bot + 0.03
         flare = 0.0
@@ -324,43 +324,48 @@ def car_body(color, kind, detail=True, open_driver_door=True):
             d = abs(s - ax)
             if d < Ra:
                 zs = max(zs, wz + math.sqrt(Ra * Ra - d * d))
-                flare = max(flare, 0.028 * math.sqrt(max(0.0, 1.0 - (d / Ra) ** 2)))
-            elif d < Ra + 0.14:
-                flare = max(flare, 0.014 * (1.0 - (d - Ra) / 0.14))
+                flare = max(flare, 0.038 * math.sqrt(max(0.0, 1.0 - (d / Ra) ** 2)))
+            elif d < Ra + 0.16:
+                flare = max(flare, 0.018 * (1.0 - (d - Ra) / 0.16))
 
         k = max(0.0, fcab(s) - belt) if cab0 <= s <= cab1 else 0.0
         c = _sm(k / 0.10)
-        hgb = hw_eff * 0.90
-        tumble = 0.18 * min(1.0, k / 0.35) * (hw_eff / 0.93)
-        hgt = hgb - tumble
+        hgb = hw_eff * 0.89
+        # Sleeker greenhouse tumblehome + gentle front/rear roof taper
+        cab_mid = 0.5 * (cab0 + cab1)
+        cab_half = max(0.4, 0.5 * (cab1 - cab0))
+        cab_taper = 1.0 - 0.08 * min(1.0, ((s - cab_mid) / cab_half) ** 2)
+        tumble = 0.24 * min(1.0, k / 0.35) * (hw_eff / 0.93)
+        hgt = (hgb - tumble) * cab_taper
 
-        # Hood center power-dome bulge on front hood
-        hood_bulge = 0.028 * _sm((s - cab1) / 0.35) * _sm((L - 0.18 - s) / 0.35) if s > cab1 else 0.0
+        # Sculpted hood power-dome bulge & gentle nose drop
+        hood_bulge = 0.034 * _sm((s - cab1) / 0.35) * _sm((L - 0.22 - s) / 0.35) if s > cab1 else 0.0
+        nose_drop = -0.045 * (1.0 - _sm((L - s) / 0.45)) if s > L * 0.7 else 0.0
+        belt_s = belt + nose_drop
 
         nc = [
-            (hw_eff * 0.88, belt + 0.010),
-            (hw_eff * 0.66, belt + 0.030 + hood_bulge * 0.4),
-            (hw_eff * 0.34, belt + 0.044 + hood_bulge),
-            (0.0, belt + 0.050 + hood_bulge),
+            (hw_eff * 0.86, belt_s + 0.010),
+            (hw_eff * 0.64, belt_s + 0.032 + hood_bulge * 0.4),
+            (hw_eff * 0.32, belt_s + 0.048 + hood_bulge),
+            (0.0, belt_s + 0.056 + hood_bulge),
         ]
         cc = [
-            (hgb, belt + 0.014),
-            (hgt, belt + 0.94 * k + 0.014),
-            (hgt * 0.52, belt + k + 0.026),
-            (0.0, belt + k + 0.038),
+            (hgb, belt_s + 0.014),
+            (hgt, belt_s + 0.92 * k + 0.014),
+            (hgt * 0.50, belt_s + k + 0.032),
+            (0.0, belt_s + k + 0.046),
         ]
         top = [(nc[i][0] + (cc[i][0] - nc[i][0]) * c, nc[i][1] + (cc[i][1] - nc[i][1]) * c) for i in range(4)]
 
-        # Sculpted 12-point half cross-section: flat belly -> rocker skirt -> lower body ->
-        # sharp character shoulder crease -> upper door -> beltline -> greenhouse -> crowned roof
+        # Sculpted 12-point half cross-section with athletic fender flare & shoulder crease
         pts = [
             (0.0, bot),
-            (hw_eff * 0.84, zs),
-            (hw_eff * 0.96 + flare * 0.5, zs + 0.06),
-            (hw_eff * 0.995 + flare, zs + (belt - zs) * 0.32),
-            (hw_eff * 1.012 + flare * 0.6, zs + (belt - zs) * 0.65),   # body character line
-            (hw_eff * 0.975, belt - 0.06),
-            (hw_eff * 0.935, belt),
+            (hw_eff * 0.82, zs),
+            (hw_eff * 0.95 + flare * 0.6, zs + 0.06),
+            (hw_eff * 0.995 + flare, zs + (belt_s - zs) * 0.34),
+            (hw_eff * 1.018 + flare * 0.7, zs + (belt_s - zs) * 0.66),
+            (hw_eff * 0.970, belt_s - 0.06),
+            (hw_eff * 0.925, belt_s),
         ] + top
         if bed and bed[0] <= s <= bed[1]:
             wall = 0.13

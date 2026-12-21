@@ -50,6 +50,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PWR") void PWRRagdoll(FVector Impulse, float DurationSec = 6.f);
 	/** Called when a hostile NPC / Security Officer punches the player. */
 	void ReceiveNPCMeleeHit(AActor* Attacker, const FVector& Impulse);
+	/** Called when a vehicle strikes the player (real speed-proportional health damage!). */
+	void ReceiveVehicleHit(float ImpactSpeedCms, const FVector& Impulse, float RagdollDur, bool bShoveOnly);
+
+	/** Bitmask of EPWRItem flags currently carried/equipped by player (toggle with keys 1-6). */
+	uint32 GetEquippedItemMask() const { return EquippedItemMask; }
+	void ToggleItem(uint32 ItemBit);
+	float GetPlayerHealth() const { return PlayerHealth; }
 
 	// ---- console commands (open with ` in -game)
 	/** Teleport using Blender plant coordinates in metres (x east, y north, z up). */
@@ -106,8 +113,13 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UCameraComponent> Cam;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> Hat;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> Hair;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> HandProp;
 
 	void ApplyPlayerLook();
+	void UpdateHandPropVisual();
+	uint32 EquippedItemMask = 0;
+	float PlayerHealth = 100.f;
+	float HealthRegenDelay = 0.f;
 
 	UPROPERTY() TObjectPtr<UInputMappingContext> IMC;
 	UPROPERTY() TObjectPtr<UInputAction> IA_Move;

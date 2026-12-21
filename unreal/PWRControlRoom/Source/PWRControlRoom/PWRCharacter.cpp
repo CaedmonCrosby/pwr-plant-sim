@@ -4,6 +4,7 @@
 #include "PWRVehicle.h"
 #include "PWRTraffic.h"
 #include "PWRWeather.h"
+#include "PWRSecurityPortal.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -165,8 +166,106 @@ void APWRCharacter::BeginPlay()
 	Super::BeginPlay();
 	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
 	GetCharacterMovement()->JumpZVelocity = JumpVelocity;
+	EquippedItemMask = EPWRItem::Badge | EPWRItem::Wrench; // Start with Badge + metallic Wrench (testable at SAF!)
+	PlayerHealth = 100.f;
 	ApplyPlayerLook();
+	UpdateHandPropVisual();
 	SetFirstPerson(false);
+	APWRSecurityPortal::EnsureSAFPortalsSpawned(GetWorld());
+}
+
+void APWRCharacter::ToggleItem(uint32 ItemBit)
+{
+	const bool bHad = (EquippedItemMask & ItemBit) != 0;
+	if (bHad) EquippedItemMask &= ~ItemBit;
+	else EquippedItemMask |= ItemBit;
+	UpdateHandPropVisual();
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 2.5f, bHad ? FColor(190, 200, 215) : FColor(90, 235, 145),
+			FString::Printf(TEXT("%s: %s"), bHad ? TEXT("Unequipped") : TEXT("Equipped"), *PWRItemLabel(ItemBit)));
+	}
+}
+
+void APWRCharacter::UpdateHandPropVisual()
+{
+	if (!HandProp)
+	{
+		HandProp = NewObject<UStaticMeshComponent>(this, TEXT("HandProp"));
+		HandProp->RegisterComponent();
+		HandProp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		HandProp->SetCastShadow(false);
+	}
+	USkeletalMeshComponent* M = GetMesh();
+	if (!M) return;
+	if (M->DoesSocketExist(TEXT("hand_r")))
+	{
+		HandProp->AttachToComponent(M, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("hand_r"));
+	}
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UStaticMesh* Cyl = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	auto LoadMat = [](const TCHAR* Name) -> UMaterialInterface* {
+		return LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("/Game/PWRSite/Materials/MI_%s.MI_%s"), Name, Name));
+	};
+
+	if (EquippedItemMask & EPWRItem::Contraband)
+	{
+		HandProp->SetStaticMesh(Cube);
+		HandProp->SetRelativeLocation(FVector(10.f, 3.f, 0.f));
+		HandProp->SetRelativeScale3D(FVector(0.14f, 0.08f, 0.10f));
+		if (UMaterialInterface* Mat = LoadMat(TEXT("mcr_led_red"))) HandProp->SetMaterial(0, Mat);
+		HandProp->SetVisibility(true);
+	}
+	else if (EquippedItemMask & EPWRItem::Wrench)
+	{
+		HandProp->SetStaticMesh(Cyl);
+		HandProp->SetRelativeLocation(FVector(14.f, 3.f, 0.f));
+		HandProp->SetRelativeRotation(FRotator(0.f, 0.f, 90.f));
+		HandProp->SetRelativeScale3D(FVector(0.03f, 0.03f, 0.34f));
+		if (UMaterialInterface* Mat = LoadMat(TEXT("steel"))) HandProp->SetMaterial(0, Mat);
+		HandProp->SetVisibility(true);
+	}
+	else if (EquippedItemMask & EPWRItem::Geiger)
+	{
+		HandProp->SetStaticMesh(Cube);
+		HandProp->SetRelativeLocation(FVector(12.f, 3.f, 0.f));
+		HandProp->SetRelativeScale3D(FVector(0.14f, 0.09f, 0.08f));
+		if (UMaterialInterface* Mat = LoadMat(TEXT("paint_yellow"))) HandProp->SetMaterial(0, Mat);
+		HandProp->SetVisibility(true);
+	}
+	else if (EquippedItemMask & EPWRItem::Radio)
+	{
+		HandProp->SetStaticMesh(Cube);
+		HandProp->SetRelativeLocation(FVector(8.f, 2.f, 0.f));
+		HandProp->SetRelativeScale3D(FVector(0.06f, 0.04f, 0.16f));
+		if (UMaterialInterface* Mat = LoadMat(TEXT("paint_black"))) HandProp->SetMaterial(0, Mat);
+		HandProp->SetVisibility(true);
+	}
+	else
+	{
+		HandProp->SetVisibility(false);
+	}
+}
+
+void APWRCharacter::ReceiveVehicleHit(float ImpactSpeedCms, const FVector& Impulse, float RagdollDur, bool bShoveOnly)
+{
+	const float Mph = ImpactSpeedCms * 0.0223694f;
+	const float Dmg = FMath::Clamp(Mph * 2.4f, 8.f, 85.f);
+	PlayerHealth = FMath::Max(5.f, PlayerHealth - Dmg);
+	HealthRegenDelay = 8.f;
+	if (bShoveOnly)
+	{
+		LaunchCharacter(Impulse, true, false);
+	}
+	else
+	{
+		PWRRagdoll(Impulse, RagdollDur);
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 3.5f, FColor(255, 70, 50),
+				FString::Printf(TEXT("STRUCK BY VEHICLE (-%d HP)!"), FMath::RoundToInt(Dmg)));
+		}
+	}
 }
 
 void APWRCharacter::BuildInput()
@@ -834,6 +933,19 @@ void APWRCharacter::Tick(float Dt)
 	Super::Tick(Dt);
 	MantleCooldown = FMath::Max(0.f, MantleCooldown - Dt);
 	MeleeCooldown = FMath::Max(0.f, MeleeCooldown - Dt);
+	if (HealthRegenDelay > 0.f) HealthRegenDelay -= Dt;
+	else if (PlayerHealth < 100.f) PlayerHealth = FMath::Min(100.f, PlayerHealth + 6.f * Dt);
+
+	// Keys 1-6: toggle carried/equipped items (Badge, Wrench, Radio, Geiger, MCR Keycard, Contraband)
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		if (PC->WasInputKeyJustPressed(EKeys::One))   ToggleItem(EPWRItem::Badge);
+		if (PC->WasInputKeyJustPressed(EKeys::Two))   ToggleItem(EPWRItem::Wrench);
+		if (PC->WasInputKeyJustPressed(EKeys::Three)) ToggleItem(EPWRItem::Radio);
+		if (PC->WasInputKeyJustPressed(EKeys::Four))  ToggleItem(EPWRItem::Geiger);
+		if (PC->WasInputKeyJustPressed(EKeys::Five))  ToggleItem(EPWRItem::Keycard);
+		if (PC->WasInputKeyJustPressed(EKeys::Six))   ToggleItem(EPWRItem::Contraband);
+	}
 	if (bRagdoll)
 	{
 		RagdollLeft -= Dt;

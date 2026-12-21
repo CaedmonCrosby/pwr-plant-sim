@@ -125,28 +125,77 @@ def warehouse(mb, cx, cy, sx, sy, rng, rot=0.0, H=10.0, rack=True, vehicles=Fals
     mb.merge(loc, cx, cy, 0, rot)
 
 
+def _fire_engine(mb, x, cy, z):
+    """Detailed 3D pumper fire engine (sloped cab, grille, headlights, lightbar, roll-up bays, ladder, 6 wheels)."""
+    # Chassis frame + chrome front & rear bumpers
+    box(mb, x, cy - 0.5, z + 0.48, 2.25, 8.6, 0.32, 'steel_dark')
+    box(mb, x, cy - 4.92, z + 0.46, 2.48, 0.30, 0.36, 'car_chrome')
+    box(mb, x, cy + 3.92, z + 0.46, 2.42, 0.24, 0.32, 'car_chrome')
+    # Forward crew cab (y = -4.75 .. -1.95)
+    box(mb, x, cy - 3.35, z + 0.78, 2.44, 2.80, 1.05, 'car_red')
+    box(mb, x, cy - 3.20, z + 1.83, 2.38, 2.45, 0.88, 'car_red')
+    # Windshield + side cab windows + A-pillars
+    box(mb, x, cy - 4.44, z + 1.90, 2.16, 0.08, 0.72, 'car_glass')
+    for sgn in (-1.0, 1.0):
+        box(mb, x + sgn * 1.19, cy - 3.20, z + 1.90, 0.06, 2.05, 0.68, 'car_glass')
+        box(mb, x + sgn * 1.24, cy - 3.35, z + 0.48, 0.16, 2.50, 0.08, 'car_chrome')  # running board
+        box(mb, x + sgn * 1.32, cy - 4.25, z + 2.15, 0.14, 0.08, 0.34, 'steel_dark')  # side mirror
+    # Chrome front radiator grille + twin LED headlights + red/white emergency roof lightbar
+    box(mb, x, cy - 4.78, z + 0.92, 1.35, 0.08, 0.76, 'car_chrome')
+    for g in range(5):
+        box(mb, x, cy - 4.82, z + 1.00 + g * 0.14, 1.22, 0.04, 0.05, 'paint_black')
+    for sgn in (-1.0, 1.0):
+        box(mb, x + sgn * 0.92, cy - 4.78, z + 1.05, 0.34, 0.08, 0.20, 'car_headlight')
+        box(mb, x + sgn * 0.92, cy - 4.78, z + 1.32, 0.28, 0.08, 0.10, 'car_amber')
+    # Emergency roof lightbar
+    box(mb, x, cy - 3.85, z + 2.71, 1.75, 0.28, 0.14, 'car_chrome')
+    for sgn in (-0.65, 0.0, 0.65):
+        box(mb, x + sgn, cy - 3.85, z + 2.73, 0.44, 0.24, 0.14, 'car_taillight' if sgn != 0.0 else 'car_headlight')
+    # Rear pump & equipment body (y = -1.80 .. +3.80) + aluminum roll-up bay doors
+    box(mb, x, cy + 1.00, z + 0.78, 2.42, 5.55, 1.65, 'car_red')
+    for sgn in (-1.0, 1.0):
+        for by in (-0.85, 1.00, 2.65):
+            box(mb, x + sgn * 1.22, cy + by, z + 0.92, 0.05, 1.45, 1.32, 'steel_galv')
+    # Aluminum extension ladder rack on roof + rear hose bed & taillights
+    for sgn in (-0.28, 0.28):
+        box(mb, x + 0.65 + sgn, cy + 1.0, z + 2.48, 0.06, 5.2, 0.12, 'steel_galv')
+    for r in range(12):
+        box(mb, x + 0.65, cy - 1.3 + r * 0.42, z + 2.52, 0.56, 0.04, 0.04, 'steel_galv')
+    box(mb, x - 0.35, cy + 1.2, z + 2.44, 1.15, 4.4, 0.22, 'cloth_khaki')  # folded hose bed
+    for sgn in (-1.0, 1.0):
+        box(mb, x + sgn * 0.95, cy + 3.80, z + 1.05, 0.24, 0.08, 0.42, 'car_taillight')
+    # 6 properly oriented wheels (front axle + dual rear axles) with rubber tires & chrome rims
+    for ay in (-3.65, 1.65, 2.95):
+        for sgn in (-1.0, 1.0):
+            wx = x + sgn * 1.12
+            # Wheel cylinder along X axis via tube
+            tube(mb, [(wx - 0.18, cy + ay, z + 0.52), (wx + 0.18, cy + ay, z + 0.52)], 0.52, 16, 'rubber')
+            tube(mb, [(wx - 0.19, cy + ay, z + 0.52), (wx + 0.19, cy + ay, z + 0.52)], 0.28, 12, 'car_chrome')
+
+
 def fire_station(mb, cx, cy, rng):
     ops = [O('S', -6, 4.0, 4.0), O('S', 0, 4.0, 4.0), O('S', 6, 4.0, 4.0), O('N', 0, 2.0, 2.4)]
     for k in range(4):
         ops.append(O('N', -10 + k * 6, 2.0, 1.4, sill=1.2, glass=True, mull=1))
-    shell(mb, cx, cy, 30.0, 16.0, Z, 6.5, 0.35, 'brick', 0.0, ops=ops, parapet=0.6)
+    shell(mb, cx, cy, 30.0, 16.0, Z, 6.5, 0.35, 'brick', 0.0, ops=ops, parapet=0.6, floor_mat='concrete_worn')
+    # Clean interior painted steel-deck ceiling (fixes brick ceiling!) + recessed LED strips
+    box2(mb, cx - 14.6, cy - 7.6, cx + 14.6, cy + 7.6, Z + 6.10, Z + 6.22, 'plaster_white', bottom=True)
     for k in range(3):
-        # fire engine
-        x = cx - 6 + k * 6
-        box(mb, x, cy - 1.0, Z, 2.5, 9.0, 1.4, 'paint_red')
-        box(mb, x, cy - 3.5, Z + 1.4, 2.4, 2.4, 1.1, 'paint_red')
-        box(mb, x, cy + 1.0, Z + 1.4, 2.4, 5.0, 1.0, 'paint_red')
-        box(mb, x, cy - 4.6, Z + 1.7, 2.0, 0.05, 0.8, 'glass')
-        for sgn in (-1, 1):
-            for yy in (-4.5, 2.5):
-                cyl(mb, x + sgn * 1.2, cy + yy, Z + 0.0, 0.55, 0.3, 12, 'rubber')
-    ceiling_lights(mb, cx - 13, cy - 6, cx + 13, cy + 6, Z + 6.4, 4, 2, i=2500.0, r=1000.0, every=3)
+        bx = cx - 6.0 + k * 6.0
+        box(mb, bx, cy, Z + 6.04, 0.5, 10.0, 0.06, 'lamp')
+        light(bx, cy, Z + 5.4, 1800.0, 1200.0, (1.0, 0.97, 0.92))
+        # Yellow safety bay boundary lines on floor
+        for sg in (-2.2, 2.2):
+            box(mb, bx + sg, cy - 0.5, Z + 0.02, 0.12, 11.0, 0.01, 'paint_yellow')
+        _fire_engine(mb, bx, cy, Z)
     box(mb, cx - 14.6, cy, Z + 6.5, 0.8, 16.0, 0.5, 'steel')  # roof edge
+    sign(mb, "SITE FIRE STATION", cx, cy - 8.05, Z + 5.2, 9.0, 0.72, -90.0, bg='paint_red', fg='paint_white', border='paint_white')
     # hose tower
     box(mb, cx + 17.0, cy + 5.0, Z, 3.0, 3.0, 14.0, 'brick')
 
 
 def guard_tower(mb, x, y, rot=0.0):
+    """Elevated security guard tower with proper grounded steel switchback stair tower (zero floating stairs)."""
     for dx, dy in ((-1.2, -1.2), (1.2, -1.2), (1.2, 1.2), (-1.2, 1.2)):
         box(mb, x + dx, y + dy, Z, 0.35, 0.35, 8.0, 'concrete')
     box(mb, x, y, Z + 8.0, 4.2, 4.2, 0.35, 'concrete')
@@ -158,30 +207,90 @@ def guard_tower(mb, x, y, rot=0.0):
     box(mb, x + 1.2, y, Z + 11.2, 0.3, 1.8, 0.5, 'steel_dark')
     for sdx, sdy in ((1.5, 0), (-1.5, 0), (0, 1.5), (0, -1.5)):
         box(mb, x + sdx, y + sdy, Z + 11.2, 0.2, 0.2, 0.7, 'steel_dark')
-    stairs(mb, x - 2.4, y - 1.0, Z, Z + 8.0, 1.0, math.pi / 2, 'steel', solid=False)
-    light(x, y, Z + 12.5, 2500.0, 1000.0)
+
+    # Proper grounded switchback steel stair tower flush against the West doorway (x - 2.1)!
+    tx0, tx1 = x - 4.3, x - 2.05
+    ty0, ty1 = y - 2.2, y + 2.6
+    # 4 vertical steel support posts grounded at Z
+    for px in (tx0, tx1):
+        for py in (ty0, ty1):
+            box(mb, px, py, Z, 0.14, 0.14, 8.05, 'steel_dark')
+    # Top catwalk landing at Z + 8.0 connecting flush to West tower doorway (x - 1.9, y)
+    box2(mb, tx0 - 0.05, ty0, x - 1.90, y + 0.6, Z + 7.90, Z + 8.05, 'steel_dark')
+    # Top landing safety yellow handrails
+    for (ax, ay, bx, by) in ((tx0, ty0, tx0, y + 0.6), (tx0, ty0, x - 1.9, ty0), (tx0, y + 0.6, tx0 + 1.1, y + 0.6)):
+        strut(mb, (ax, ay, Z + 9.05), (bx, by, Z + 9.05), 0.04, 'paint_yellow')
+        strut(mb, (ax, ay, Z + 8.55), (bx, by, Z + 8.55), 0.03, 'paint_yellow')
+    # Mid-landing at Z + 4.0 on the north end (y + 1.4 .. y + 2.6)
+    box2(mb, tx0 - 0.05, y + 1.4, tx1 + 0.05, ty1 + 0.05, Z + 3.92, Z + 4.05, 'steel_dark')
+    for (ax, ay, bx, by) in ((tx0, ty1, tx1, ty1), (tx0, y + 1.4, tx0, ty1), (tx1, y + 1.4, tx1, ty1)):
+        strut(mb, (ax, ay, Z + 5.05), (bx, by, Z + 5.05), 0.04, 'paint_yellow')
+    # Lower flight: ground (x - 3.7, y - 2.2, Z) -> mid-landing (x - 3.7, y + 1.4, Z + 4.0)
+    n_steps = 16
+    for i in range(n_steps):
+        t = (i + 0.5) / n_steps
+        sy_s = (y - 2.2) + t * 3.6
+        sz_s = Z + t * 4.0
+        box(mb, tx0 + 0.58, sy_s, sz_s - 0.06, 0.96, 0.24, 0.06, 'steel')
+    for ox in (tx0 + 0.08, tx0 + 1.08):
+        strut(mb, (ox, y - 2.2, Z + 1.0), (ox, y + 1.4, Z + 5.0), 0.04, 'paint_yellow')
+        strut(mb, (ox, y - 2.2, Z), (ox, y + 1.4, Z + 4.0), 0.06, 'steel_dark')
+    # Upper flight: mid-landing (x - 2.6, y + 1.4, Z + 4.0) -> top landing (x - 2.6, y - 1.4, Z + 8.0)
+    for i in range(n_steps):
+        t = (i + 0.5) / n_steps
+        sy_s = (y + 1.4) - t * 2.8
+        sz_s = Z + 4.0 + t * 4.0
+        box(mb, tx1 - 0.56, sy_s, sz_s - 0.06, 0.96, 0.24, 0.06, 'steel')
+    for ox in (tx1 - 1.06, tx1 - 0.06):
+        strut(mb, (ox, y + 1.4, Z + 5.0), (ox, y - 1.4, Z + 9.0), 0.04, 'paint_yellow')
+        strut(mb, (ox, y + 1.4, Z + 4.0), (ox, y - 1.4, Z + 8.0), 0.06, 'steel_dark')
+    light(x, y, Z + 12.5, 2200.0, 1000.0)
 
 
 def saf(mb, cx, cy, rng):
-    """Security Access Facility: portal monitors, x-ray belts, turnstiles, BRE."""
+    """Modern Nuclear Security Access Facility: clean ceiling/lighting, X-ray conveyors, reactive metal-detector portals, turnstiles & glass security desk."""
     sx, sy = 32.0, 14.0
     ops = [O('W', 0, 8.0, 3.2), O('E', 0, 8.0, 3.2), O('S', -8, 3.0, 2.6, glass='glass_blue', mull=1), O('S', 8, 3.0, 2.6, glass='glass_blue', mull=1)]
     for k in range(5):
         ops.append(O('N', -12 + k * 6, 3.0, 1.8, sill=1.0, glass='glass_blue', mull=1))
     shell(mb, cx, cy, sx, sy, Z, 5.0, 0.35, 'concrete', 0.0, ops=ops, parapet=0.6, floor_mat='tile_floor')
+    # Clean dropped acoustic ceiling + recessed LED troffers + 3 evenly spaced non-glitching lights!
+    box2(mb, cx - 15.6, cy - 6.6, cx + 15.6, cy + 6.6, Z + 4.50, Z + 4.62, 'mcr_ceil_tile', bottom=True)
+    for lx in (cx - 9.0, cx, cx + 9.0):
+        for ly in (cy - 3.2, cy + 3.2):
+            box(mb, lx, ly, Z + 4.44, 1.8, 0.6, 0.05, 'mcr_bench_dark')
+            box(mb, lx, ly, Z + 4.42, 1.65, 0.48, 0.02, 'lamp')
+        light(lx, cy, Z + 3.95, 1350.0, 1100.0, (1.0, 0.97, 0.93))
+    # Yellow floor queue lane markers leading into screening arches
     for k in range(4):
         yy = cy - 4.5 + k * 3.0
-        box(mb, cx - 1.0, yy, Z, 4.5, 0.9, 1.0, 'steel')                 # x-ray belt
-        box(mb, cx - 1.0, yy, Z + 1.0, 1.4, 1.1, 1.0, 'steel_paint_blue')    # tunnel
-        box(mb, cx + 5.0, yy, Z, 0.15, 1.0, 2.2, 'steel')                # portal monitor
-        box(mb, cx + 6.2, yy, Z, 0.15, 1.0, 2.2, 'steel')
-        box(mb, cx + 5.6, yy, Z + 2.2, 1.3, 1.0, 0.15, 'steel')
-        box(mb, cx + 8.5, yy, Z, 0.9, 0.9, 1.0, 'steel_dark')            # turnstile
+        box(mb, cx + 2.0, yy, Z + 0.01, 5.5, 0.08, 0.01, 'paint_yellow')
+        # Detailed X-ray baggage scanner conveyor (belt, stainless side rails, dark lead-curtain tunnel, operator console)
+        box(mb, cx - 1.5, yy + 0.95, Z, 3.8, 0.85, 0.78, 'steel_galv')
+        box(mb, cx - 1.5, yy + 0.95, Z + 0.78, 3.7, 0.72, 0.05, 'paint_black')  # rubber conveyor belt
+        box(mb, cx - 1.5, yy + 0.95, Z + 0.83, 1.35, 0.96, 0.92, 'mcr_bench_dark')  # x-ray tunnel housing
+        box(mb, cx - 1.5, yy + 0.95, Z + 1.75, 1.38, 0.98, 0.06, 'mcr_trim_alum')
+        box(mb, cx - 1.5, yy + 0.40, Z + 0.88, 0.42, 0.14, 0.34, 'mcr_crt_cyan')    # x-ray monitor
+        # Walk-through Metal Detector / Portal Monitor Arch (aligned with APWRSecurityPortal in C++!)
+        box(mb, cx + 4.8, yy - 0.56, Z, 0.62, 0.14, 2.28, 'mcr_bench_dark')   # left sensor pillar
+        box(mb, cx + 4.8, yy + 0.56, Z, 0.62, 0.14, 2.28, 'mcr_bench_dark')   # right sensor pillar
+        box(mb, cx + 4.8, yy, Z + 2.24, 0.68, 1.28, 0.24, 'mcr_trim_alum')    # overhead detector header
+        box(mb, cx + 4.8, yy, Z + 2.48, 0.22, 0.46, 0.12, 'mcr_led_green')    # top status indicator housing
+        # Stainless steel 3-arm security turnstile
+        box(mb, cx + 8.5, yy + 0.45, Z, 0.95, 0.36, 0.96, 'steel_galv')
+        box(mb, cx + 8.5, yy + 0.45, Z + 0.96, 0.98, 0.40, 0.04, 'mcr_bench_dark')
         for q in range(3):
-            strut(mb, (cx + 8.5, yy, Z + 0.9), (cx + 8.5 + math.cos(q * 2.09) * 0.7, yy + math.sin(q * 2.09) * 0.7, Z + 1.0), 0.06, 'steel')
-    box(mb, cx - 10.0, cy + 4.0, Z, 6.0, 2.0, 1.1, 'wood')
-    box(mb, cx - 10.0, cy + 4.0, Z + 1.1, 0.4, 2.0, 1.3, 'glass')
-    ceiling_lights(mb, cx - 14, cy - 5, cx + 14, cy + 5, Z + 4.9, 5, 2, i=2400.0, r=900.0, every=3)
+            strut(mb, (cx + 8.5, yy + 0.25, Z + 0.82), (cx + 8.5 + math.cos(q * 2.09) * 0.55, yy - 0.30, Z + 0.82 + math.sin(q * 2.09) * 0.28), 0.035, 'car_chrome')
+    # Clean Security Reception & Badge Desk (walnut top, dark steel base, glass partition, dual monitors)
+    box(mb, cx - 10.5, cy + 4.2, Z, 5.2, 1.4, 0.98, 'mcr_bench_dark')
+    box(mb, cx - 10.5, cy + 4.2, Z + 0.98, 5.3, 1.5, 0.06, 'mcr_desk_walnut')
+    box(mb, cx - 10.5, cy + 3.48, Z + 1.04, 5.2, 0.06, 1.25, 'glass')
+    for mx in (-12.0, -10.5, -9.0):
+        box(mb, cx + mx, cy + 4.3, Z + 1.04, 0.55, 0.06, 0.36, 'mcr_crt_cyan')
+    # Clear interior & exterior SAF signage + Control Building wayfinding!
+    sign(mb, "SECURITY ACCESS FACILITY  —  SCREENING", cx - 15.6, cy, Z + 3.65, 9.5, 0.55, 0.0, bg='paint_black', fg='paint_white', border='paint_yellow')
+    sign(mb, "REMOVE ALL METAL ITEMS  |  EQUIP PLANT BADGE", cx + 4.8, cy, Z + 3.65, 10.5, 0.48, 180.0, bg='paint_black', fg='paint_yellow')
+    sign(mb, "CONTROL BUILDING & MAIN CONTROL ROOM  ->", cx + 16.08, cy, Z + 3.65, 9.8, 0.52, 0.0, bg='paint_black', fg='paint_yellow', border='paint_white')
 
 
 def vehicle_barriers(mb, x0, y0, x1, y1, step=2.2):

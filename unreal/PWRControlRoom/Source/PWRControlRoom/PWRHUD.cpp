@@ -3,6 +3,7 @@
 #include "PWRCharacter.h"
 #include "PWRVehicle.h"
 #include "PWRNPC.h"
+#include "PWRSecurityPortal.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "GameFramework/PlayerController.h"
@@ -38,16 +39,57 @@ void APWRHUD::DrawHUD()
 		DrawText(FString::Printf(TEXT("SECURITY ALERT  %s"), *Stars), FLinearColor(1.f, 0.35f, 0.22f, 1.f), AX + 14.f, AY + 10.f, Font, 1.0f);
 	}
 
-	// ---- On-foot interact prompt
+	// ---- On-foot interact prompt + Equipment bar + Health bar
 	if (APWRCharacter* Char = Cast<APWRCharacter>(P))
 	{
+		// Compact Equipment / Inventory bar at bottom-left (toggleable with keys 1-6, scanned at SAF!)
+		const uint32 Mask = Char->GetEquippedItemMask();
+		struct FSlotInfo { const TCHAR* Key; const TCHAR* Label; uint32 Bit; bool bMetal; bool bProhib; };
+		static const FSlotInfo Slots[6] = {
+			{TEXT("1"), TEXT("Badge"),      EPWRItem::Badge,      false, false},
+			{TEXT("2"), TEXT("Wrench"),     EPWRItem::Wrench,     true,  false},
+			{TEXT("3"), TEXT("Radio"),      EPWRItem::Radio,      true,  false},
+			{TEXT("4"), TEXT("Geiger"),     EPWRItem::Geiger,     true,  false},
+			{TEXT("5"), TEXT("MCR Key"),    EPWRItem::Keycard,    false, false},
+			{TEXT("6"), TEXT("Contraband"), EPWRItem::Contraband, true,  true},
+		};
+		const float BarX = 22.f, BarY = H - 56.f, SlotW = 92.f, SlotH = 34.f;
+		for (int32 i = 0; i < 6; ++i)
+		{
+			const bool bOn = (Mask & Slots[i].Bit) != 0;
+			const float SX = BarX + i * (SlotW + 6.f);
+			const FLinearColor Bg = bOn
+				? (Slots[i].bProhib ? FLinearColor(0.45f, 0.08f, 0.08f, 0.88f)
+				   : (Slots[i].bMetal ? FLinearColor(0.32f, 0.24f, 0.06f, 0.88f) : FLinearColor(0.08f, 0.30f, 0.18f, 0.88f)))
+				: FLinearColor(0.04f, 0.05f, 0.07f, 0.62f);
+			DrawRect(Bg, SX, BarY, SlotW, SlotH);
+			if (bOn)
+			{
+				const FLinearColor TopBar = Slots[i].bProhib ? FLinearColor(1.f, 0.2f, 0.15f, 1.f)
+					: (Slots[i].bMetal ? FLinearColor(1.f, 0.78f, 0.2f, 1.f) : FLinearColor(0.25f, 0.92f, 0.45f, 1.f));
+				DrawRect(TopBar, SX, BarY, SlotW, 3.f);
+			}
+			const FLinearColor TxtCol = bOn ? FLinearColor::White : FLinearColor(0.55f, 0.60f, 0.66f, 0.85f);
+			DrawText(FString::Printf(TEXT("[%s] %s"), Slots[i].Key, Slots[i].Label), TxtCol, SX + 7.f, BarY + 9.f, Font, 0.82f);
+		}
+
+		// Player Health bar (shown whenever injured < 100 HP)
+		const float HP = Char->GetPlayerHealth();
+		if (HP < 99.5f)
+		{
+			const float HX = 22.f, HY = H - 86.f, HW = 200.f, HH = 18.f;
+			DrawRect(FLinearColor(0.05f, 0.06f, 0.08f, 0.80f), HX, HY, HW, HH);
+			DrawRect(HealthColor(1.f - HP / 100.f), HX + 2.f, HY + 2.f, (HW - 4.f) * (HP / 100.f), HH - 4.f);
+			DrawText(FString::Printf(TEXT("HP %d"), FMath::RoundToInt(HP)), FLinearColor::White, HX + HW + 10.f, HY + 1.f, Font, 0.88f);
+		}
+
 		const FString Prompt = Char->GetInteractPrompt();
 		if (!Prompt.IsEmpty())
 		{
 			const float BoxW = FMath::Clamp(Prompt.Len() * 10.5f + 42.f, 300.f, 580.f);
 			const float BoxH = 38.f;
 			const float X = (W - BoxW) * 0.5f;
-			const float Y = H - 95.f;
+			const float Y = H - 108.f;
 			DrawRect(FLinearColor(0.04f, 0.05f, 0.07f, 0.80f), X, Y, BoxW, BoxH);
 			DrawRect(FLinearColor(0.20f, 0.75f, 0.95f, 0.92f), X, Y, 4.f, BoxH);
 			DrawText(Prompt, FLinearColor::White, X + 18.f, Y + 10.f, Font, 1.1f);
