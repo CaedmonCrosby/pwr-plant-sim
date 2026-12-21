@@ -183,10 +183,35 @@ def build_control(mb, cx, cy, rng):
     xs = x0 + 1.5
     for zr in (0.0, 5.5):
         straight_stairs(mb, xs, cy, z0 + zr, z0 + zr + 5.5, 2.0, 0.0)
-    # lobby plaque + corridor stripe + clear stairwell wayfinding signs
-    box2(mb, x0 + 1.0, cy - 2.0, x0 + 14.0, cy + 2.0, z0, z0 + 0.04, 'tile_floor')
-    sign(mb, "STAIRS TO MAIN CONTROL ROOM (LEVEL 2) ->", x0 + 8.0, cy - 2.0, z0 + 2.6, 7.6, 0.52, -90.0, bg='paint_black', fg='paint_yellow', border='paint_white')
-    sign(mb, "LEVEL 1  —  UPSTAIRS TO MAIN CONTROL ROOM ->", x0 + 12.0, cy - 2.0, z0 + 8.0, 7.6, 0.46, -90.0, bg='paint_black', fg='paint_yellow')
+    # lobby plaque + corridor stripe + clear stairwell wayfinding signs + reception desk & elevator doors
+    box2(mb, x0 + 0.8, cy - 3.6, x0 + 16.5, cy + 3.6, z0, z0 + 0.04, 'tile_floor')
+    box2(mb, x0 + 0.8, cy - 3.6, x0 + 16.5, cy + 3.6, z0 + 4.85, z0 + 4.98, 'mcr_ceil_tile', bottom=True)
+    for lx in (x0 + 3.5, x0 + 8.0, x0 + 12.5, x0 + 15.2):
+        box(mb, lx, cy, z0 + 4.80, 1.5, 0.55, 0.04, 'mcr_bench_dark')
+        box(mb, lx, cy, z0 + 4.78, 1.38, 0.44, 0.02, 'lamp')
+    light(x0 + 3.5, cy - 1.5, z0 + 4.2, 2400.0, 1100.0, (1.0, 0.97, 0.92))
+    light(x0 + 8.0, cy + 1.8, z0 + 4.2, 2400.0, 1100.0, (1.0, 0.97, 0.92))
+    light(x0 + 13.5, cy, z0 + 4.2, 2400.0, 1100.0, (1.0, 0.97, 0.92))
+    # Level 0 Lobby Security Check-in Counter & Plant Directory
+    box(mb, x0 + 5.0, cy + 2.5, z0 + 0.04, 3.6, 1.1, 0.96, 'mcr_bench_dark')
+    box(mb, x0 + 5.0, cy + 2.5, z0 + 1.00, 3.7, 1.2, 0.06, 'mcr_desk_walnut')
+    box(mb, x0 + 4.4, cy + 2.5, z0 + 1.06, 0.52, 0.05, 0.34, 'paint_black')
+    box(mb, x0 + 4.4, cy + 2.47, z0 + 1.06, 0.46, 0.015, 0.28, 'mcr_crt_cyan')
+    # Stainless Elevator Doors (Level 0, 1, 2) on North side of stairwell vestibule
+    for lv_i, zr_e in enumerate((0.0, 5.5, 11.0)):
+        ze = z0 + zr_e
+        box(mb, x0 + 13.0, cy + 3.55, ze + 0.04, 2.2, 0.16, 2.45, 'mcr_bench_dark')
+        box(mb, x0 + 12.48, cy + 3.52, ze + 0.04, 0.96, 0.08, 2.30, 'steel_galv')
+        box(mb, x0 + 13.52, cy + 3.52, ze + 0.04, 0.96, 0.08, 2.30, 'steel_galv')
+        box(mb, x0 + 13.0, cy + 3.50, ze + 2.55, 0.72, 0.06, 0.22, 'paint_black')
+        box(mb, x0 + 13.0, cy + 3.47, ze + 2.58, 0.18, 0.02, 0.12, 'mcr_led_green')
+        sign(mb, "LEVEL %d" % lv_i + (" — MAIN CONTROL ROOM" if lv_i == 2 else ""), x0 + 13.0, cy + 3.45, ze + 3.05, 4.2, 0.36, 90.0, bg='paint_black', fg='paint_yellow', border='paint_white')
+    # Fire extinguisher wall cabinets on each stairwell landing
+    for zr_e in (0.0, 5.5, 11.0):
+        box(mb, x0 + 1.0, cy - 2.8, z0 + zr_e + 1.15, 0.22, 0.42, 0.78, 'paint_red')
+    sign(mb, "STAIRS TO MAIN CONTROL ROOM (LEVEL 2) ->", x0 + 8.0, cy - 2.2, z0 + 2.6, 7.6, 0.52, -90.0, bg='paint_black', fg='paint_yellow', border='paint_white')
+    sign(mb, "L0: SWITCHGEAR & BATTERY  |  L1: RELAY  |  L2: MAIN CONTROL ROOM", x0 + 8.0, cy - 2.2, z0 + 2.02, 7.6, 0.34, -90.0, bg='paint_black', fg='paint_white')
+    sign(mb, "LEVEL 1  —  UPSTAIRS TO MAIN CONTROL ROOM ->", x0 + 12.0, cy - 2.2, z0 + 8.0, 7.6, 0.46, -90.0, bg='paint_black', fg='paint_yellow')
     # level 0: lobby / switchgear / battery
     fill_room(mb, 'elec', x0 + 1.0, y0 + 1.0, cx - 2.0, cy - 3.5, z0, 5.5, rng)
     room_label(mb, "480V SWITCHGEAR", cx - 2.2, (y0 + 1.0 + cy - 3.5) / 2, z0 + 2.0, 0.0, "LEVEL 0")

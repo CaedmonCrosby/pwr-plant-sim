@@ -11,7 +11,7 @@ import lib
 from lib import *
 import hf, kit
 from kit import *
-import kit2, containment, plant, mcr, siteb, world, nature, terrain, texgen, geo_world
+import kit2, containment, plant, mcr, siteb, yard, world, nature, terrain, texgen, geo_world
 
 T0 = time.time()
 ONLY = os.environ.get("PWR_ONLY", "")
@@ -66,8 +66,9 @@ log("aux", len(U1.F))
 geo_world.local_build(plant.build_turbine, ['PlantUnit1'], [U1], HX, DY, 0.0, 90.0, 0.0, 0.0, rng, 1, False)
 geo_world.local_build(plant.build_turbine, ['PlantUnit2'], [U2], HX, -DY, 0.0, -90.0, 0.0, 0.0, rng, -1, False)
 log("turbine", len(U1.F))
-plant.build_diesel(U1, -49.0, DY + 70.0, rng)
-plant.build_diesel(U2, -49.0, -(DY + 70.0), rng)
+# Emergency Diesel Generator Buildings positioned cleanly along the West PA edge (x=-64..-50, y=+-97..+-127)
+geo_world.local_build(plant.build_diesel, ['PlantUnit1'], [U1], -57.0,  112.0, 0.0, 90.0, 0.0, 0.0, rng)
+geo_world.local_build(plant.build_diesel, ['PlantUnit2'], [U2], -57.0, -112.0, 0.0, 90.0, 0.0, 0.0, rng)
 plant.build_fuel(CM, WT, 27.0, DY + 44.0, rng)
 plant.build_fuel(CM, WT, 27.0, -(DY + 44.0), rng)
 plant.build_control(CM, -35.0, 0.0, rng)
@@ -112,28 +113,29 @@ fz = lambda x, y: Z
 ys_ = [float(v) for v in np_.arange(-PAY, PAY + 0.1, 12.0)]
 E_in = [(east(y), y) for y in ys_]
 E_out = [(east(y) + 3.0, y * 1.0 + (3.0 if y > 0 else -3.0)) for y in ys_]
-# inner PA fence (razor wire) with gaps for the vehicle sally port (x -48..-32) and the SAF (x -17..-3)
-siteb.fence_poly(SEC, [(-3.0, -PAY)] + E_in + [(PAX0, PAY), (PAX0, -PAY), (-48.0, -PAY)], fz, 3.4, razor=True, closed=False)
-siteb.fence_poly(SEC, [(-32.0, -PAY), (-17.0, -PAY)], fz, 3.4, razor=True, closed=False)
-# outer isolation-zone fence
-siteb.fence_poly(SEC, [(-3.0, -PAY - 3.0)] + E_out + [(-60.0, PAY + 3.0)], fz, 3.0, razor=False, closed=False)
+# inner PA fence (razor wire) with clean gaps for vehicle sally port (x -48..-32) and SAF (x -18..-2)
+siteb.fence_poly(SEC, [(-2.0, -PAY)] + E_in + [(PAX0, PAY), (PAX0, -PAY), (-48.0, -PAY)], fz, 3.4, razor=True, closed=False)
+siteb.fence_poly(SEC, [(-32.0, -PAY), (-18.0, -PAY)], fz, 3.4, razor=True, closed=False)
+# outer isolation-zone fence (also breaks cleanly around SAF x=-18..-2 so zero fence crosses SAF!)
+siteb.fence_poly(SEC, [(-2.0, -PAY - 3.0)] + E_out + [(-60.0, PAY + 3.0)], fz, 3.0, razor=False, closed=False)
+siteb.fence_poly(SEC, [(-32.0, -PAY - 3.0), (-18.0, -PAY - 3.0)], fz, 3.0, razor=False, closed=False)
 siteb.fence_poly(SEC, [(-48.0, -PAY - 3.0), (-60.0, -PAY - 3.0)], fz, 3.0, razor=False, closed=False)
 for (tx, ty) in ((PAX0 + 4, -PAY - 6), (PAX0 + 4, PAY + 6), (east(-PAY) - 2, -PAY - 6), (east(PAY) - 2, PAY + 6), (30.0, -PAY - 6), (30.0, PAY + 6)):
     siteb.guard_tower(SEC, tx, ty)
-# Security Access Facility on the north side (people walk S through it into the PA)
-geo_world.local_build(siteb.saf, ['Security'], [SEC], -10.0, -166.0, 0.0, 90.0, 0.0, 0.0, rng)
-# vehicle sally port: gate house, barriers, jersey chicane
-shell(SEC, -26.0, -156.0, 7.0, 4.0, Z, 3.2, 0.2, 'concrete', 0.0, ops=[O('W', 0, 2.2, 1.3, sill=0.9, glass='glass_blue'), O('S', 0, 1.0, 2.1), O('N', 0, 2.0, 1.2, sill=0.9, glass='glass_blue')], parapet=0.3, floor_mat='tile_floor')
-box(SEC, -26.0, -156.0, Z + 3.2, 11.0, 7.0, 0.35, 'paint_white')
+# Security Access Facility sits ON the PA fence line (y=-148, spanning y=-161..-135, x=-18..-2) — 100% SOUTH of the access road!
+geo_world.local_build(siteb.saf, ['Security'], [SEC], -10.0, -148.0, 0.0, 90.0, 0.0, 0.0, rng)
+# vehicle sally port: gate house, barriers, jersey chicane (clear of SAF and road!)
+shell(SEC, -26.0, -153.0, 7.0, 4.0, Z, 3.2, 0.2, 'concrete', 0.0, ops=[O('W', 0, 2.2, 1.3, sill=0.9, glass='glass_blue'), O('S', 0, 1.0, 2.1), O('N', 0, 2.0, 1.2, sill=0.9, glass='glass_blue')], parapet=0.3, floor_mat='tile_floor')
+box(SEC, -26.0, -153.0, Z + 3.2, 11.0, 7.0, 0.35, 'paint_white')
 for dx in (-4.0, 4.0):
-    box(SEC, -26.0, -156.0 + dx * 1.2, Z, 0.5, 0.5, 4.2, 'paint_yellow')
-for yy in (-153.0, -160.0):
+    box(SEC, -26.0, -153.0 + dx * 1.2, Z, 0.5, 0.5, 4.2, 'paint_yellow')
+for yy in (-149.0, -157.0):
     box(SEC, -33.0, yy, Z, 0.5, 0.5, 1.1, 'steel_dark')
     strut(SEC, (-33.0, yy, Z + 1.0), (-41.0, yy, Z + 1.0), 0.14, 'paint_red')
-for k in range(5):
-    place('jersey', -48.0 - k * 3.0, -156.0, Z, 90.0)
-    place('jersey', -33.0 + k * 3.0, -170.0, Z, 90.0)
-siteb.vehicle_barriers(SEC, -60.0, -PAY - 12.0, 100.0, -PAY - 12.0)
+# Vehicle anti-ram bollards along perimeter south of road (breaks cleanly for Sally Port & SAF!)
+siteb.vehicle_barriers(SEC, -64.0, -162.4, -49.0, -162.4)
+siteb.vehicle_barriers(SEC, -30.0, -162.4, -19.5, -162.4)
+siteb.vehicle_barriers(SEC,   0.0, -162.4, 100.0, -162.4)
 for x in range(-60, 100, 30):
     place('camera_pole', x, PAY + 5.0, Z, 0.0)
     place('camera_pole', x, -PAY - 5.0, Z, 0.0)
@@ -178,16 +180,20 @@ for i in range(int(400.0 / 3.2)):
         place('rock_' + rr.choice('abc'), xx, y + rr.uniform(-1.0, 1.0), zz - 0.3, rr.uniform(0, 360), rr.uniform(1.4, 2.4))
 log("site buildings", len(SB.F))
 
+# Protected Area Inside-Plant Campus (internal paved roads, covered green walkways, wayfinding gantries,
+# overhead pipe bridges, Central GSU transformer bay, RCA checkpoints, utility carts, gas cages & floodlights!)
+yard.build_protected_area_yard(SB, ASP, MRK, rng)
+log("protected area yard", len(SB.F))
+
 # parking lots (north strip) + plant roads
 # visitor / employee lots: one double-stall block each, clear of the rail spur (x = -76) and of the arrival plaza
 world.DRIVABLE = True
-world.parking_lot(ASP, MRK, -68.0, -199.0, -30.0, -181.0, rng, z=Z, fill=0.45, lights=False)
-world.parking_lot(ASP, MRK, 2.0, -199.0, 26.0, -181.0, rng, z=Z, fill=0.35, lights=False)
-# cars the player can see immediately: plant road ahead of the plaza (clear of the monument wall at y~-172.5)
+world.parking_lot(ASP, MRK, -68.0, -201.0, -30.0, -183.0, rng, z=Z, fill=0.45, lights=False)
+world.parking_lot(ASP, MRK, 2.0, -201.0, 26.0, -183.0, rng, z=Z, fill=0.35, lights=False)
+# Parked cars cleanly in north curbside pull-out bays (y=-174.2, completely clear of AI lanes AND completely clear of SAF!)
 for (cx_, cy_, ca_) in (
-    (-48.0, -167.0, 0.0), (-30.0, -167.0, 0.0), (-12.0, -167.0, 0.0), (8.0, -167.0, 0.0),
-    (-42.0, -162.0, 180.0), (-20.0, -162.0, 180.0), (0.0, -162.0, 180.0), (24.0, -162.0, 180.0),
-    (-58.0, -169.0, 90.0), (-36.0, -169.0, -90.0),
+    (-34.0, -174.5, 0.0), (-24.0, -174.5, 0.0), (-14.0, -174.5, 0.0),
+    (  4.0, -174.5, 180.0), (16.0, -174.5, 180.0), (26.0, -174.5, 180.0),
 ):
     world.place_car(cx_, cy_, Z + 0.05, ca_, rng)
 world.DRIVABLE = False
@@ -199,39 +205,44 @@ def proad(pts, w=9.0, kind='plant', flat=Z, sidewalk=False):
 
 # graded access road from the mesa service road down to the plant (follows the hf.CUTS corridor)
 world.road(ASP, MRK, [(-162.0, -250.0), (-120.0, -238.0), (-100.0, -215.0), (-88.0, -190.0), (-84.0, -168.0)], 8.0, 'plant', 3.0, 0.16, flat=None, sidewalk=False, swin=1)
-proad([(-84.0, -168.0), (-60.0, -165.0), (-40.0, -165.0), (40.0, -166.0), (104.0, -166.0)], 9.0)
-proad([(-40.0, -165.0), (-40.0, -150.0)], 7.0)
-# turn-around bulbs + closed plant AI loop (eastbound on the south kerb, westbound on the north)
-BULB_W, BULB_E = (-63.0, -165.0), (100.0, -166.0)
+proad([(-84.0, -168.0), (-60.0, -168.0), (-40.0, -168.0), (40.0, -168.0), (104.0, -168.0)], 9.0)
+# Pedestrian crosswalk across main access road right into SAF North entrance plaza!
+yard._crosswalk(MRK, -10.0, -168.0, w=3.6, span=8.4, rot=math.pi / 2, z=Z + 0.065)
+# turn-around bulbs + closed plant AI loop (eastbound y=-170.25, westbound y=-165.75 — 100% north of SAF!)
+BULB_W, BULB_E = (-64.0, -168.0), (100.0, -168.0)
 for (bx_, by_) in (BULB_W, BULB_E):
-    cyl(ASP, bx_, by_, Z + 0.0, 10.5, 0.05, 40, 'asphalt', top_mat='asphalt')
+    cyl(ASP, bx_, by_, Z + 0.0, 8.5, 0.05, 40, 'asphalt', top_mat='asphalt')
     for k_ in range(24):
         a_ = 2 * math.pi * k_ / 24
-        box(MRK, bx_ + 10.2 * math.cos(a_), by_ + 10.2 * math.sin(a_), Z + 0.05, 0.9, 0.14, 0.01, 'road_line_white', rot=a_ + math.pi / 2)
+        box(MRK, bx_ + 8.2 * math.cos(a_), by_ + 8.2 * math.sin(a_), Z + 0.05, 0.9, 0.14, 0.01, 'road_line_white', rot=a_ + math.pi / 2)
 _xs = list(np_.arange(BULB_W[0] + 2.0, BULB_E[0] - 1.0, 4.0))
-_east = [(x, -166.0 - 2.25) for x in _xs]
-_west = [(x, -166.0 + 2.25) for x in reversed(_xs)]
-_e_bulb = [(BULB_E[0] + 7.0 * math.cos(a), BULB_E[1] + 7.0 * math.sin(a)) for a in np_.linspace(-math.pi / 2, math.pi / 2, 10)]
-_w_bulb = [(BULB_W[0] + 7.0 * math.cos(a), BULB_W[1] + 7.0 * math.sin(a)) for a in np_.linspace(math.pi / 2, 3 * math.pi / 2, 10)]
+_east = [(x, -168.0 - 2.25) for x in _xs]
+_west = [(x, -168.0 + 2.25) for x in reversed(_xs)]
+_e_bulb = [(BULB_E[0] + 5.6 * math.cos(a), BULB_E[1] + 5.6 * math.sin(a)) for a in np_.linspace(-math.pi / 2, math.pi / 2, 10)]
+_w_bulb = [(BULB_W[0] + 5.6 * math.cos(a), BULB_W[1] + 5.6 * math.sin(a)) for a in np_.linspace(math.pi / 2, 3 * math.pi / 2, 10)]
 PLANT_LOOP = [(round(x, 2), round(y, 2), Z + 0.05) for (x, y) in (_east + _e_bulb + _west + _w_bulb)]
 # on-site rail spur along the inland side of the plant (real: x = -77..-68, y = -100..160)
 log("roads")
 
-# street lighting, hydrants, bits (everything sits on the footways, nothing in the carriageway)
-for x in range(-60, 100, 30):
-    place('lamp_post', x, -173.0, Z, -90.0)           # north footway, arms over the road
-    place('lamp_post', x + 15.0, -157.5, Z, 90.0)
+# street lighting, hydrants, bits (strictly clear of SAF x=-20..0 and Sally Port x=-48..-32!)
+for x in (-58.0, -28.0, 2.0, 32.0, 62.0, 92.0):
+    place('lamp_post', x, -174.5, Z, -90.0)
+for x in (-56.0, 12.0, 42.0, 72.0):
+    place('lamp_post', x, -161.8, Z, 90.0)
 for x in (-60.0, -36.0, -12.0, 14.0):
-    place('lamp_post', x, -182.0, Z, 90.0)            # lot lighting on the lot edge
+    place('lamp_post', x, -184.0, Z, 90.0)            # lot lighting on the lot edge
 for x in range(-60, 91, 24):
     place('lamp_post', x, PAY + 3.5, Z, 90.0)
-    place('lamp_post', x, -PAY - 4.0, Z, -90.0)
+    if not (-48.0 <= x <= 2.0):
+        place('lamp_post', x, -PAY - 4.0, Z, -90.0)
 for y in range(-140, 141, 24):
     place('lamp_post', PAX0 - 3.0, y, Z, 0.0)
 for k in range(22):
-    place('hydrant', -60.0 + k * 8.0, PAY - 1.0 if k % 2 else -PAY + 1.0, Z, 0.0)
+    hx_ = -60.0 + k * 8.0
+    if not (-48.0 <= hx_ <= 2.0):
+        place('hydrant', hx_, PAY - 1.0 if k % 2 else -PAY + 1.0, Z, 0.0)
 # arrival plaza (player spawn): concrete apron, kerb, flags, entrance monument, benches, planters
-PLX0, PLX1, PLY0, PLY1 = -66.0, -40.0, -180.0, -171.5
+PLX0, PLX1, PLY0, PLY1 = -66.0, -40.0, -182.0, -173.5
 box2(ASP, PLX0, PLY0, PLX1, PLY1, Z + 0.02, Z + 0.10, 'concrete_new', top='concrete_new', bottom=False)
 for (ax_, ay_, bx_, by_) in ((PLX0, PLY0, PLX1, PLY0 + 0.25), (PLX0, PLY1 - 0.25, PLX1, PLY1), (PLX0, PLY0, PLX0 + 0.25, PLY1), (PLX1 - 0.25, PLY0, PLX1, PLY1)):
     box2(ASP, ax_, ay_, bx_, by_, Z + 0.10, Z + 0.28, 'concrete')
@@ -251,9 +262,9 @@ for k in range(3):
     place('palm_' + 'ab'[k % 2], PLX1 + 0.9, PLY0 + 1.8 + k * 3.2, Z + 0.45, rng.uniform(0, 360), 0.9)
 for k in range(12):
     px_ = -34.0 + k * 11.0
-    if abs(px_ - (-48.0)) < 10:
+    if (-55.0 <= px_ <= 5.0) or (27.0 <= px_ <= 60.0):
         continue
-    place('palm_' + 'ab'[k % 2], px_, -174.5, Z, rng.uniform(0, 360), rng.uniform(0.95, 1.15))
+    place('palm_' + 'ab'[k % 2], px_, -176.5, Z, rng.uniform(0, 360), rng.uniform(0.95, 1.15))
 
 # ================================================================ REAL WORLD AROUND THE PLANT (OSM + DEM)
 res = geo_world.build_all(random.Random(5))

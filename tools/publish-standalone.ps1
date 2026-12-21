@@ -39,16 +39,26 @@ New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 function Make-Zip {
     param([string]$ZipFile, [string[]]$RelPaths)
     $FullZip = Join-Path $StageDir $ZipFile
-    Push-Location $WinDir
-    try {
-        $ValidPaths = $RelPaths | Where-Object { Test-Path $_ }
-        if ($ValidPaths.Count -eq 0) { throw "No valid paths found for $ZipFile" }
-        # Use tar.exe -a -c -f (creates standard zip on Windows 10/11, fast and handles >2GB)
-        & tar.exe -a -c -f $FullZip @ValidPaths
-        if ($LASTEXITCODE -ne 0) { throw "tar zip failed for $ZipFile" }
-    } finally {
-        Pop-Location
-    }
+    $ValidPaths = @($RelPaths | Where-Object { Test-Path (Join-Path $WinDir $_) })
+    if ($ValidPaths.Count -eq 0) { throw "No valid paths found for $ZipFile" }
+    $PyCode = @"
+import os, sys, zipfile
+root, out_zip = sys.argv[1], sys.argv[2]
+items = sys.argv[3:]
+with zipfile.ZipFile(out_zip, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True) as zf:
+    for item in items:
+        full = os.path.join(root, item)
+        if os.path.isfile(full):
+            zf.write(full, item.replace('\\\\', '/'))
+        elif os.path.isdir(full):
+            for dp, _, fns in os.walk(full):
+                for fn in fns:
+                    fp = os.path.join(dp, fn)
+                    arc = os.path.relpath(fp, root).replace('\\\\', '/')
+                    zf.write(fp, arc)
+"@
+    & python -c $PyCode $WinDir $FullZip @ValidPaths
+    if ($LASTEXITCODE -ne 0) { throw "python zip failed for $ZipFile" }
     $Info = Get-Item $FullZip
     $Hash = (Get-FileHash -Algorithm SHA256 -Path $FullZip).Hash.ToLower()
     return @{ file = $ZipFile; size = $Info.Length; sha256 = $Hash; path = $FullZip }
@@ -98,8 +108,8 @@ $ManifestObj = @{
 $ManifestPath = Join-Path $StageDir "standalone-manifest.json"
 $ManifestObj | ConvertTo-Json -Depth 6 | Set-Content -Path $ManifestPath -Encoding UTF8
 
-# Fetch GitHub token from git credential manager
-$CredOut = ("protocol=https`nhost=github.com`n`n" | git credential fill) -join "`n"
+# Fetch GitHub token from git credential manager (exact ASCII LF bytes via Python)
+$CredOut = (& python -c "import subprocess; print(subprocess.check_output(['git','credential','fill'], input=b'protocol=https\nhost=github.com\n\n').decode())") -join "`n"
 if ($CredOut -match "password=([^\r\n]+)") {
     $Token = $Matches[1].Trim()
 } else {

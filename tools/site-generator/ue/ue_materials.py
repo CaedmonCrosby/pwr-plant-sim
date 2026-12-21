@@ -535,6 +535,7 @@ def run():
     out['concrete_rough'] = textured("concrete_rough", "concrete_wall_008", 0.3, (0.7, 0.7, 0.7))
     out['asphalt'] = textured("asphalt", "asphalt_02", 0.28, (0.8, 0.8, 0.8))
     out['gravel_white'] = textured("gravel_white", "gravel_embedded_concrete", 0.5, (1.25, 1.25, 1.2))
+    out['gravel'] = textured("gravel", "gravel_embedded_concrete", 0.55, (0.72, 0.70, 0.68))
     out['corrugated'] = textured("corrugated", "corrugated_iron", 0.3, (0.85, 0.88, 0.92), 1.0, 0.7)
     out['metal_plate'] = textured("metal_plate", "metal_plate", 0.5, (0.9, 0.9, 0.9), 1.0, 0.9)
     out['brick'] = textured("brick", "brick_wall_005", 0.5)

@@ -4,8 +4,10 @@
 #include "PWRVehicle.h"
 #include "PWRTraffic.h"
 #include "PWRSecurityPortal.h"
+#include "PWRWeather.h"
 #include "AIController.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Components/AudioComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -19,11 +21,64 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInterface.h"
+#include "Sound/SoundWave.h"
 #include "Engine/Engine.h"
 
 static int32 GSecurityAlert = 0;
 static float GSecurityDecayTimer = 0.f;
 static TWeakObjectPtr<UWorld> GAlertWorld;
+static TMap<FString, TWeakObjectPtr<USoundWave>> GVoiceClipCache;
+static TMap<FString, double> GRecentVoiceLineTimes;
+
+static USoundWave* LoadVoiceClip(const FString& Profile, const FString& LineId)
+{
+	if (Profile.IsEmpty() || LineId.IsEmpty()) return nullptr;
+	const FString Key = FString::Printf(TEXT("%s_%s"), *Profile, *LineId);
+	if (const TWeakObjectPtr<USoundWave>* Found = GVoiceClipCache.Find(Key))
+	{
+		if (Found->IsValid()) return Found->Get();
+	}
+	const FString AssetPath = FString::Printf(TEXT("/Game/PWRSite/Audio/Voices/%s.%s"), *Key, *Key);
+	USoundWave* Wave = LoadObject<USoundWave>(nullptr, *AssetPath);
+	if (Wave)
+	{
+		GVoiceClipCache.Add(Key, Wave);
+	}
+	return Wave;
+}
+
+// Pick a variant index in [0, Count) that no NPC has spoken in the last 14 seconds (anti-echo!)
+static int32 PickFreshVariant(UWorld* World, const TCHAR* Prefix, int32 Count, int32 Salt)
+{
+	if (Count <= 1) return 0;
+	const double Now = World ? World->GetTimeSeconds() : 0.0;
+	const int32 Start = FMath::Abs(Salt) % Count;
+	int32 BestIdx = Start;
+	double OldestTime = 1e18;
+	for (int32 i = 0; i < Count; ++i)
+	{
+		const int32 Idx = (Start + i) % Count;
+		const FString Id = FString::Printf(TEXT("%s_%d"), Prefix, Idx);
+		const double* Last = GRecentVoiceLineTimes.Find(Id);
+		if (!Last || (Now - *Last) > 14.0)
+		{
+			return Idx;
+		}
+		if (*Last < OldestTime)
+		{
+			OldestTime = *Last;
+			BestIdx = Idx;
+		}
+	}
+	return BestIdx;
+}
+
+static bool WasSpokenRecently(UWorld* World, const FString& LineId, double WindowSec = 10.0)
+{
+	if (!World) return false;
+	const double* Last = GRecentVoiceLineTimes.Find(LineId);
+	return Last && (World->GetTimeSeconds() - *Last) < WindowSec;
+}
 
 // Only the HUMAN player's actions are crimes. AI/traffic cars and NPCs hitting each other must never
 // raise the Plant Security alert or send guards after the player.
@@ -111,6 +166,17 @@ APWRNPC::APWRNPC()
 	CameraFlash->SetAttenuationRadius(650.f);
 	CameraFlash->SetLightColor(FLinearColor(0.95f, 0.97f, 1.f));
 	CameraFlash->SetCastShadows(false);
+
+	VoiceAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("VoiceAudio"));
+	VoiceAudio->SetupAttachment(RootComponent);
+	VoiceAudio->SetRelativeLocation(FVector(0.f, 0.f, 68.f));
+	VoiceAudio->bAutoActivate = false;
+	VoiceAudio->bAllowSpatialization = true;
+	VoiceAudio->bOverrideAttenuation = true;
+	VoiceAudio->AttenuationOverrides.bAttenuate = true;
+	VoiceAudio->AttenuationOverrides.bSpatialize = true;
+	VoiceAudio->AttenuationOverrides.AttenuationShapeExtents = FVector(220.f);
+	VoiceAudio->AttenuationOverrides.FalloffDistance = 1850.f;
 }
 
 void APWRNPC::PostInitializeComponents()
@@ -301,16 +367,28 @@ void APWRNPC::StopRoleAnim()
 void APWRNPC::BeginPlay()
 {
 	Super::BeginPlay();
-	// Reset global Security Alert cleanly whenever a new world / play session starts!
+	// Reset global Security Alert & recent speech history cleanly whenever a new world / play session starts!
 	if (GAlertWorld.Get() != GetWorld())
 	{
 		GAlertWorld = GetWorld();
 		GSecurityAlert = 0;
 		GSecurityDecayTimer = 0.f;
+		GRecentVoiceLineTimes.Reset();
 	}
 	GetCharacterMovement()->MaxWalkSpeed = PaceSpeed;
 	LastPos = GetActorLocation();
 	LineSalt = GetTypeHash(PersonName);
+
+	// Assign a unique natural neural voice profile (m0..m5 or f0..f5) + subtle pitch individuality per person!
+	const uint32 VoiceSeed = GetTypeHash(PersonName) ^ (uint32(JobRole) * 31u);
+	VoiceProfile = FString::Printf(TEXT("%c%d"), bFemale ? TEXT('f') : TEXT('m'), int32(VoiceSeed % 6u));
+	VoicePitch = 0.97f + float((VoiceSeed / 11u) % 7u) * 0.01f;
+
+	for (TActorIterator<APWRWeather> It(GetWorld()); It; ++It)
+	{
+		CachedWeather = *It;
+		break;
+	}
 	if (Stops.Num() > 0)
 	{
 		StopIdx = 0;
@@ -474,20 +552,126 @@ void APWRNPC::SayLine(const FString& Text, const FColor& Col, float Dur)
 	}
 }
 
+void APWRNPC::SpeakVoiced(const FString& LineId, const FString& DisplayText, const FColor& Col, float Dur, bool bShowOnScreen)
+{
+	APawn* PP = UGameplayStatics::GetPlayerPawn(this, 0);
+	const float Dist = PP ? FVector::Dist(PP->GetActorLocation(), GetActorLocation()) : 99999.f;
+	if (Dist > 1750.f) return;
+
+	if (UWorld* W = GetWorld())
+	{
+		if (!LineId.IsEmpty())
+		{
+			GRecentVoiceLineTimes.Add(LineId, W->GetTimeSeconds());
+		}
+	}
+
+	if (VoiceAudio && !LineId.IsEmpty())
+	{
+		if (USoundWave* Wave = LoadVoiceClip(VoiceProfile, LineId))
+		{
+			if (VoiceAudio->IsPlaying()) VoiceAudio->Stop();
+			VoiceAudio->SetSound(Wave);
+			VoiceAudio->SetPitchMultiplier(VoicePitch);
+			VoiceAudio->SetVolumeMultiplier(1.0f);
+			VoiceAudio->Play();
+		}
+	}
+
+	if (bShowOnScreen && !DisplayText.IsEmpty() && Dist <= 1450.f && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, Dur, Col, FString::Printf(TEXT("%s: \"%s\""), *PersonName, *DisplayText));
+	}
+}
+
+struct FRoleVoiceEntry { const TCHAR* LineId; const TCHAR* Text; };
+
+static void PickRoleGreeting(UWorld* World, EPWRRole R, int32& Salt, FString& OutLineId, FString& OutText)
+{
+	static const FRoleVoiceEntry RO[] = {
+		{TEXT("ro_0"), TEXT("Boards are quiet. Unit 2 is holding 100% power.")},
+		{TEXT("ro_1"), TEXT("Shift's been smooth so far. Knock on wood.")},
+		{TEXT("ro_2"), TEXT("Need something from the Shift Supervisor, or just touring?")},
+	};
+	static const FRoleVoiceEntry SRO[] = {
+		{TEXT("sro_0"), TEXT("Make it quick — shift turnover is in twenty.")},
+		{TEXT("sro_1"), TEXT("If you're not on the access list, stay with your escort.")},
+		{TEXT("sro_2"), TEXT("Everything's in the green. Keep your head on a swivel.")},
+	};
+	static const FRoleVoiceEntry Aux[] = {
+		{TEXT("aux_0"), TEXT("Just logging pump readings — watch the hose.")},
+		{TEXT("aux_1"), TEXT("Aux building's a maze the first dozen times.")},
+		{TEXT("aux_2"), TEXT("Heard that main feed pump bearing's running warm again.")},
+	};
+	static const FRoleVoiceEntry Sec[] = {
+		{TEXT("sec_0"), TEXT("Badge. Keep it visible at all times.")},
+		{TEXT("sec_1"), TEXT("Stay on the marked paths and out of restricted zones.")},
+		{TEXT("sec_2"), TEXT("No trouble on my shift. Understand?")},
+	};
+	static const FRoleVoiceEntry Maint[] = {
+		{TEXT("maint_0"), TEXT("Work order's open. Tagout's hung — don't touch it.")},
+		{TEXT("maint_1"), TEXT("Seen a 3/4 wrench? Mine grew legs again.")},
+		{TEXT("maint_2"), TEXT("Careful — 480-volt bus behind that cabinet.")},
+	};
+	static const FRoleVoiceEntry Eng[] = {
+		{TEXT("eng_0"), TEXT("Did you see the feed-pump vibration trend? Weird since Tuesday.")},
+		{TEXT("eng_1"), TEXT("Just walking down a calculation package.")},
+		{TEXT("eng_2"), TEXT("Nice weather out by the Pacific today, huh?")},
+	};
+	static const FRoleVoiceEntry HP[] = {
+		{TEXT("hp_0"), TEXT("Frisk out when you leave the RCA. No exceptions.")},
+		{TEXT("hp_1"), TEXT("Stay behind the yellow rope. Dose rate's elevated.")},
+		{TEXT("hp_2"), TEXT("Got your dosimeter clipped on? Good.")},
+	};
+	static const FRoleVoiceEntry Fire[] = {
+		{TEXT("fire_0"), TEXT("Fire watch. Hope nobody totals a car out on the road.")},
+		{TEXT("fire_1"), TEXT("Hydrant's tagged — use the next one down.")},
+	};
+	static const FRoleVoiceEntry Chem[] = {
+		{TEXT("chem_0"), TEXT("Pulling a secondary water sample. Don't bump the cart.")},
+		{TEXT("chem_1"), TEXT("Lab's right around the corner if you need results.")},
+	};
+	static const FRoleVoiceEntry Vis[] = {
+		{TEXT("vis_0"), TEXT("Man, pictures really don't do these domes justice.")},
+		{TEXT("vis_1"), TEXT("Hey there! Crazy big facility you guys got.")},
+	};
+
+	const FRoleVoiceEntry* Arr = Vis;
+	int32 Count = 2;
+	const TCHAR* Prefix = TEXT("vis");
+	switch (R)
+	{
+	case EPWRRole::ControlRoomOperator: Arr = RO;    Count = 3; Prefix = TEXT("ro");    break;
+	case EPWRRole::ShiftSupervisor:     Arr = SRO;   Count = 3; Prefix = TEXT("sro");   break;
+	case EPWRRole::FieldOperator:       Arr = Aux;   Count = 3; Prefix = TEXT("aux");   break;
+	case EPWRRole::SecurityOfficer:     Arr = Sec;   Count = 3; Prefix = TEXT("sec");   break;
+	case EPWRRole::Maintenance:         Arr = Maint; Count = 3; Prefix = TEXT("maint"); break;
+	case EPWRRole::Engineer:            Arr = Eng;   Count = 3; Prefix = TEXT("eng");   break;
+	case EPWRRole::HealthPhysicist:     Arr = HP;    Count = 3; Prefix = TEXT("hp");    break;
+	case EPWRRole::Firefighter:         Arr = Fire;  Count = 2; Prefix = TEXT("fire");  break;
+	case EPWRRole::Chemist:             Arr = Chem;  Count = 2; Prefix = TEXT("chem");  break;
+	default:                            Arr = Vis;   Count = 2; Prefix = TEXT("vis");   break;
+	}
+	const int32 Idx = PickFreshVariant(World, Prefix, Count, Salt++);
+	OutLineId = Arr[Idx].LineId;
+	OutText = Arr[Idx].Text;
+}
+
 FString APWRNPC::TalkToPlayer(AActor* Player)
 {
 	if (bRagdoll || State == EPWRNPCState::SeatedDriver) return FString();
-	auto SpeakReturn = [&](const FString& RawLine) -> FString
+	auto SpeakReturn = [&](const FString& LineId, const FString& RawLine) -> FString
 	{
+		SpeakVoiced(LineId, RawLine, FColor::White, 4.5f, false);
 		return FString::Printf(TEXT("%s: \"%s\""), *PersonName, *RawLine);
 	};
 	if (State == EPWRNPCState::Hostile)
 	{
-		return SpeakReturn(TEXT("Too late to talk now — step back!"));
+		return SpeakReturn(TEXT("fight_0"), TEXT("Alright, that's enough! Step back!"));
 	}
 	if (State == EPWRNPCState::Fleeing)
 	{
-		return SpeakReturn(TEXT("Please, stay away from me!"));
+		return SpeakReturn(TEXT("flee_0"), TEXT("Whoa, leave me alone!"));
 	}
 	State = EPWRNPCState::Talking;
 	StateTimer = 5.5f;
@@ -501,31 +685,34 @@ FString APWRNPC::TalkToPlayer(AActor* Player)
 		State = EPWRNPCState::Hostile;
 		StateTimer = 25.f;
 		UpdateTag();
-		return SpeakReturn(TEXT("Hold it! You match the dispatch description — hands up!"));
+		return SpeakReturn(TEXT("sec_engage"), TEXT("Security! Stop right there! Hands up!"));
 	}
 	if (Annoyance > 0)
 	{
 		Annoyance = FMath::Max(0, Annoyance - 1);
-		return SpeakReturn(TEXT("Alright, alright... just keep it professional next time."));
+		return SpeakReturn(TEXT("calm_0"), TEXT("Alright, alright... just keep it professional next time."));
 	}
 	if (GreetCount >= 3)
 	{
 		static const TCHAR* FollowUps[] = {
 			TEXT("You still hanging around? I have work to do."),
-			TEXT("Look, nice chatting, but my supervisor is watching."),
+			TEXT("Nice chatting, but my supervisor is watching."),
 			TEXT("Do you have somewhere you need to be?"),
 		};
-		return SpeakReturn(FollowUps[(GreetCount) % 3]);
+		const int32 Idx = PickFreshVariant(GetWorld(), TEXT("follow"), 3, GreetCount + LineSalt);
+		return SpeakReturn(FString::Printf(TEXT("follow_%d"), Idx), FollowUps[Idx]);
 	}
-	const TArray<FString>& L = LinesFor(JobRole);
-	return SpeakReturn(L[(LineSalt++) % L.Num()]);
+	FString Lid, Txt;
+	PickRoleGreeting(GetWorld(), JobRole, LineSalt, Lid, Txt);
+	return SpeakReturn(Lid, Txt);
 }
 
 FString APWRNPC::AntagonizeByPlayer(AActor* Player)
 {
 	if (bRagdoll || State == EPWRNPCState::SeatedDriver) return FString();
-	auto SpeakReturn = [&](const FString& RawLine) -> FString
+	auto SpeakReturn = [&](const FString& LineId, const FString& RawLine) -> FString
 	{
+		SpeakVoiced(LineId, RawLine, FColor(255, 195, 95), 4.5f, false);
 		return FString::Printf(TEXT("%s: \"%s\""), *PersonName, *RawLine);
 	};
 	FocusTarget = Player;
@@ -540,10 +727,10 @@ FString APWRNPC::AntagonizeByPlayer(AActor* Player)
 		static const TCHAR* Warn[] = {
 			TEXT("Excuse me? What is your problem?"),
 			TEXT("Hey — back off before I call Security."),
-			TEXT("Whoa, easy! Don't talk to me like that."),
-			TEXT("You looking for trouble on a nuclear site? Keep walking."),
+			TEXT("Whoa, easy! Keep walking."),
 		};
-		return SpeakReturn(Warn[FMath::RandHelper(4)]);
+		const int32 Idx = PickFreshVariant(GetWorld(), TEXT("warn"), 3, LineSalt++);
+		return SpeakReturn(FString::Printf(TEXT("warn_%d"), Idx), Warn[Idx]);
 	}
 
 	// Escalation! Brave/Security fight back; timid civilians panic and run!
@@ -555,14 +742,14 @@ FString APWRNPC::AntagonizeByPlayer(AActor* Player)
 		if (JobRole == EPWRRole::SecurityOfficer)
 		{
 			AddSecurityAlert(1);
-			return SpeakReturn(TEXT("Dispatch, belligerent individual at my location — engaging!"));
+			return SpeakReturn(TEXT("sec_engage"), TEXT("Security! Stop right there! Hands up!"));
 		}
 		static const TCHAR* FightLines[] = {
 			TEXT("Alright, that's enough! Step up!"),
 			TEXT("You asked for it!"),
-			TEXT("I'm not putting up with this!"),
 		};
-		return SpeakReturn(FightLines[FMath::RandHelper(3)]);
+		const int32 Idx = PickFreshVariant(GetWorld(), TEXT("fight"), 2, LineSalt++);
+		return SpeakReturn(FString::Printf(TEXT("fight_%d"), Idx), FightLines[Idx]);
 	}
 	else
 	{
@@ -572,10 +759,10 @@ FString APWRNPC::AntagonizeByPlayer(AActor* Player)
 		UpdateTag();
 		static const TCHAR* Scared[] = {
 			TEXT("Whoa — leave me alone!"),
-			TEXT("Security! This person is causing a disturbance!"),
-			TEXT("I'm getting out of here!"),
+			TEXT("Security! Somebody help!"),
 		};
-		return SpeakReturn(Scared[FMath::RandHelper(3)]);
+		const int32 Idx = PickFreshVariant(GetWorld(), TEXT("flee"), 2, LineSalt++);
+		return SpeakReturn(FString::Printf(TEXT("flee_%d"), Idx), Scared[Idx]);
 	}
 }
 
@@ -589,7 +776,9 @@ void APWRNPC::ReceiveMeleeHit(AActor* Attacker, const FVector& Impulse, float Da
 	if (Health <= 35.f || Impulse.Size() > 380.f)
 	{
 		PWRRagdoll(Impulse, (Health <= 0.f) ? 8.f : 4.2f);
-		SayLine(Health <= 0.f ? TEXT("Ugh…!") : TEXT("AAAH!!"), FColor(255, 110, 90), 3.f);
+		SpeakVoiced(Health <= 0.f ? TEXT("hit_car_1") : TEXT("hit_car_0"),
+			Health <= 0.f ? TEXT("Ugh, I need medical assistance!") : TEXT("Oof! Watch it!"),
+			FColor(255, 110, 90), 3.f);
 	}
 	else
 	{
@@ -604,14 +793,20 @@ void APWRNPC::ReceiveMeleeHit(AActor* Attacker, const FVector& Impulse, float Da
 			State = EPWRNPCState::Hostile;
 			StateTimer = 24.f;
 			FocusTarget = Attacker;
-			SayLine(TEXT("YOU JUST HIT ME?! YOU'RE DEAD!"), FColor(255, 95, 70), 3.5f);
+			const int32 Idx = PickFreshVariant(GetWorld(), TEXT("fight"), 2, LineSalt++);
+			SpeakVoiced(FString::Printf(TEXT("fight_%d"), Idx),
+				Idx == 0 ? TEXT("Alright, that's enough! Step up!") : TEXT("You asked for it!"),
+				FColor(255, 95, 70), 3.5f);
 		}
 		else
 		{
 			State = EPWRNPCState::Fleeing;
 			StateTimer = 16.f;
 			DangerOrigin = Attacker ? Attacker->GetActorLocation() : GetActorLocation();
-			SayLine(TEXT("OW!! SOMEBODY HELP!!"), FColor(255, 180, 90), 3.5f);
+			const int32 Idx = PickFreshVariant(GetWorld(), TEXT("flee"), 2, LineSalt++);
+			SpeakVoiced(FString::Printf(TEXT("flee_%d"), Idx),
+				Idx == 0 ? TEXT("Whoa — leave me alone!") : TEXT("Security! Somebody help!"),
+				FColor(255, 180, 90), 3.5f);
 		}
 		UpdateTag();
 	}
@@ -649,13 +844,10 @@ void APWRNPC::BeginHijackPullOut()
 	SeatedVehicle.Reset();
 	if (Tag) Tag->SetVisibility(true);
 	State = EPWRNPCState::Annoyed;
-	static const TCHAR* Yells[] = {
-		TEXT("Hey! What are you doing?! Get off me!"),
-		TEXT("Whoa — my car! Let go!"),
-		TEXT("Stop! Help — someone is taking my car!"),
-		TEXT("Hey! Get out of my car!"),
-	};
-	SayLine(Yells[FMath::RandHelper(4)], FColor(255, 95, 70), 4.5f);
+	const int32 Idx = PickFreshVariant(GetWorld(), TEXT("hijack"), 2, LineSalt++);
+	SpeakVoiced(FString::Printf(TEXT("hijack_%d"), Idx),
+		Idx == 0 ? TEXT("Hey! What are you doing?! Get off me!") : TEXT("Stop! Help — someone is taking my car!"),
+		FColor(255, 95, 70), 4.5f);
 }
 
 void APWRNPC::ReceiveVehicleHit(AActor* Vehicle, const FVector& Impulse, float ImpactSpeedCms)
@@ -673,11 +865,11 @@ void APWRNPC::ReceiveVehicleHit(AActor* Vehicle, const FVector& Impulse, float I
 
 	if (Health <= 1.f)
 	{
-		SayLine(TEXT("Ugh... need medical assistance!"), FColor(255, 70, 60), 4.f);
+		SpeakVoiced(TEXT("hit_car_1"), TEXT("Ugh... need medical assistance!"), FColor(255, 70, 60), 4.f);
 	}
 	else
 	{
-		SayLine(TEXT("Oof! Watch where you're driving!"), FColor(255, 160, 75), 3.5f);
+		SpeakVoiced(TEXT("hit_car_0"), TEXT("Oof! Watch where you're driving!"), FColor(255, 160, 75), 3.5f);
 	}
 	if (bPlayerAttacker)
 	{
@@ -695,13 +887,25 @@ void APWRNPC::OnSecurityPortalAlarm(AActor* Subject, const FVector& PortalLoc, b
 		State = EPWRNPCState::Hostile;
 		StateTimer = 18.f;
 		if (IsPlayerCrimeSource(Subject)) AddSecurityAlert(1);
-		SayLine(FString::Printf(TEXT("Stop right there! Portal alarm triggered for %s! Step back from the checkpoint!"), *DetectedItems), FColor(255, 70, 55), 5.f);
+		SpeakVoiced(TEXT("saf_contraband"),
+			FString::Printf(TEXT("Stop right there! Prohibited item detected (%s)! Step back now!"), *DetectedItems),
+			FColor(255, 70, 55), 5.f);
+	}
+	else if (DetectedItems.Equals(TEXT("NO_BADGE")))
+	{
+		State = EPWRNPCState::Talking;
+		StateTimer = 5.5f;
+		SpeakVoiced(TEXT("saf_badge"),
+			TEXT("No badge detected. Equip your plant badge before entering the Protected Area."),
+			FColor(255, 185, 75), 4.8f);
 	}
 	else
 	{
 		State = EPWRNPCState::Talking;
 		StateTimer = 6.5f;
-		SayLine(FString::Printf(TEXT("Hold on — you tripped the metal detector with %s. Please unequip metal items before passing through."), *DetectedItems), FColor(255, 200, 75), 5.f);
+		SpeakVoiced(TEXT("saf_metal"),
+			FString::Printf(TEXT("Hold on — you tripped the metal detector with %s. Unequip metal items before passing through."), *DetectedItems),
+			FColor(255, 200, 75), 5.f);
 	}
 	UpdateTag();
 }
@@ -732,7 +936,7 @@ void APWRNPC::OnWorldEvent(const FVector& Origin, int32 EventType, AActor* Sourc
 				if (BarkCooldown <= 0.f)
 				{
 					BarkCooldown = 5.f;
-					SayLine(TEXT("FIRE BRIGADE RESPONDING — CLEAR THE AREA!"), FColor(255, 145, 55), 4.f);
+					SpeakVoiced(TEXT("fire_resp"), TEXT("Fire brigade responding! Clear the area!"), FColor(255, 145, 55), 4.f);
 				}
 				UpdateTag();
 				return;
@@ -742,15 +946,10 @@ void APWRNPC::OnWorldEvent(const FVector& Origin, int32 EventType, AActor* Sourc
 		State = EPWRNPCState::Fleeing;
 		StateTimer = 16.f;
 		DangerOrigin = Origin;
-		if (BarkCooldown <= 0.f && Dist < 2400.f)
+		if (BarkCooldown <= 0.f && Dist < 2400.f && !WasSpokenRecently(GetWorld(), TEXT("witness_1"), 4.0))
 		{
 			BarkCooldown = 6.f;
-			static const TCHAR* Boom[] = {
-				TEXT("WATCH OUT!! RUN!!"),
-				TEXT("STAND BACK!! IT'S GOING TO BLOW!!"),
-				TEXT("FIRE!! EVACUATE THE ROAD!!"),
-			};
-			SayLine(Boom[FMath::RandHelper(3)], FColor(255, 130, 50), 3.8f);
+			SpeakVoiced(TEXT("witness_1"), TEXT("Watch out! Run!"), FColor(255, 130, 50), 3.8f);
 		}
 		UpdateTag();
 		return;
@@ -767,7 +966,7 @@ void APWRNPC::OnWorldEvent(const FVector& Origin, int32 EventType, AActor* Sourc
 			if (BarkCooldown <= 0.f)
 			{
 				BarkCooldown = 6.f;
-				SayLine(TEXT("Security responding to vehicle collision — stand clear!"), FColor(255, 210, 100), 3.8f);
+				SpeakVoiced(TEXT("sec_1"), TEXT("Security responding to vehicle collision — stand clear!"), FColor(255, 210, 100), 3.8f);
 			}
 			UpdateTag();
 			return;
@@ -777,10 +976,10 @@ void APWRNPC::OnWorldEvent(const FVector& Origin, int32 EventType, AActor* Sourc
 			State = EPWRNPCState::Fleeing;
 			StateTimer = 8.f;
 			DangerOrigin = Origin;
-			if (BarkCooldown <= 0.f)
+			if (BarkCooldown <= 0.f && !WasSpokenRecently(GetWorld(), TEXT("witness_1"), 3.0))
 			{
 				BarkCooldown = 5.f;
-				SayLine(TEXT("WHOA!! WATCH OUT!!"), FColor(255, 200, 90), 3.f);
+				SpeakVoiced(TEXT("witness_1"), TEXT("Watch out! Run!"), FColor(255, 200, 90), 3.f);
 			}
 		}
 		else if (State == EPWRNPCState::Routine || State == EPWRNPCState::Talking)
@@ -791,12 +990,13 @@ void APWRNPC::OnWorldEvent(const FVector& Origin, int32 EventType, AActor* Sourc
 			if (BarkCooldown <= 0.f && Dist < 1800.f)
 			{
 				BarkCooldown = 7.f;
-				static const TCHAR* Gawk[] = {
-					TEXT("Whoa! Did you see that crash?!"),
-					TEXT("Somebody call medical — that looked rough!"),
-					TEXT("Whoa... that car is completely wrecked!"),
-				};
-				SayLine(Gawk[FMath::RandHelper(3)], FColor(240, 230, 180), 3.6f);
+				const int32 Idx = PickFreshVariant(GetWorld(), TEXT("gawk"), 2, LineSalt++);
+				if (!WasSpokenRecently(GetWorld(), FString::Printf(TEXT("gawk_%d"), Idx), 5.0))
+				{
+					SpeakVoiced(FString::Printf(TEXT("gawk_%d"), Idx),
+						Idx == 0 ? TEXT("Whoa! Did you see that crash?!") : TEXT("Somebody call medical — that looked rough!"),
+						FColor(240, 230, 180), 3.6f);
+				}
 			}
 		}
 		UpdateTag();
@@ -822,10 +1022,10 @@ void APWRNPC::OnWorldEvent(const FVector& Origin, int32 EventType, AActor* Sourc
 			State = EPWRNPCState::Hostile;
 			StateTimer = 28.f;
 			FocusTarget = SourceActor;
-			if (BarkCooldown <= 0.f)
+			if (BarkCooldown <= 0.f && !WasSpokenRecently(GetWorld(), TEXT("sec_engage"), 4.0))
 			{
 				BarkCooldown = 6.f;
-				SayLine(TEXT("SECURITY! STOP RIGHT THERE!!"), FColor(255, 80, 60), 4.f);
+				SpeakVoiced(TEXT("sec_engage"), TEXT("Security! Stop right there! Hands up!"), FColor(255, 80, 60), 4.f);
 			}
 		}
 		else if (Dist < 1800.f && State != EPWRNPCState::Hostile)
@@ -836,12 +1036,13 @@ void APWRNPC::OnWorldEvent(const FVector& Origin, int32 EventType, AActor* Sourc
 			if (BarkCooldown <= 0.f && Dist < 1200.f)
 			{
 				BarkCooldown = 6.f;
-				static const TCHAR* Witness[] = {
-					TEXT("OH MY GOD!! CALL SECURITY!!"),
-					TEXT("HE'S CRAZY!! RUN!!"),
-					TEXT("WHAT IS WRONG WITH THIS GUY?!"),
-				};
-				SayLine(Witness[FMath::RandHelper(3)], FColor(255, 190, 100), 3.5f);
+				const int32 Idx = PickFreshVariant(GetWorld(), TEXT("witness"), 2, LineSalt++);
+				if (!WasSpokenRecently(GetWorld(), FString::Printf(TEXT("witness_%d"), Idx), 5.0))
+				{
+					SpeakVoiced(FString::Printf(TEXT("witness_%d"), Idx),
+						Idx == 0 ? TEXT("Oh my god, call Security!") : TEXT("Watch out! Run!"),
+						FColor(255, 190, 100), 3.5f);
+				}
 			}
 		}
 		UpdateTag();
@@ -853,15 +1054,13 @@ void APWRNPC::OnWorldEvent(const FVector& Origin, int32 EventType, AActor* Sourc
 		State = EPWRNPCState::Dodging;
 		StateTimer = 1.6f;
 		DodgeDir = (GetActorLocation() - Origin).GetSafeNormal2D();
-		if (BarkCooldown <= 0.f && Dist < 700.f)
+		if (BarkCooldown <= 0.f && Dist < 750.f)
 		{
 			BarkCooldown = 4.5f;
-			static const TCHAR* Horn[] = {
-				TEXT("Hey! Easy on the horn, pal!"),
-				TEXT("Watch where you're driving!!"),
-				TEXT("I'm walking here!!"),
-			};
-			SayLine(Horn[FMath::RandHelper(3)], FColor(255, 225, 130), 3.f);
+			const int32 Idx = PickFreshVariant(GetWorld(), TEXT("horn"), 2, LineSalt++);
+			SpeakVoiced(FString::Printf(TEXT("horn_%d"), Idx),
+				Idx == 0 ? TEXT("Alright, alright, I'm moving!") : TEXT("Easy on the horn!"),
+				FColor(255, 225, 130), 3.f);
 		}
 		UpdateTag();
 	}
@@ -1023,6 +1222,16 @@ void APWRNPC::Tick(float Dt)
 	BarkCooldown = FMath::Max(0.f, BarkCooldown - Dt);
 	AttackCooldown = FMath::Max(0.f, AttackCooldown - Dt);
 	RoleInteractCooldown = FMath::Max(0.f, RoleInteractCooldown - Dt);
+	BumpCooldown = FMath::Max(0.f, BumpCooldown - Dt);
+	SpaceCooldown = FMath::Max(0.f, SpaceCooldown - Dt);
+	ClimbReactCooldown = FMath::Max(0.f, ClimbReactCooldown - Dt);
+	ContrabandSpotCooldown = FMath::Max(0.f, ContrabandSpotCooldown - Dt);
+	RainBarkCooldown = FMath::Max(0.f, RainBarkCooldown - Dt);
+	if (BumpCount > 0)
+	{
+		BumpDecayTimer -= Dt;
+		if (BumpDecayTimer <= 0.f) { BumpCount = FMath::Max(0, BumpCount - 1); BumpDecayTimer = 14.f; }
+	}
 	if (FlashTimer > 0.f)
 	{
 		FlashTimer -= Dt;
@@ -1098,6 +1307,10 @@ void APWRNPC::Tick(float Dt)
 		TickGlobalAlert(Dt * 0.15f, bClose);
 	}
 
+	// Physical bump/sprint-slam, personal space, eye-contact, car-climbing, open-contraband sighting & rain awareness!
+	TickPlayerBumpAndSocialAwareness(Dt);
+	if (bRagdoll) return;
+
 	// Active oncoming vehicle dodge scan (5 Hz)
 	TrafficScanAccum += Dt;
 	if (TrafficScanAccum >= 0.18f && State != EPWRNPCState::Dodging)
@@ -1112,7 +1325,7 @@ void APWRNPC::Tick(float Dt)
 			if (BarkCooldown <= 0.f)
 			{
 				BarkCooldown = 3.5f;
-				SayLine(TEXT("WHOA!! WATCH IT!!"), FColor(255, 220, 90), 2.5f);
+				SpeakVoiced(TEXT("witness_1"), TEXT("Whoa! Watch it!"), FColor(255, 220, 90), 2.5f);
 			}
 			UpdateTag();
 		}
@@ -1311,7 +1524,8 @@ void APWRNPC::Tick(float Dt)
 	}
 
 	// ---- ROUTINE PATROL / WORK
-	Mv->MaxWalkSpeed = PaceSpeed;
+	const bool bRaining = CachedWeather.IsValid() && CachedWeather->Rain > 0.35f;
+	Mv->MaxWalkSpeed = bRaining ? (PaceSpeed * 1.35f) : PaceSpeed;
 
 	// Proactive role awareness while on duty!
 	if (RoleInteractCooldown <= 0.f)
@@ -1327,7 +1541,7 @@ void APWRNPC::Tick(float Dt)
 					State = EPWRNPCState::Extinguishing;
 					StateTimer = 30.f;
 					StopRoleAnim();
-					SayLine(TEXT("Vehicle fire spotted! Fire Brigade moving in!"), FColor(255, 145, 55), 3.8f);
+					SpeakVoiced(TEXT("fire_resp"), TEXT("Fire brigade responding! Clear the area!"), FColor(255, 145, 55), 3.8f);
 					UpdateTag();
 					return;
 				}
@@ -1338,36 +1552,42 @@ void APWRNPC::Tick(float Dt)
 		if (APawn* PP = UGameplayStatics::GetPlayerPawn(this, 0))
 		{
 			const float PDist = FVector::Dist2D(PP->GetActorLocation(), GetActorLocation());
-			if (JobRole == EPWRRole::SecurityOfficer && PDist < 420.f && GSecurityAlert == 0)
+			if (JobRole == EPWRRole::SecurityOfficer && PDist < 360.f && GSecurityAlert == 0)
 			{
-				RoleInteractCooldown = 28.f;
+				RoleInteractCooldown = 34.f;
+				State = EPWRNPCState::RoleActing;
+				StateTimer = 3.6f;
+				FocusTarget = PP;
+				const int32 Idx = PickFreshVariant(GetWorld(), TEXT("sec"), 3, LineSalt++);
+				static const TCHAR* SecLines[] = {
+					TEXT("Badge. Keep it visible at all times."),
+					TEXT("Stay on the marked paths and out of restricted zones."),
+					TEXT("No trouble on my shift. Understand?"),
+				};
+				SpeakVoiced(FString::Printf(TEXT("sec_%d"), Idx), SecLines[Idx], FColor(180, 220, 255), 3.6f);
+				UpdateTag();
+				return;
+			}
+			if (JobRole == EPWRRole::HealthPhysicist && PDist < 320.f && Cast<APWRCharacter>(PP))
+			{
+				RoleInteractCooldown = 38.f;
 				State = EPWRNPCState::RoleActing;
 				StateTimer = 3.8f;
 				FocusTarget = PP;
 				PlayRoleAnim(TEXT("/Game/Characters/Mannequins/Anims/Pistol/MF_Pistol_Idle_ADS.MF_Pistol_Idle_ADS"), true);
-				static const TCHAR* SecCheck[] = {
-					TEXT("Hold up — badge check. Keep your plant ID visible at all times."),
-					TEXT("Checkpoint clear. Stay on marked pedestrian routes."),
-					TEXT("All clear — proceed through the sally port."),
+				const int32 Idx = PickFreshVariant(GetWorld(), TEXT("hp"), 3, LineSalt++);
+				static const TCHAR* HPLines[] = {
+					TEXT("Frisk out when you leave the radiation control area. No exceptions."),
+					TEXT("Stay behind the yellow rope. Dose rate is elevated."),
+					TEXT("Got your dosimeter clipped on? Good."),
 				};
-				SayLine(SecCheck[FMath::RandHelper(3)], FColor(180, 220, 255), 3.6f);
-				UpdateTag();
-				return;
-			}
-			if (JobRole == EPWRRole::HealthPhysicist && PDist < 340.f && Cast<APWRCharacter>(PP))
-			{
-				RoleInteractCooldown = 32.f;
-				State = EPWRNPCState::RoleActing;
-				StateTimer = 4.0f;
-				FocusTarget = PP;
-				PlayRoleAnim(TEXT("/Game/Characters/Mannequins/Anims/Pistol/MF_Pistol_Idle_ADS.MF_Pistol_Idle_ADS"), true);
-				SayLine(TEXT("Hold still a sec — scanning your boots with the Geiger wand... 0.06 mrem/hr, clean!"), FColor(255, 240, 120), 4.f);
+				SpeakVoiced(FString::Printf(TEXT("hp_%d"), Idx), HPLines[Idx], FColor(255, 240, 120), 4.f);
 				UpdateTag();
 				return;
 			}
 		}
 
-		// 3) Shift Supervisors & coworkers pause briefly to coordinate when passing each other!
+		// 3) Shift Supervisors & coworkers pause briefly to coordinate when passing each other (anti-echo varied lines!)
 		if (!bDwelling && (JobRole == EPWRRole::ShiftSupervisor || JobRole == EPWRRole::Engineer || JobRole == EPWRRole::FieldOperator))
 		{
 			for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
@@ -1376,26 +1596,30 @@ void APWRNPC::Tick(float Dt)
 				if (!Other || Other == this || Other->State != EPWRNPCState::Routine || Other->bRagdoll) continue;
 				if (FVector::Dist2D(Other->GetActorLocation(), GetActorLocation()) < 220.f)
 				{
-					RoleInteractCooldown = 26.f;
-					Other->RoleInteractCooldown = 26.f;
+					RoleInteractCooldown = 32.f;
+					Other->RoleInteractCooldown = 32.f;
 					State = EPWRNPCState::RoleActing;
-					StateTimer = 3.2f;
+					StateTimer = 3.0f;
 					FocusTarget = Other;
 					Other->State = EPWRNPCState::RoleActing;
-					Other->StateTimer = 3.2f;
+					Other->StateTimer = 3.0f;
 					Other->FocusTarget = this;
 					UpdateTag();
 					Other->UpdateTag();
 					if (APawn* PP = UGameplayStatics::GetPlayerPawn(this, 0))
 					{
-						if (FVector::Dist2D(PP->GetActorLocation(), GetActorLocation()) < 1400.f)
+						if (FVector::Dist2D(PP->GetActorLocation(), GetActorLocation()) < 1350.f)
 						{
-							if (JobRole == EPWRRole::ShiftSupervisor)
-								SayLine(TEXT("Status on Unit 2 secondary side? Everything holding nominal?"), FColor(215, 235, 255), 3.4f);
-							else if (JobRole == EPWRRole::Engineer)
-								SayLine(TEXT("Hey — got the updated work package for the main feed pump."), FColor(215, 235, 255), 3.4f);
-							else
-								SayLine(TEXT("Morning! Pump bay looks quiet today."), FColor(215, 235, 255), 3.0f);
+							static const TCHAR* ChatLines[] = {
+								TEXT("Morning! Everything looking steady on your end?"),
+								TEXT("Hey, did you catch the shift turnover notes?"),
+								TEXT("Nice ocean breeze out here today."),
+								TEXT("Unit 2 is running smooth. Knock on wood."),
+								TEXT("Gotta grab coffee before the next walkdown."),
+								TEXT("Quiet shift so far, hope it stays that way."),
+							};
+							const int32 Idx = PickFreshVariant(GetWorld(), TEXT("chat"), 6, LineSalt++);
+							SpeakVoiced(FString::Printf(TEXT("chat_%d"), Idx), ChatLines[Idx], FColor(215, 235, 255), 3.4f);
 						}
 					}
 					return;
@@ -1594,4 +1818,251 @@ void APWRNPC::TickRoleDwellBehavior(float Dt)
 	}
 	}
 }
+
+void APWRNPC::TickPlayerBumpAndSocialAwareness(float Dt)
+{
+	UWorld* W = GetWorld();
+	if (!W || bRagdoll || State == EPWRNPCState::SeatedDriver) return;
+
+	const FVector MyLoc = GetActorLocation();
+
+	// 1) Natural NPC-to-NPC gentle lateral sidestep so walking workers never clip straight through each other
+	if (State == EPWRNPCState::Routine && !bDwelling)
+	{
+		for (TActorIterator<APWRNPC> It(W); It; ++It)
+		{
+			APWRNPC* Other = *It;
+			if (!Other || Other == this || Other->bRagdoll || Other->State == EPWRNPCState::SeatedDriver) continue;
+			const FVector Delta = MyLoc - Other->GetActorLocation();
+			const float D2 = Delta.Size2D();
+			if (D2 > 5.f && D2 < 82.f && FMath::Abs(Delta.Z) < 110.f)
+			{
+				AddMovementInput(Delta.GetSafeNormal2D(), 0.75f);
+				break;
+			}
+		}
+	}
+
+	// 2) Rain / storm human reaction (hurry along & occasional voiced remark)
+	if (CachedWeather.IsValid() && CachedWeather->Rain > 0.35f && RainBarkCooldown <= 0.f
+		&& State == EPWRNPCState::Routine)
+	{
+		if (APawn* PP = UGameplayStatics::GetPlayerPawn(this, 0))
+		{
+			if (FVector::Dist2D(PP->GetActorLocation(), MyLoc) < 850.f && !WasSpokenRecently(W, TEXT("rain_0"), 45.0))
+			{
+				RainBarkCooldown = 90.f;
+				SpeakVoiced(TEXT("rain_0"), TEXT("Great, rain on my shift. Better get moving."), FColor(185, 215, 245), 3.6f);
+			}
+		}
+	}
+
+	// All remaining checks interact with the on-foot player character
+	APWRCharacter* PC = Cast<APWRCharacter>(UGameplayStatics::GetPlayerPawn(this, 0));
+	if (!PC || PC->IsRagdolling()) return;
+
+	const FVector PLoc = PC->GetActorLocation();
+	const FVector FromPlayer = MyLoc - PLoc;
+	const float Dist2D = FromPlayer.Size2D();
+	const float Dz = FMath::Abs(FromPlayer.Z);
+
+	// 3) PHYSICAL BUMP / RUNNING INTO NPC (walk bump vs hard sprint slam!)
+	if (Dist2D < 88.f && Dz < 115.f && BumpCooldown <= 0.f)
+	{
+		const FVector PVel = PC->GetVelocity();
+		const FVector PushDir = (Dist2D > 4.f) ? FromPlayer.GetSafeNormal2D() : PC->GetActorForwardVector().GetSafeNormal2D();
+		const float ApproachSpeed = FVector::DotProduct(FVector(PVel.X, PVel.Y, 0.f), PushDir);
+
+		if (ApproachSpeed > 330.f)
+		{
+			// Hard sprint slam!
+			BumpCooldown = 2.6f;
+			BumpDecayTimer = 18.f;
+			BumpCount += 2;
+			FocusTarget = PC;
+			StopRoleAnim();
+
+			static const TCHAR* SlamLines[] = {
+				TEXT("Hey! Slow down, you almost flattened me!"),
+				TEXT("Whoa! What is the rush? Watch it!"),
+				TEXT("Are you kidding me? Look where you're running!"),
+			};
+			const int32 Idx = PickFreshVariant(W, TEXT("slam"), 3, LineSalt++);
+			SpeakVoiced(FString::Printf(TEXT("slam_%d"), Idx), SlamLines[Idx], FColor(255, 165, 80), 3.8f);
+
+			if (ApproachSpeed > 490.f)
+			{
+				PendingGrudge = (BumpCount >= 4) ? Cast<AActor>(PC) : nullptr;
+				PWRRagdoll(PushDir * 360.f + FVector(0.f, 0.f, 95.f), 2.4f);
+				return;
+			}
+			LaunchCharacter(PushDir * 290.f + FVector(0.f, 0.f, 85.f), true, false);
+			if (BumpCount >= 4)
+			{
+				if (bBrave || JobRole == EPWRRole::SecurityOfficer)
+				{
+					State = EPWRNPCState::Hostile;
+					StateTimer = 16.f;
+					if (JobRole == EPWRRole::SecurityOfficer) AddSecurityAlert(1);
+				}
+				else
+				{
+					State = EPWRNPCState::Fleeing;
+					StateTimer = 11.f;
+					DangerOrigin = PLoc;
+				}
+			}
+			else
+			{
+				State = EPWRNPCState::Annoyed;
+				StateTimer = 4.2f;
+			}
+			UpdateTag();
+			return;
+		}
+		else if (ApproachSpeed > 65.f || Dist2D < 64.f)
+		{
+			// Walk / jog bump: step back, stop, face player, natural voiced reaction!
+			BumpCooldown = 2.2f;
+			BumpDecayTimer = 16.f;
+			++BumpCount;
+			FocusTarget = PC;
+			StopRoleAnim();
+			GetCharacterMovement()->StopMovementImmediately();
+			LaunchCharacter(PushDir * 135.f + FVector(0.f, 0.f, 35.f), false, false);
+
+			if (BumpCount >= 4)
+			{
+				if (bBrave || JobRole == EPWRRole::SecurityOfficer)
+				{
+					State = EPWRNPCState::Hostile;
+					StateTimer = 16.f;
+					SpeakVoiced(TEXT("fight_0"), TEXT("Alright, that's enough! Step up!"), FColor(255, 110, 80), 3.6f);
+				}
+				else
+				{
+					State = EPWRNPCState::Fleeing;
+					StateTimer = 10.f;
+					DangerOrigin = PLoc;
+					SpeakVoiced(TEXT("flee_0"), TEXT("Whoa — leave me alone!"), FColor(255, 190, 95), 3.6f);
+				}
+			}
+			else if (BumpCount == 3)
+			{
+				State = EPWRNPCState::Annoyed;
+				StateTimer = 4.8f;
+				const int32 Idx = PickFreshVariant(W, TEXT("warn"), 3, LineSalt++);
+				static const TCHAR* WarnLines[] = {
+					TEXT("Excuse me? What is your problem?"),
+					TEXT("Hey — back off before I call Security."),
+					TEXT("Whoa, easy! Keep walking."),
+				};
+				SpeakVoiced(FString::Printf(TEXT("warn_%d"), Idx), WarnLines[Idx], FColor(255, 185, 95), 3.8f);
+			}
+			else
+			{
+				State = EPWRNPCState::Talking;
+				StateTimer = 2.8f;
+				static const TCHAR* BumpLines[] = {
+					TEXT("Whoa, watch where you're going!"),
+					TEXT("Hey, excuse me!"),
+					TEXT("Easy there, plenty of room!"),
+					TEXT("Careful! Almost knocked me over."),
+					TEXT("Hey, watch it!"),
+					TEXT("Oof, pardon you."),
+				};
+				const int32 Idx = PickFreshVariant(W, TEXT("bump"), 6, LineSalt++);
+				SpeakVoiced(FString::Printf(TEXT("bump_%d"), Idx), BumpLines[Idx], FColor(255, 230, 160), 3.2f);
+			}
+			UpdateTag();
+			return;
+		}
+	}
+
+	// 4) PERSONAL SPACE / STARING AWARENESS & NATURAL EYE CONTACT
+	if (State == EPWRNPCState::Routine && Dist2D < 120.f && Dz < 110.f && PC->GetVelocity().Size2D() < 95.f)
+	{
+		const FVector ToNPC = FromPlayer.GetSafeNormal2D();
+		const float FacingDot = FVector::DotProduct(PC->GetActorForwardVector().GetSafeNormal2D(), ToNPC);
+		if (FacingDot > 0.55f)
+		{
+			PersonalSpaceTimer += Dt;
+			if (PersonalSpaceTimer >= 2.6f && SpaceCooldown <= 0.f)
+			{
+				PersonalSpaceTimer = 0.f;
+				SpaceCooldown = 18.f;
+				FocusTarget = PC;
+				State = EPWRNPCState::Talking;
+				StateTimer = 3.5f;
+				LaunchCharacter(ToNPC * 90.f, false, false);
+				static const TCHAR* SpaceLines[] = {
+					TEXT("Uh, can I help you with something?"),
+					TEXT("You're standing a little close, pal."),
+					TEXT("Need something, or just staring?"),
+				};
+				const int32 Idx = PickFreshVariant(W, TEXT("space"), 3, LineSalt++);
+				SpeakVoiced(FString::Printf(TEXT("space_%d"), Idx), SpaceLines[Idx], FColor(225, 235, 255), 3.5f);
+				UpdateTag();
+				return;
+			}
+		}
+	}
+	else
+	{
+		PersonalSpaceTimer = FMath::Max(0.f, PersonalSpaceTimer - Dt * 1.5f);
+	}
+
+	// Subtle natural glance/turn toward nearby player while idling/dwelling within 3.2 m
+	if (State == EPWRNPCState::Routine && bDwelling && !bPlayingRoleAnim && Dist2D < 320.f && Dz < 110.f)
+	{
+		FaceActor(PC, Dt, 2.5f);
+	}
+
+	// 5) CLIMBING ON TOP OF A VEHICLE REACTION
+	if (ClimbReactCooldown <= 0.f && Dist2D < 950.f
+		&& (State == EPWRNPCState::Routine || State == EPWRNPCState::Talking))
+	{
+		bool bStandingOnCar = false;
+		if (UCharacterMovementComponent* PMv = PC->GetCharacterMovement())
+		{
+			if (Cast<APWRVehicle>(PMv->CurrentFloor.HitResult.GetActor()))
+			{
+				bStandingOnCar = true;
+			}
+		}
+		if (bStandingOnCar && !WasSpokenRecently(W, TEXT("climb_0"), 9.0))
+		{
+			ClimbReactCooldown = 16.f;
+			FocusTarget = PC;
+			State = EPWRNPCState::Annoyed;
+			StateTimer = 4.0f;
+			SpeakVoiced(TEXT("climb_0"), TEXT("Hey! Get off that vehicle!"), FColor(255, 200, 100), 3.6f);
+			UpdateTag();
+			return;
+		}
+	}
+
+	// 6) OPEN CONTRABAND SIGHTING BY SECURITY OFFICERS
+	if (JobRole == EPWRRole::SecurityOfficer && ContrabandSpotCooldown <= 0.f
+		&& Dist2D < 900.f && Dz < 220.f && PWRHasProhibited(PC->GetEquippedItemMask()))
+	{
+		FHitResult LOS;
+		FCollisionQueryParams Q(SCENE_QUERY_STAT(PWRContrabandLOS), false, this);
+		Q.AddIgnoredActor(PC);
+		const bool bVisible = !W->LineTraceSingleByChannel(LOS, MyLoc + FVector(0, 0, 55.f), PLoc + FVector(0, 0, 45.f), ECC_WorldStatic, Q);
+		if (bVisible)
+		{
+			ContrabandSpotCooldown = 12.f;
+			FocusTarget = PC;
+			State = EPWRNPCState::Hostile;
+			StateTimer = 22.f;
+			AddSecurityAlert(1);
+			SpeakVoiced(TEXT("sec_contraband_sight"),
+				TEXT("Hey! What are you carrying there?! Put that away and step back!"),
+				FColor(255, 70, 55), 4.8f);
+			UpdateTag();
+		}
+	}
+}
+
 

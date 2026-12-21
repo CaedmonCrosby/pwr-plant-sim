@@ -8,8 +8,11 @@
 class UTextRenderComponent;
 class UStaticMeshComponent;
 class UPointLightComponent;
+class UAudioComponent;
+class USoundWave;
 class UAnimSequence;
 class APWRVehicle;
+class APWRWeather;
 
 UENUM(BlueprintType)
 enum class EPWRRole : uint8
@@ -132,6 +135,8 @@ protected:
 	FVector AvoidSteer(const FVector& DesiredDir) const;
 	bool CheckOncomingTraffic(FVector& OutDodgeDir) const;
 	void SayLine(const FString& Text, const FColor& Col = FColor::White, float Dur = 4.2f);
+	void SpeakVoiced(const FString& LineId, const FString& DisplayText, const FColor& Col = FColor::White, float Dur = 4.2f, bool bShowOnScreen = true);
+	void TickPlayerBumpAndSocialAwareness(float Dt);
 	void FaceActor(AActor* Target, float Dt, float Rate = 8.f);
 
 	UPROPERTY() TObjectPtr<UTextRenderComponent> Tag;
@@ -139,6 +144,19 @@ protected:
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Hair;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> ToolProp;
 	UPROPERTY() TObjectPtr<UPointLightComponent> CameraFlash;
+	UPROPERTY() TObjectPtr<UAudioComponent> VoiceAudio;
+
+	FString VoiceProfile = TEXT("m0");
+	float VoicePitch = 1.f;
+	float BumpCooldown = 0.f;
+	int32 BumpCount = 0;
+	float BumpDecayTimer = 0.f;
+	float PersonalSpaceTimer = 0.f;
+	float SpaceCooldown = 0.f;
+	float ClimbReactCooldown = 0.f;
+	float ContrabandSpotCooldown = 0.f;
+	float RainBarkCooldown = 0.f;
+	TWeakObjectPtr<APWRWeather> CachedWeather;
 
 	int32 StopIdx = 0;
 	int32 Dir = 1;

@@ -74,12 +74,12 @@ void APWRSecurityPortal::EnsureSAFPortalsSpawned(UWorld* World)
 	{
 		return; // Already spawned
 	}
-	// Exact world UE positions of the 4 SAF walk-through portal arches (siteb.py saf local_build at -10,-166 rot +90)
+	// Exact world UE positions of the 4 SAF walk-through portal arches (siteb.py saf local_build at -10,-148 rot +90, arches at lx=+3.5)
 	static const FVector ArchLocs[4] = {
-		FVector(-550.f,  16120.f, 1000.f),
-		FVector(-850.f,  16120.f, 1000.f),
-		FVector(-1150.f, 16120.f, 1000.f),
-		FVector(-1450.f, 16120.f, 1000.f),
+		FVector(-550.f,  14450.f, 1000.f),
+		FVector(-850.f,  14450.f, 1000.f),
+		FVector(-1150.f, 14450.f, 1000.f),
+		FVector(-1450.f, 14450.f, 1000.f),
 	};
 	for (int32 i = 0; i < 4; ++i)
 	{
@@ -216,6 +216,20 @@ void APWRSecurityPortal::ScanActor(AActor* Actor, uint32 ItemMask, const FString
 		{
 			GEngine->AddOnScreenDebugMessage(-1, 4.f, FColor(255, 160, 60),
 				FString::Printf(TEXT("SAF PORTAL %d: NO PLANT BADGE DETECTED — press [1] to equip your Plant Badge!"), LaneIndex));
+		}
+		if (bIsPlayer)
+		{
+			if (UWorld* W = GetWorld())
+			{
+				for (TActorIterator<APWRNPC> It(W); It; ++It)
+				{
+					if (It->JobRole == EPWRRole::SecurityOfficer && FVector::Dist(It->GetActorLocation(), ArchPos) < 1800.f)
+					{
+						It->OnSecurityPortalAlarm(Actor, ArchPos, false, TEXT("NO_BADGE"));
+						break;
+					}
+				}
+			}
 		}
 		return;
 	}

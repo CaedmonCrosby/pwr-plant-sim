@@ -63,8 +63,9 @@ for k in range(4):
 # vehicle sally port (y=-148, x -48..-32) and the gate house at (-26,-156)
 npc(R.SECURITY_OFFICER, [(-40, -154, Z0, 30, "Checking badges at the vehicle sally port", 90.0), (-34, -154, Z0, 20, "Inspecting a vehicle", 270.0)], pingpong=True, speed=120.0, folder="NPC/Security")
 npc(R.SECURITY_OFFICER, [(-24, -153, Z0, 25, "Manning the gate house", 90.0), (-24, -159, Z0, 15, "Radio check", 90.0)], pingpong=True, speed=120.0, folder="NPC/Security")
-# Security Access Facility (people portal / x-ray + explosive detector) at (-10,-166)
-npc(R.SECURITY_OFFICER, [(-14, -163, Z0, 25, "Screening arriving staff at the SAF", 0.0), (-6, -163, Z0, 15, "Reading an x-ray image", 0.0)], pingpong=True, speed=120.0, folder="NPC/Security")
+# Security Access Facility (people portal / x-ray + metal detectors) cleanly at (-10,-148), spanning y=-161..-135!
+npc(R.SECURITY_OFFICER, [(-13.2, -145.5, Z0, 22, "Monitoring walk-through metal detectors at the SAF", 90.0), (-6.8, -145.5, Z0, 18, "Reviewing X-ray baggage scans at the SAF", 90.0)], pingpong=True, speed=115.0, folder="NPC/Security")
+npc(R.SECURITY_OFFICER, [(-10.0, -158.0, Z0, 24, "Checking plant badges at the SAF north entrance", -90.0), (-10.0, -154.0, Z0, 14, "Directing arriving staff into screening lanes", 90.0)], pingpong=True, speed=115.0, folder="NPC/Security")
 
 # ---------------------------------------------------------------- main control room (Level 2 of the control building)
 # Two SONGS 9-bay horseshoes centered at (-35.8, -8.8) [Unit 2] and (-35.8, +8.8) [Unit 3], R=5.4 m opening WEST.
@@ -120,8 +121,11 @@ npc(R.MAINTENANCE, [(-58, -168, Z0, 6, "Staging tools from the shop"), (36, -168
 npc(R.MAINTENANCE, [(30, -172, Z0, 8, "Hanging a clearance tag"), (96, -172, Z0, 10, "Walking down a work package")], pingpong=True, speed=150.0, folder="NPC/Maintenance")
 # outside the PA fence on the SE (Unit 3) side: tank farm and training building
 npc(R.MAINTENANCE, [(-50, 160, Z0, 8, "Replacing a light fixture"), (20, 160, Z0, 8, "Checking fuel-oil tank farm valves")], pingpong=True, speed=150.0, folder="NPC/Maintenance")
-# diesel generator buildings
-npc(R.MAINTENANCE, [(-49, -126, Z0, 12, "Running the emergency diesel monthly test"), (-36, -126, Z0, 8, "Checking diesel fuel oil day tank")], pingpong=True, speed=150.0, folder="NPC/Maintenance")
+# diesel generator buildings (cleanly along West PA edge at (-57, +-112), east door at x=-50)
+npc(R.MAINTENANCE, [(-48.5, -118, Z0, 12, "Running the emergency diesel monthly test"), (-48.5, -106, Z0, 8, "Checking diesel fuel oil day tank")], pingpong=True, speed=150.0, folder="NPC/Maintenance")
+# Control Building L0 Lobby & Protected Area central spine staff
+npc(R.SECURITY_OFFICER, [(-57, -1, Z0, 22, "Staffing the Control Building lobby security desk", 180.0), (-54, -1, Z0, 14, "Checking Control Building access logs", 0.0)], pingpong=True, speed=115.0, folder="NPC/Security")
+npc(R.ENGINEER, [(-43, -22, Z0, 8, "Walking along the Control Building north plaza"), (-10, -124, Z0, 8, "Reviewing Protected Area work permits")], pingpong=True, speed=140.0, folder="NPC/Engineers")
 # switchyard bench (230 kV)
 npc(R.MAINTENANCE, [(-138, -60, ZB, 8, "Inspecting 230 kV breaker SF6 gauges"), (-138, 60, ZB, 10, "Walking down the switchyard")], pingpong=True, speed=150.0, folder="NPC/Maintenance")
 npc(R.FIREFIGHTER, [(36, -176, Z0, 10, "Fire watch: extinguisher walkdown"), (60, -176, Z0, 12, "Hydrant flow check")], pingpong=True, speed=150.0, folder="NPC/Fire")
@@ -135,12 +139,21 @@ npc(R.CHEMIST, [(31, 28, Z0, 20, "Sampling the demineralized water tank", 180.0)
 npc(R.CHEMIST, [(31, -28, Z0, 20, "Sampling the condensate storage tank", 180.0), (31, -38, Z0, 12, "Logging chemistry results")], pingpong=True, speed=120.0, folder="NPC/Chemistry")
 
 # ---------------------------------------------------------------- commuters + visitors
-# P1 (x -72..-32, y -200..-173) -> gate house / SAF (-10,-166)
+# P1 -> crosswalk -> SAF (-10,-148) -> Protected Area covered walkway (-3.5) toward Control Building!
 for k in range(7):
     ff = rng.random() < 0.4
-    off = -4.0 if k % 2 else 4.0
-    r = [(-52 + off, -188, Z0, 4, "Arriving for shift"), (-14 + off * 0.3, -166, Z0, 6, "Badging in at the SAF")]
-    npc(R.FIELD_OPERATOR if k % 3 == 0 else R.MAINTENANCE, r, pingpong=True, start=k % 2, speed=rng.uniform(125, 165), female=ff, folder="NPC/Commuters")
+    lane_x = [-14.5, -11.5, -8.5, -5.5][k % 4]
+    entry_x = -10.5 + (k % 3) * 0.5
+    r = [
+        (-52.0 + k * 2.5, -186.0, Z0, 4, "Arriving for shift"),
+        (entry_x, -165.0 + (k % 2) * 1.2, Z0, 2, "Entering the Security Access Facility"),
+        (lane_x, -152.0, Z0, 5, "Placing gear on the X-ray conveyor"),
+        (lane_x, -143.5, Z0, 4, "Passing through the SAF metal detector"),
+        (-3.5, -130.0 + (k % 3) * 2.5, Z0, 3, "Walking the Protected Area covered walkway"),
+        (-3.5, -94.0, Z0, 3, "Heading toward Control Building"),
+        (-49.5, -86.0, Z0, 4, "Approaching Control Building Plaza"),
+    ]
+    npc(R.FIELD_OPERATOR if k % 3 == 0 else R.MAINTENANCE, r, pingpong=True, start=k % len(r), speed=rng.uniform(125, 160), female=ff, folder="NPC/Commuters")
 # visitors on the beach side of the north parking and along the sea wall
 for k in range(3):
     npc(R.VISITOR, [(12, -190, Z0, 8, "Waiting for a plant tour"), (60, -194, Z0, 10, "Taking photos of the plant"), (24, -176, Z0, 6, "Heading to the parking lot")], speed=115.0, start=k, folder="NPC/Visitors")

@@ -248,49 +248,183 @@ def guard_tower(mb, x, y, rot=0.0):
 
 
 def saf(mb, cx, cy, rng):
-    """Modern Nuclear Security Access Facility: clean ceiling/lighting, X-ray conveyors, reactive metal-detector portals, turnstiles & glass security desk."""
-    sx, sy = 32.0, 14.0
-    ops = [O('W', 0, 8.0, 3.2), O('E', 0, 8.0, 3.2), O('S', -8, 3.0, 2.6, glass='glass_blue', mull=1), O('S', 8, 3.0, 2.6, glass='glass_blue', mull=1)]
-    for k in range(5):
-        ops.append(O('N', -12 + k * 6, 3.0, 1.8, sill=1.0, glass='glass_blue', mull=1))
-    shell(mb, cx, cy, sx, sy, Z, 5.0, 0.35, 'concrete', 0.0, ops=ops, parapet=0.6, floor_mat='tile_floor')
-    # Clean dropped acoustic ceiling + recessed LED troffers + 3 evenly spaced non-glitching lights!
-    box2(mb, cx - 15.6, cy - 6.6, cx + 15.6, cy + 6.6, Z + 4.50, Z + 4.62, 'mcr_ceil_tile', bottom=True)
-    for lx in (cx - 9.0, cx, cx + 9.0):
-        for ly in (cy - 3.2, cy + 3.2):
-            box(mb, lx, ly, Z + 4.44, 1.8, 0.6, 0.05, 'mcr_bench_dark')
-            box(mb, lx, ly, Z + 4.42, 1.65, 0.48, 0.02, 'lamp')
-        light(lx, cy, Z + 3.95, 1350.0, 1100.0, (1.0, 0.97, 0.93))
-    # Yellow floor queue lane markers leading into screening arches
+    """Authentic, high-detail Nuclear Security Access Facility (CAS/SAF):
+    26 m x 16 m architectural screening hall (local -X = North public entry, +X = South Protected Area exit).
+    Features exterior canopy + anti-ram bollards, 3D T-bar acoustic ceiling with LED troffers & CCTV domes,
+    ballistic-glass security booth, stanchion queues, tray tables, detailed X-ray scanners with steel rollers
+    & lead curtains, 4 multi-zone walk-through metal detectors (aligned with APWRSecurityPortal at lx=+3.5),
+    biometric badge pedestals, optical glass-wing turnstiles, and exit PPE/dosimeter station."""
+    sx, sy, H = 26.0, 16.0, 4.6
+    # Wide architectural storefront openings on West (North entry) & East (South PA exit), framed clerestory windows on sides
+    ops = [
+        O('W', 0, 6.4, 3.0),
+        O('E', 0, 6.4, 3.0),
+        O('S', -7.0, 3.2, 1.5, sill=1.25, glass='glass_blue', mull=2),
+        O('S',  0.0, 3.2, 1.5, sill=1.25, glass='glass_blue', mull=2),
+        O('S',  7.0, 3.2, 1.5, sill=1.25, glass='glass_blue', mull=2),
+        O('N', -7.0, 3.2, 1.5, sill=1.25, glass='glass_blue', mull=2),
+        O('N',  0.0, 3.2, 1.5, sill=1.25, glass='glass_blue', mull=2),
+        O('N',  7.0, 3.2, 1.5, sill=1.25, glass='glass_blue', mull=2),
+    ]
+    shell(mb, cx, cy, sx, sy, Z, H, 0.35, 'plaster_grey', 0.0, ops=ops, parapet=0.65, floor_mat='tile_floor')
+
+    # Exterior architectural details: precast concrete lower wainscot, roof fascia trim & overhanging entry canopies
+    box2(mb, cx - sx / 2 - 0.08, cy - sy / 2 - 0.08, cx + sx / 2 + 0.08, cy + sy / 2 + 0.08, Z + H + 0.45, Z + H + 0.72, 'mcr_bench_dark')
+    for side_x, sgn in ((cx - sx / 2, -1.0), (cx + sx / 2, 1.0)):
+        # Overhanging anodized-aluminum entrance canopy + support columns + recessed downlights
+        box(mb, side_x + sgn * 1.4, cy, Z + 3.25, 2.8, 9.2, 0.24, 'mcr_bench_dark')
+        box(mb, side_x + sgn * 1.4, cy, Z + 3.12, 2.5, 8.8, 0.04, 'mcr_ceil_tile')
+        for py in (-4.1, 4.1):
+            box(mb, side_x + sgn * 2.5, cy + py, Z, 0.20, 0.20, 3.25, 'steel_dark')
+        for ly in (-2.6, 0.0, 2.6):
+            box(mb, side_x + sgn * 1.4, cy + ly, Z + 3.09, 0.9, 0.35, 0.03, 'lamp')
+        # Aluminum storefront door frame + propped-open glass double doors (walkable 4.2 m clear opening!)
+        box(mb, side_x, cy - 3.15, Z, 0.42, 0.14, 3.0, 'mcr_trim_alum')
+        box(mb, side_x, cy + 3.15, Z, 0.42, 0.14, 3.0, 'mcr_trim_alum')
+        box(mb, side_x, cy, Z + 2.95, 0.42, 6.45, 0.12, 'mcr_trim_alum')
+        for py in (-2.55, 2.55):
+            box(mb, side_x - sgn * 0.65, cy + py, Z + 0.02, 1.25, 0.08, 2.70, 'mcr_trim_alum')
+            box(mb, side_x - sgn * 0.65, cy + py, Z + 0.25, 1.05, 0.04, 2.20, 'glass')
+    # Heavy anti-ram crash bollards outside North entry (lx = -15.4) spaced with a 1.84 m center pedestrian gap (blocks cars, clear for people!)
+    for by in (-6.6, -4.8, -3.0, -1.05, 1.05, 3.0, 4.8, 6.6):
+        cyl(mb, cx - sx / 2 - 2.4, cy + by, Z, 0.13, 1.02, 10, 'steel_dark', cap_top=True)
+        cyl(mb, cx - sx / 2 - 2.4, cy + by, Z + 0.68, 0.135, 0.18, 10, 'paint_yellow', cap_top=True)
+    # Flush concrete exterior entrance plaza on North side (bridges road at Z=10.0 smoothly to SAF floor at Z=10.03!)
+    box2(mb, cx - sx / 2 - 4.8, cy - 7.8, cx - sx / 2, cy + 7.8, Z - 0.15, Z + 0.03, 'concrete_new', top='concrete_new', bottom=False)
+    # South exit concrete apron flush with Protected Area concrete yard deck
+    box2(mb, cx + sx / 2, cy - 7.8, cx + sx / 2 + 2.4, cy + 7.8, Z - 0.15, Z + 0.03, 'concrete_new', top='concrete_new', bottom=False)
+    # Crisp raised interior tile floor slab (+3 cm) so underlying terrain never pokes through
+    box2(mb, cx - sx / 2 + 0.25, cy - sy / 2 + 0.25, cx + sx / 2 - 0.25, cy + sy / 2 - 0.25, Z - 0.02, Z + 0.035, 'tile_floor', top='tile_floor', bottom=False)
+
+    # Interior floor: recessed black rubber walk-off entry mats, dark cove baseboards & brushed aluminum chair-rails
+    box2(mb, cx - 12.4, cy - 3.4, cx - 9.8, cy + 3.4, Z + 0.04, Z + 0.055, 'paint_black')
+    box2(mb, cx + 9.8,  cy - 3.4, cx + 12.4, cy + 3.4, Z + 0.04, Z + 0.055, 'paint_black')
+    # Interior wall wainscot trim & aluminum wall bumper rails along S/N interior walls
+    for sy_s, off in ((cy - 7.62, 0.04), (cy + 7.62, -0.04)):
+        box(mb, cx, sy_s + off, Z + 0.01, sx - 0.8, 0.05, 0.16, 'mcr_bench_dark')   # cove baseboard
+        box(mb, cx, sy_s + off, Z + 1.02, sx - 0.8, 0.05, 0.09, 'mcr_trim_alum')    # waist bumper rail
+        # Proper window sills & vertical trim frames around each window
+        for wx in (-7.0, 0.0, 7.0):
+            box(mb, cx + wx, sy_s + off * 1.5, Z + 1.18, 3.45, 0.18, 0.08, 'mcr_trim_alum')
+            box(mb, cx + wx, sy_s + off * 1.5, Z + 2.76, 3.45, 0.18, 0.08, 'mcr_trim_alum')
+
+    # Full 3D T-Bar Suspended Acoustic Ceiling Grid + Recessed 2x4 LED Troffers + CCTV Domes + Even Lights!
+    cz = Z + 4.10
+    box2(mb, cx - 12.6, cy - 7.6, cx + 12.6, cy + 7.6, cz, cz + 0.12, 'mcr_ceil_tile', bottom=True)
+    gx = cx - 11.5
+    while gx < cx + 12.0:
+        box(mb, gx, cy, cz - 0.03, 0.04, 15.0, 0.04, 'mcr_trim_alum')
+        gx += 2.2
+    gy = cy - 6.6
+    while gy < cy + 7.0:
+        box(mb, cx, gy, cz - 0.03, 25.0, 0.04, 0.04, 'mcr_trim_alum')
+        gy += 2.2
+    for lx in (cx - 8.5, cx - 2.5, cx + 3.5, cx + 9.0):
+        for ly in (cy - 4.2, cy, cy + 4.2):
+            box(mb, lx, ly, cz - 0.05, 1.40, 0.65, 0.04, 'mcr_bench_dark')
+            box(mb, lx, ly, cz - 0.065, 1.28, 0.54, 0.02, 'lamp')
+    for lx in (cx - 7.5, cx, cx + 7.5):
+        light(lx, cy, cz - 0.45, 1300.0, 1150.0, (1.0, 0.98, 0.94))
+    # Ceiling-mounted black security CCTV dome cameras
+    for (dx, dy) in ((-8.0, -5.0), (-8.0, 5.0), (4.0, -5.0), (4.0, 5.0)):
+        cyl(mb, cx + dx, cy + dy, cz - 0.14, 0.14, 0.10, 12, 'paint_black')
+        cyl(mb, cx + dx, cy + dy, cz - 0.22, 0.11, 0.09, 12, 'car_glass')
+
+    # Painted floor safety lines: yellow pre-screening staging line, white lane dividers, green cleared zone
+    box(mb, cx - 5.2, cy, Z + 0.044, 0.14, 12.6, 0.008, 'paint_yellow')
+    box(mb, cx + 3.5, cy, Z + 0.044, 0.10, 13.0, 0.008, 'road_line_white')
+    box(mb, cx + 8.6, cy, Z + 0.044, 0.14, 12.6, 0.008, 'steel_paint_green')
+
+    # Stainless Retractable-Belt Queue Stanchions (North entry lobby, lx = -8.5 .. -5.6)
+    for sy_q in (-5.6, -2.6, 0.4, 3.4):
+        for sx_q in (-8.4, -6.0):
+            cyl(mb, cx + sx_q, cy + sy_q, Z, 0.16, 0.04, 10, 'steel_dark', cap_top=True)
+            cyl(mb, cx + sx_q, cy + sy_q, Z + 0.04, 0.035, 0.92, 8, 'car_chrome', cap_top=True)
+        box(mb, cx - 7.2, cy + sy_q, Z + 0.86, 2.35, 0.02, 0.055, 'paint_yellow')
+
+    # 4 HIGH-DETAIL SCREENING LANES (ly = -4.5, -1.5, +1.5, +4.5 -> matches APWRSecurityPortal at lx = +3.5!)
     for k in range(4):
         yy = cy - 4.5 + k * 3.0
-        box(mb, cx + 2.0, yy, Z + 0.01, 5.5, 0.08, 0.01, 'paint_yellow')
-        # Detailed X-ray baggage scanner conveyor (belt, stainless side rails, dark lead-curtain tunnel, operator console)
-        box(mb, cx - 1.5, yy + 0.95, Z, 3.8, 0.85, 0.78, 'steel_galv')
-        box(mb, cx - 1.5, yy + 0.95, Z + 0.78, 3.7, 0.72, 0.05, 'paint_black')  # rubber conveyor belt
-        box(mb, cx - 1.5, yy + 0.95, Z + 0.83, 1.35, 0.96, 0.92, 'mcr_bench_dark')  # x-ray tunnel housing
-        box(mb, cx - 1.5, yy + 0.95, Z + 1.75, 1.38, 0.98, 0.06, 'mcr_trim_alum')
-        box(mb, cx - 1.5, yy + 0.40, Z + 0.88, 0.42, 0.14, 0.34, 'mcr_crt_cyan')    # x-ray monitor
-        # Walk-through Metal Detector / Portal Monitor Arch (aligned with APWRSecurityPortal in C++!)
-        box(mb, cx + 4.8, yy - 0.56, Z, 0.62, 0.14, 2.28, 'mcr_bench_dark')   # left sensor pillar
-        box(mb, cx + 4.8, yy + 0.56, Z, 0.62, 0.14, 2.28, 'mcr_bench_dark')   # right sensor pillar
-        box(mb, cx + 4.8, yy, Z + 2.24, 0.68, 1.28, 0.24, 'mcr_trim_alum')    # overhead detector header
-        box(mb, cx + 4.8, yy, Z + 2.48, 0.22, 0.46, 0.12, 'mcr_led_green')    # top status indicator housing
-        # Stainless steel 3-arm security turnstile
-        box(mb, cx + 8.5, yy + 0.45, Z, 0.95, 0.36, 0.96, 'steel_galv')
-        box(mb, cx + 8.5, yy + 0.45, Z + 0.96, 0.98, 0.40, 0.04, 'mcr_bench_dark')
-        for q in range(3):
-            strut(mb, (cx + 8.5, yy + 0.25, Z + 0.82), (cx + 8.5 + math.cos(q * 2.09) * 0.55, yy - 0.30, Z + 0.82 + math.sin(q * 2.09) * 0.28), 0.035, 'car_chrome')
-    # Clean Security Reception & Badge Desk (walnut top, dark steel base, glass partition, dual monitors)
-    box(mb, cx - 10.5, cy + 4.2, Z, 5.2, 1.4, 0.98, 'mcr_bench_dark')
-    box(mb, cx - 10.5, cy + 4.2, Z + 0.98, 5.3, 1.5, 0.06, 'mcr_desk_walnut')
-    box(mb, cx - 10.5, cy + 3.48, Z + 1.04, 5.2, 0.06, 1.25, 'glass')
-    for mx in (-12.0, -10.5, -9.0):
-        box(mb, cx + mx, cy + 4.3, Z + 1.04, 0.55, 0.06, 0.36, 'mcr_crt_cyan')
-    # Clear interior & exterior SAF signage + Control Building wayfinding!
-    sign(mb, "SECURITY ACCESS FACILITY  —  SCREENING", cx - 15.6, cy, Z + 3.65, 9.5, 0.55, 0.0, bg='paint_black', fg='paint_white', border='paint_yellow')
-    sign(mb, "REMOVE ALL METAL ITEMS  |  EQUIP PLANT BADGE", cx + 4.8, cy, Z + 3.65, 10.5, 0.48, 180.0, bg='paint_black', fg='paint_yellow')
-    sign(mb, "CONTROL BUILDING & MAIN CONTROL ROOM  ->", cx + 16.08, cy, Z + 3.65, 9.8, 0.52, 0.0, bg='paint_black', fg='paint_yellow', border='paint_white')
+        # --- (a) Personal-item tray staging table with stacked plastic screening trays (lx = -5.0)
+        box(mb, cx - 4.8, yy + 0.95, Z, 1.05, 0.72, 0.76, 'steel_galv')
+        box(mb, cx - 4.8, yy + 0.95, Z + 0.76, 1.10, 0.76, 0.04, 'mcr_trim_alum')
+        for tr in range(4):
+            box(mb, cx - 4.8, yy + 0.95, Z + 0.80 + tr * 0.075, 0.48, 0.36, 0.06, 'plaster_grey')
+
+        # --- (b) Detailed Industrial X-Ray Baggage Scanner (lx = -1.6)
+        # Heavy brushed-steel chassis + individual cylindrical metal infeed/outfeed rollers!
+        box(mb, cx - 1.6, yy + 0.95, Z, 3.9, 0.86, 0.74, 'steel_dark')
+        box(mb, cx - 1.6, yy + 0.95, Z + 0.74, 3.8, 0.74, 0.04, 'paint_black')   # matte rubber conveyor belt
+        # Side stainless roller beds (6 rollers on infeed & 6 on outfeed!)
+        for r_off in (-1.75, -1.55, -1.35, -1.15, 1.15, 1.35, 1.55, 1.75):
+            tube(mb, [(cx - 1.6 + r_off, yy + 0.60, Z + 0.79), (cx - 1.6 + r_off, yy + 1.30, Z + 0.79)], 0.032, 8, 'car_chrome')
+        # Sloped lead-shielded X-ray tunnel hood + stainless trim + dark vinyl lead curtains at both ends!
+        box(mb, cx - 1.6, yy + 0.95, Z + 0.78, 1.50, 0.94, 0.86, 'steel_galv')
+        box(mb, cx - 1.6, yy + 0.95, Z + 1.64, 1.25, 0.86, 0.14, 'mcr_bench_dark')
+        for end_x in (-2.34, -0.86):
+            for strip in range(5):
+                box(mb, cx + end_x, yy + 0.66 + strip * 0.14, Z + 0.86, 0.025, 0.11, 0.68, 'paint_black')
+        # Red E-stop button box + status beacon tower on top of X-ray tunnel
+        box(mb, cx - 2.38, yy + 0.56, Z + 0.68, 0.08, 0.12, 0.14, 'paint_yellow')
+        cyl(mb, cx - 2.43, yy + 0.56, Z + 0.75, 0.035, 0.04, 8, 'paint_red')
+        cyl(mb, cx - 1.6, yy + 1.32, Z + 1.64, 0.03, 0.42, 8, 'steel_dark')
+        cyl(mb, cx - 1.6, yy + 1.32, Z + 2.06, 0.045, 0.10, 10, 'mcr_led_green', cap_top=True)
+        # Articulated operator console arm with slim dark-bezel widescreen X-ray monitor (NOT a floating cyan cube!)
+        box(mb, cx - 1.6, yy + 0.44, Z + 0.78, 0.10, 0.10, 0.58, 'steel_dark')
+        box(mb, cx - 1.6, yy + 0.40, Z + 1.18, 0.54, 0.05, 0.34, 'paint_black')      # slim dark monitor bezel
+        box(mb, cx - 1.6, yy + 0.37, Z + 1.18, 0.48, 0.015, 0.28, 'mcr_crt_cyan')    # recessed X-ray display
+
+        # --- (c) Multi-Zone Walk-Through Metal Detector Arch (lx = +3.5 -> exact C++ APWRSecurityPortal sync!)
+        # Chamfered composite side panels + brushed aluminum edge trim + vertical zone LED strips!
+        for sy_p in (-0.54, 0.54):
+            box(mb, cx + 3.5, yy + sy_p, Z, 0.68, 0.12, 2.24, 'mcr_bench_dark')
+            box(mb, cx + 3.5, yy + sy_p, Z + 0.04, 0.70, 0.04, 2.16, 'mcr_trim_alum')
+            # Vertical multi-zone LED indicator bar facing incoming person
+            box(mb, cx + 3.15, yy + sy_p, Z + 0.35, 0.02, 0.05, 1.65, 'mcr_led_green')
+        # Overhead detector electronics header + digital counter + circular status dome beacon
+        box(mb, cx + 3.5, yy, Z + 2.22, 0.72, 1.24, 0.26, 'mcr_bench_dark')
+        box(mb, cx + 3.5, yy, Z + 2.24, 0.74, 1.26, 0.05, 'mcr_trim_alum')
+        box(mb, cx + 3.13, yy, Z + 2.30, 0.02, 0.42, 0.10, 'mcr_crt_cyan')
+        cyl(mb, cx + 3.5, yy, Z + 2.48, 0.11, 0.12, 12, 'mcr_led_green', cap_top=True)
+
+        # --- (d) Biometric Badge & Hand-Geometry Pedestal + Optical Glass-Wing Turnstile (lx = +6.8)
+        box(mb, cx + 6.8, yy + 0.46, Z, 1.25, 0.32, 0.98, 'steel_galv')
+        box(mb, cx + 6.8, yy + 0.46, Z + 0.98, 1.28, 0.34, 0.04, 'mcr_bench_dark')
+        # Illuminated badge-swipe pad & green lane arrow on top of turnstile housing
+        box(mb, cx + 6.32, yy + 0.46, Z + 1.02, 0.18, 0.16, 0.02, 'paint_black')
+        box(mb, cx + 6.32, yy + 0.46, Z + 1.04, 0.10, 0.04, 0.01, 'mcr_led_green')
+        # Clear tempered-glass optical barrier wing (retracted slightly open so players walk through smoothly!)
+        box(mb, cx + 6.8, yy + 0.08, Z + 0.22, 0.03, 0.44, 0.72, 'glass')
+
+    # --- Glass-Enclosed Security Officer Booth (West/North corner: lx = -8.5..-3.5, ly = +5.8..+7.5)
+    bx_m, by_m = cx - 6.0, cy + 6.4
+    box(mb, bx_m, by_m, Z, 5.0, 2.0, 0.96, 'mcr_bench_dark')
+    box(mb, bx_m, by_m, Z + 0.96, 5.1, 2.1, 0.06, 'mcr_desk_walnut')
+    # Full-height ballistic glass booth partition with dark aluminum mullions + stainless pass-through tray
+    box(mb, bx_m, by_m - 1.02, Z + 1.02, 5.0, 0.05, 1.75, 'glass')
+    for mx in (-2.5, -0.8, 0.8, 2.5):
+        box(mb, bx_m + mx, by_m - 1.02, Z + 1.02, 0.08, 0.10, 1.80, 'mcr_bench_dark')
+    box(mb, bx_m, by_m - 1.02, Z + 2.78, 5.08, 0.12, 0.12, 'mcr_bench_dark')
+    box(mb, bx_m, by_m - 0.96, Z + 1.02, 0.55, 0.30, 0.04, 'steel_galv')    # badge pass-through tray
+    # 3 Slim-bezel security CCTV & access-control monitors on desk
+    for mx in (-1.4, 0.0, 1.4):
+        box(mb, bx_m + mx, by_m + 0.15, Z + 1.02, 0.08, 0.08, 0.22, 'steel_dark')
+        box(mb, bx_m + mx, by_m + 0.12, Z + 1.24, 0.58, 0.04, 0.34, 'paint_black')
+        box(mb, bx_m + mx, by_m + 0.10, Z + 1.24, 0.52, 0.015, 0.28, 'mcr_crt_cyan')
+
+    # --- Exit PPE, Dosimeter Rack & Radiation Frisker Cabinet (South/East corner: lx = +9.8, ly = -6.4)
+    box(mb, cx + 9.6, cy - 6.6, Z, 3.2, 0.70, 2.05, 'steel_galv')
+    box(mb, cx + 9.6, cy - 6.24, Z + 1.05, 2.9, 0.05, 0.08, 'paint_yellow')
+    for hx in range(5):
+        cyl(mb, cx + 8.4 + hx * 0.6, cy - 6.55, Z + 1.30, 0.14, 0.12, 10, 'paint_yellow', cap_top=True)  # spare hard hats
+    # Wall-mounted red fire extinguisher cabinet
+    box(mb, cx + 11.8, cy + 7.45, Z + 1.15, 0.42, 0.22, 0.78, 'paint_red')
+    box(mb, cx + 11.8, cy + 7.33, Z + 1.25, 0.30, 0.02, 0.48, 'glass')
+
+    # Crisp Architectural Signage (Exterior & Interior)
+    sign(mb, "SECURITY ACCESS FACILITY  —  PROTECTED AREA ENTRY", cx - 14.42, cy, Z + 3.45, 9.0, 0.52, 180.0, bg='paint_black', fg='paint_white', border='paint_yellow')
+    sign(mb, "REMOVE ALL METAL ITEMS  |  EQUIP PLANT BADGE ([1]-[6])", cx + 3.5, cy, Z + 3.42, 10.6, 0.42, 180.0, bg='paint_black', fg='paint_yellow', border='paint_white')
+    sign(mb, "PROTECTED AREA  —  CONTROL BUILDING & MCR AHEAD ->", cx + 14.42, cy, Z + 3.45, 9.0, 0.52, 0.0, bg='paint_black', fg='paint_yellow', border='paint_white')
 
 
 def vehicle_barriers(mb, x0, y0, x1, y1, step=2.2):
