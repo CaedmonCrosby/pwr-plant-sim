@@ -9,18 +9,7 @@
 #include "Engine/World.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
-#include "HAL/Runnable.h"
-#include "HAL/RunnableThread.h"
-#include "HAL/CriticalSection.h"
-#include "HAL/Event.h"
 #include "Kismet/GameplayStatics.h"
-
-#if PLATFORM_WINDOWS
-#include "Windows/AllowWindowsPlatformTypes.h"
-#include <sapi.h>
-#include "Windows/HideWindowsPlatformTypes.h"
-#pragma comment(lib, "ole32.lib")
-#endif
 
 // ============================================================================
 // Item Helpers
@@ -48,119 +37,6 @@ FString PWRListMetalItems(uint32 Mask)
 	if (Mask & EPWRItem::Radio)      Found.Add(TEXT("Radio"));
 	if (Mask & EPWRItem::Geiger)     Found.Add(TEXT("Geiger Counter"));
 	return FString::Join(Found, TEXT(", "));
-}
-
-// ============================================================================
-// Non-Blocking Windows SAPI Voice Thread (Real Audible NPC Speech!)
-// ============================================================================
-
-#if PLATFORM_WINDOWS
-namespace
-{
-	struct FPWRSpeechJob
-	{
-		FString Text;
-		bool bFemale = false;
-		int32 Volume = 85;
-		int32 Rate = 0;
-	};
-
-	class FPWRVoiceWorker : public FRunnable
-	{
-	public:
-		FCriticalSection Mutex;
-		TArray<FPWRSpeechJob> Queue;
-		FEvent* WakeEvent = nullptr;
-		FThreadSafeBool bStop = false;
-		FRunnableThread* Thread = nullptr;
-
-		FPWRVoiceWorker()
-		{
-			WakeEvent = FPlatformProcess::GetSynchEventFromPool(false);
-			Thread = FRunnableThread::Create(this, TEXT("PWR_SAPI_VoiceWorker"), 0, TPri_BelowNormal);
-		}
-
-		void Enqueue(const FPWRSpeechJob& Job)
-		{
-			{
-				FScopeLock Lock(&Mutex);
-				// Keep only latest 2 lines so speech never backs up into stale chatter
-				if (Queue.Num() >= 2) Queue.RemoveAt(0);
-				Queue.Add(Job);
-			}
-			if (WakeEvent) WakeEvent->Trigger();
-		}
-
-		virtual uint32 Run() override
-		{
-			HRESULT Hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-			ISpVoice* Voice = nullptr;
-			if (SUCCEEDED(Hr))
-			{
-				CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL, IID_ISpVoice, reinterpret_cast<void**>(&Voice));
-			}
-
-			while (!bStop)
-			{
-				FPWRSpeechJob Job;
-				bool bHasJob = false;
-				{
-					FScopeLock Lock(&Mutex);
-					if (Queue.Num() > 0)
-					{
-						Job = Queue[0];
-						Queue.RemoveAt(0);
-						bHasJob = true;
-					}
-				}
-				if (!bHasJob)
-				{
-					if (WakeEvent) WakeEvent->Wait(250);
-					continue;
-				}
-				if (Voice && !Job.Text.IsEmpty())
-				{
-					Voice->SetVolume(static_cast<USHORT>(FMath::Clamp(Job.Volume, 10, 100)));
-					Voice->SetRate(FMath::Clamp(Job.Rate, -4, 4));
-					// Use SSML <voice gender="..."> so female/male NPCs sound distinct automatically
-					FString Safe = Job.Text;
-					Safe.ReplaceInline(TEXT("&"), TEXT("and"));
-					Safe.ReplaceInline(TEXT("<"), TEXT(" "));
-					Safe.ReplaceInline(TEXT(">"), TEXT(" "));
-					FString Xml = FString::Printf(
-						TEXT("<voice required=\"Gender=%s\">%s</voice>"),
-						Job.bFemale ? TEXT("Female") : TEXT("Male"),
-						*Safe);
-					Voice->Speak(*Xml, SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_XML, nullptr);
-				}
-			}
-
-			if (Voice) Voice->Release();
-			if (SUCCEEDED(Hr)) CoUninitialize();
-			return 0;
-		}
-	};
-
-	static FPWRVoiceWorker* GVoiceWorker = nullptr;
-}
-#endif
-
-void PWRSpeakVoiceAsync(const FString& Line, bool bFemale, float DistanceCm, int32 RateOffset)
-{
-#if PLATFORM_WINDOWS
-	if (Line.IsEmpty() || DistanceCm > 1500.f) return;
-	if (!GVoiceWorker)
-	{
-		GVoiceWorker = new FPWRVoiceWorker();
-	}
-	const float Atten = 1.f - FMath::Clamp((DistanceCm - 250.f) / 1250.f, 0.f, 0.85f);
-	FPWRSpeechJob Job;
-	Job.Text = Line;
-	Job.bFemale = bFemale;
-	Job.Volume = FMath::RoundToInt(FMath::Clamp(Atten * 100.f, 18.f, 100.f));
-	Job.Rate = FMath::Clamp(RateOffset, -2, 3);
-	GVoiceWorker->Enqueue(Job);
-#endif
 }
 
 // ============================================================================

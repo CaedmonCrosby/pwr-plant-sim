@@ -472,7 +472,6 @@ void APWRNPC::SayLine(const FString& Text, const FColor& Col, float Dur)
 	{
 		GEngine->AddOnScreenDebugMessage(-1, Dur, Col, FString::Printf(TEXT("%s: \"%s\""), *PersonName, *Text));
 	}
-	PWRSpeakVoiceAsync(Text, bFemale, Dist, (GetTypeHash(PersonName) % 3) - 1);
 }
 
 FString APWRNPC::TalkToPlayer(AActor* Player)
@@ -480,8 +479,6 @@ FString APWRNPC::TalkToPlayer(AActor* Player)
 	if (bRagdoll || State == EPWRNPCState::SeatedDriver) return FString();
 	auto SpeakReturn = [&](const FString& RawLine) -> FString
 	{
-		const float Dist = Player ? FVector::Dist(Player->GetActorLocation(), GetActorLocation()) : 200.f;
-		PWRSpeakVoiceAsync(RawLine, bFemale, Dist, (GetTypeHash(PersonName) % 3) - 1);
 		return FString::Printf(TEXT("%s: \"%s\""), *PersonName, *RawLine);
 	};
 	if (State == EPWRNPCState::Hostile)
@@ -529,8 +526,6 @@ FString APWRNPC::AntagonizeByPlayer(AActor* Player)
 	if (bRagdoll || State == EPWRNPCState::SeatedDriver) return FString();
 	auto SpeakReturn = [&](const FString& RawLine) -> FString
 	{
-		const float Dist = Player ? FVector::Dist(Player->GetActorLocation(), GetActorLocation()) : 200.f;
-		PWRSpeakVoiceAsync(RawLine, bFemale, Dist, (GetTypeHash(PersonName) % 3) - 1);
 		return FString::Printf(TEXT("%s: \"%s\""), *PersonName, *RawLine);
 	};
 	FocusTarget = Player;

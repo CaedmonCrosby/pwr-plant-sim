@@ -1,0 +1,195 @@
+﻿param(
+    [switch]$SkipBuild,
+    [string]$Notes = "",
+    [string]$OutDir = "C:\Users\caedc\PWR Sim\PWRControlRoom-Standalone",
+    [string]$UE = "C:\Program Files\Epic Games\UE_5.8"
+)
+
+$ErrorActionPreference = "Stop"
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$UProject = Join-Path $RepoRoot "unreal\PWRControlRoom\PWRControlRoom.uproject"
+$Owner = "CaedmonCrosby"
+$Repo = "pwr-plant-sim"
+$Tag = "standalone-latest"
+
+if (-not $SkipBuild) {
+    Write-Host "=== Packaging standalone Win64 build ===" -ForegroundColor Cyan
+    Get-Process -Name "UnrealEditor*" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+    & "$UE\Engine\Build\BatchFiles\RunUAT.bat" BuildCookRun `
+        -project="$UProject" -noP4 -platform=Win64 -clientconfig=Development `
+        -cook -allmaps -build -stage -pak -prereqs -archive -archivedirectory="$OutDir" `
+        -map=/Game/PWRSite/PWRSite -utf8output
+    if ($LASTEXITCODE -ne 0) { throw "RunUAT BuildCookRun failed with exit $LASTEXITCODE" }
+}
+
+$WinDir = Join-Path $OutDir "Windows"
+if (-not (Test-Path (Join-Path $WinDir "PWRControlRoom.exe"))) {
+    throw "Packaged build not found at $WinDir"
+}
+
+# Copy launcher into OutDir too so USB copy also works out of the box
+Copy-Item -Force (Join-Path $RepoRoot "standalone\Play-PWRSim.bat") $OutDir
+Copy-Item -Force (Join-Path $RepoRoot "standalone\Update-PWRSim.ps1") $OutDir
+
+$StageDir = Join-Path $OutDir "_release_zips"
+if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
+New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
+
+function Make-Zip {
+    param([string]$ZipFile, [string[]]$RelPaths)
+    $FullZip = Join-Path $StageDir $ZipFile
+    Push-Location $WinDir
+    try {
+        $ValidPaths = $RelPaths | Where-Object { Test-Path $_ }
+        if ($ValidPaths.Count -eq 0) { throw "No valid paths found for $ZipFile" }
+        # Use tar.exe -a -c -f (creates standard zip on Windows 10/11, fast and handles >2GB)
+        & tar.exe -a -c -f $FullZip @ValidPaths
+        if ($LASTEXITCODE -ne 0) { throw "tar zip failed for $ZipFile" }
+    } finally {
+        Pop-Location
+    }
+    $Info = Get-Item $FullZip
+    $Hash = (Get-FileHash -Algorithm SHA256 -Path $FullZip).Hash.ToLower()
+    return @{ file = $ZipFile; size = $Info.Length; sha256 = $Hash; path = $FullZip }
+}
+
+Write-Host "=== Creating modular release archives ===" -ForegroundColor Cyan
+
+# 1) Engine runtime + root bootstrapper (rarely changes -> other PC downloads once!)
+$RootFiles = @("Engine", "PWRControlRoom.exe")
+Get-ChildItem -Path $WinDir -File -Filter "Manifest_*.txt" | ForEach-Object { $RootFiles += $_.Name }
+$EngZip = Make-Zip -ZipFile "PWRSim-Engine.zip" -RelPaths $RootFiles
+
+# 2) Game C++ binaries (changes only when C++ changes; exclude giant .pdb debug symbols!)
+$Win64Bin = Join-Path $WinDir "PWRControlRoom\Binaries\Win64"
+Get-ChildItem -Path $Win64Bin -Filter "*.pdb" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+$BinZip = Make-Zip -ZipFile "PWRSim-GameBinaries.zip" -RelPaths @("PWRControlRoom\Binaries", "PWRControlRoom\Plugins", "PWRControlRoom\Config")
+
+# 3) Game cooked content/paks (changes when map/meshes/materials/audio change)
+$PakZip = Make-Zip -ZipFile "PWRSim-GameContent.zip" -RelPaths @("PWRControlRoom\Content")
+
+$Commit = (git -C $RepoRoot rev-parse --short HEAD).Trim()
+if (-not $Notes) {
+    $Notes = (git -C $RepoRoot log -1 --pretty=%s).Trim()
+}
+
+$Packages = @(
+    @{ name = "engine";       file = $EngZip.file; size = $EngZip.size; sha256 = $EngZip.sha256; clean_dir = "" }
+    @{ name = "game_bin";     file = $BinZip.file; size = $BinZip.size; sha256 = $BinZip.sha256; clean_dir = "PWRControlRoom\Binaries" }
+    @{ name = "game_content"; file = $PakZip.file; size = $PakZip.size; sha256 = $PakZip.sha256; clean_dir = "PWRControlRoom\Content" }
+)
+
+foreach ($p in $Packages) {
+    $MB = [math]::Round($p.size / 1MB, 1)
+    Write-Host ("  {0,-26} {1,7} MB  sha256={2}" -f $p.file, $MB, $p.sha256.Substring(0, 12)) -ForegroundColor Gray
+    if ($p.size -gt 2000MB) {
+        throw "$($p.file) exceeds GitHub Releases 2 GB single-asset limit ($MB MB)!"
+    }
+}
+
+$ManifestObj = @{
+    version  = 1
+    commit   = $Commit
+    built_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    notes    = $Notes
+    packages = $Packages
+}
+$ManifestPath = Join-Path $StageDir "standalone-manifest.json"
+$ManifestObj | ConvertTo-Json -Depth 6 | Set-Content -Path $ManifestPath -Encoding UTF8
+
+# Fetch GitHub token from git credential manager
+$CredOut = ("protocol=https`nhost=github.com`n`n" | git credential fill) -join "`n"
+if ($CredOut -match "password=([^\r\n]+)") {
+    $Token = $Matches[1].Trim()
+} else {
+    throw "Could not retrieve GitHub token from git credential fill."
+}
+
+$Headers = @{
+    Authorization = "Bearer $Token"
+    Accept = "application/vnd.github+json"
+    "X-GitHub-Api-Version" = "2022-11-28"
+    "User-Agent" = "PWRSim-Publisher"
+}
+
+Write-Host "=== Publishing to GitHub Release '$Tag' ===" -ForegroundColor Cyan
+
+# Ensure lightweight git tag exists & is pushed (points to current HEAD)
+git -C $RepoRoot tag -f $Tag HEAD
+git -C $RepoRoot push -f origin "refs/tags/$Tag"
+
+# Check if release already exists
+$Release = $null
+try {
+    $Release = Invoke-RestMethod -Headers $Headers -Uri "https://api.github.com/repos/$Owner/$Repo/releases/tags/$Tag"
+} catch {
+    $Release = $null
+}
+
+$BodyText = "Standalone Windows build of **PWR Plant Simulator (San Onofre)** — no Unreal Engine required.`n`n" +
+    "- **Commit:** ``$Commit```n" +
+    "- **Built:** $($ManifestObj.built_at)`n" +
+    "- **Latest change:** $Notes`n`n" +
+    "### First-time setup on another Windows PC`n" +
+    "1. Download ``Play-PWRSim.bat`` from this release (or ``standalone/Play-PWRSim.bat`` in the repo) into any folder.`n" +
+    "2. Double-click ``Play-PWRSim.bat`` — it automatically downloads the game and auto-updates whenever new builds are pushed."
+
+if (-not $Release) {
+    $CreateBody = @{
+        tag_name = $Tag
+        name = "PWR Plant Simulator (Standalone Windows - Auto-Updating)"
+        body = $BodyText
+        draft = $false
+        prerelease = $false
+    } | ConvertTo-Json
+    $Release = Invoke-RestMethod -Method Post -Headers $Headers -ContentType "application/json" `
+        -Uri "https://api.github.com/repos/$Owner/$Repo/releases" -Body $CreateBody
+} else {
+    $PatchBody = @{
+        tag_name = $Tag
+        name = "PWR Plant Simulator (Standalone Windows - Auto-Updating)"
+        body = $BodyText
+    } | ConvertTo-Json
+    $Release = Invoke-RestMethod -Method Patch -Headers $Headers -ContentType "application/json" `
+        -Uri "https://api.github.com/repos/$Owner/$Repo/releases/$($Release.id)" -Body $PatchBody
+}
+
+# Check existing remote manifest so we skip re-uploading unchanged big zips (like Engine)!
+$OldHashes = @{}
+try {
+    $OldMan = Invoke-RestMethod -TimeoutSec 10 -Uri "https://github.com/$Owner/$Repo/releases/download/$Tag/standalone-manifest.json"
+    foreach ($op in $OldMan.packages) { $OldHashes[$op.file] = $op.sha256.ToLower() }
+} catch {}
+
+$UploadBase = $Release.upload_url -replace "\{\?.*$", ""
+
+function Upload-Asset {
+    param([string]$LocalPath, [string]$AssetName, [string]$ContentType)
+    $Existing = $Release.assets | Where-Object { $_.name -eq $AssetName }
+    if ($Existing) {
+        Invoke-RestMethod -Method Delete -Headers $Headers -Uri "https://api.github.com/repos/$Owner/$Repo/releases/assets/$($Existing.id)" | Out-Null
+    }
+    Write-Host "  Uploading $AssetName..." -ForegroundColor Yellow
+    # Use curl.exe so large multi-hundred-MB uploads stream from disk without RAM spikes
+    & curl.exe -fsS --progress-bar -X POST `
+        -H "Authorization: Bearer $Token" `
+        -H "Accept: application/vnd.github+json" `
+        -H "Content-Type: $ContentType" `
+        --data-binary "@$LocalPath" `
+        "${UploadBase}?name=$([uri]::EscapeDataString($AssetName))" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Upload failed for $AssetName ($LASTEXITCODE)" }
+}
+
+foreach ($z in @($EngZip, $BinZip, $PakZip)) {
+    if ($OldHashes[$z.file] -eq $z.sha256) {
+        Write-Host "  Skipping unchanged $($z.file)" -ForegroundColor DarkGray
+    } else {
+        Upload-Asset -LocalPath $z.path -AssetName $z.file -ContentType "application/zip"
+    }
+}
+
+Upload-Asset -LocalPath (Join-Path $RepoRoot "standalone\Play-PWRSim.bat") -AssetName "Play-PWRSim.bat" -ContentType "application/octet-stream"
+Upload-Asset -LocalPath $ManifestPath -AssetName "standalone-manifest.json" -ContentType "application/json"
+
+Write-Host "=== Published standalone build ($Commit) to https://github.com/$Owner/$Repo/releases/tag/$Tag ===" -ForegroundColor Green

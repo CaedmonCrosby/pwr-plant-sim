@@ -36,9 +36,6 @@ inline bool PWRHasProhibited(uint32 Mask)
 	return (Mask & EPWRItem::Contraband) != 0;
 }
 
-/** Non-blocking real Windows SAPI voice speech (attenuated by distance to player). */
-void PWRSpeakVoiceAsync(const FString& Line, bool bFemale, float DistanceCm, int32 RateOffset = 0);
-
 /**
  * Interactive Security Access Facility (SAF) Walk-Through Metal Detector / Portal Monitor.
  * Scans both Player and NPC carried/equipped items in real time, flashes red/green beacon,
