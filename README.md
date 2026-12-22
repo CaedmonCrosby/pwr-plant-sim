@@ -17,7 +17,10 @@ A pressurised-water-reactor (PWR) simulator project: control room, plant model a
 Map: `/Game/PWRSite/PWRSite`. Open with `unreal/PWRControlRoom/Play-PWRSite.bat` (first launch compiles shaders and takes a few minutes), or open `PWRControlRoom.uproject` in UE 5.8 and load the map.
 
 ![Site overview](docs/screenshots/site-overview.png)
-![Site road](docs/screenshots/site-road.png)
+![Coastal twilight](docs/screenshots/site-twilight.png)
+![Main Control Room](docs/screenshots/site-mcr.png)
+![Containment Operating Deck](docs/screenshots/site-containment.png)
+![Turbine Hall](docs/screenshots/site-turbine.png)
 
 The site is laid out on the **real San Onofre Nuclear Generating Station (SONGS) footprint**, using OpenStreetMap and a terrain model for the coast, roads, rails, power lines, buildings and tanks, all transformed into one plant frame (+x toward the Pacific / SSW, +y along the coast toward Unit 3; Unit 2 at y = -65.9 m, Unit 3 at y = +65.9 m, 131.8 m apart). Data and scripts: `tools/site-generator/geo/` and `blender/geo_world.py`.
 

@@ -132,6 +132,7 @@ public:
 	UFUNCTION(Exec) void PWRRole(const FString& RoleName);
 	UFUNCTION(Exec) void PWRMenu();
 	UFUNCTION(Exec) void PWRCloseMenu();
+	UFUNCTION(Exec) void PWRHideHands(int32 Hide = 1);
 
 	/** Prompt shown on HUD when near any ladder, enterable/hijackable car, or talkable NPC. */
 	FString GetInteractPrompt() const;

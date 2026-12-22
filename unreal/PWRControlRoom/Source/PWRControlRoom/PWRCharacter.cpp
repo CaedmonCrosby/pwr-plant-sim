@@ -1893,6 +1893,20 @@ void APWRCharacter::PWRMenu()
 
 void APWRCharacter::PWRCloseMenu() { DismissMenusForTeleport(); }
 
+void APWRCharacter::PWRHideHands(int32 Hide)
+{
+	const bool bHide = (Hide != 0);
+	if (bHide)
+	{
+		ActiveItemSlot = 0;
+		EquippedItemMask = EPWRItem::None;
+	}
+	if (FPHandPropR) FPHandPropR->SetVisibility(!bHide);
+	if (FPHandPropL) FPHandPropL->SetVisibility(!bHide);
+	if (HandProp)    HandProp->SetVisibility(!bHide);
+	if (HandPropL)   HandPropL->SetVisibility(!bHide);
+}
+
 void APWRCharacter::PWRPos()
 {
 	const FVector L = GetActorLocation();
