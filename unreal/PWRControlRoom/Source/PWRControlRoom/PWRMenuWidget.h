@@ -6,15 +6,16 @@
 #include "PWRCharacter.h"
 
 class APWRHUD;
+class SBox;
+class SBorder;
 
 /**
- * Studio-grade Slate Main Menu & Pause Menu for the PWR Nuclear Generating Station Simulator:
- * - Role Selection (7 plant roles with authentic spawns, uniforms, clearance & starting equipment)
- * - Facility Quick Travel (12 key plant locations including MCR, Containment, Turbine, Fuel, Switchyard)
- * - Environment Controls (Time of Day, Time Speed, Weather Presets)
- * - Graphics & Performance Presets (Low / Balanced / High / Ultra live scalability + FPS & Camera toggle)
- * - Controls & Field Operations Guide
- * - Fully mouse-interactive even while simulation is paused (UGameplayStatics::SetGamePaused)
+ * Full-Screen Studio-Grade Title Screen & Pause Menu (NOT a floating modal pop-up!):
+ * - Main Menu: Flush-left frosted architectural navigation rail over a 100% live 3D cinematic
+ *   San Onofre camera tour (twin containment domes, Main Control Room, Pacific coastline, switchyard)
+ * - Pause Menu: Subtle full-viewport frosted pause wash with the same flush-left rail & side drawers
+ * - Interactive side drawers (Roles, Facility Travel, Live Time/Weather Sliders, Display/FOV/GPU, Controls)
+ *   leave the right side of the 3D scene open so live lighting/weather changes transform before your eyes
  */
 class SPWRMenuWidget : public SCompoundWidget
 {
@@ -32,23 +33,29 @@ public:
 	virtual FReply OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent) override;
 
 	void RefreshMode(bool bMainMenu);
+	void SetActiveDrawer(int32 DrawerId);
 
 private:
-	TSharedRef<SWidget> BuildHeader();
-	TSharedRef<SWidget> BuildSidebar();
-	TSharedRef<SWidget> BuildActiveTabContent();
-	TSharedRef<SWidget> BuildRolesTab();
-	TSharedRef<SWidget> BuildTravelTab();
-	TSharedRef<SWidget> BuildEnvironmentTab();
-	TSharedRef<SWidget> BuildGraphicsTab();
-	TSharedRef<SWidget> BuildControlsTab();
-	TSharedRef<SWidget> BuildFooter();
+	// Layout builders
+	TSharedRef<SWidget> BuildRootLayout();
+	TSharedRef<SWidget> BuildLeftRail();
+	TSharedRef<SWidget> BuildDrawerShell();
+	TSharedRef<SWidget> BuildRolesDrawer();
+	TSharedRef<SWidget> BuildTravelDrawer();
+	TSharedRef<SWidget> BuildEnvironmentDrawer();
+	TSharedRef<SWidget> BuildGraphicsDrawer();
+	TSharedRef<SWidget> BuildControlsDrawer();
+	TSharedRef<SWidget> BuildCameraPill();
 
-	void RebuildContentArea();
-	void SelectTab(int32 NewTab);
+	void RebuildAll();
+	void ToggleDrawer(int32 DrawerId);
 	void SelectRole(EPWRPlayerRole Role);
-	FReply OnDeployClicked();
+
+	// Actions
+	FReply OnPrimaryActionClicked();
+	FReply OnDeployRoleClicked();
 	FReply OnResumeClicked();
+	FReply OnReturnToMainMenuClicked();
 	FReply OnQuitClicked();
 	FReply OnTravelClicked(FString PlaceCode);
 	FReply OnTimeClicked(float Hours);
@@ -57,16 +64,33 @@ private:
 	FReply OnGraphicsPresetClicked(int32 PresetIdx);
 	FReply OnToggleCameraClicked();
 	FReply OnToggleFpsClicked();
+	void OnTimeSliderChanged(float Norm01);
+	void OnFovSliderChanged(float Norm01);
+	void OnResScaleSliderChanged(float Norm01);
 
-	FText GetClockText() const;
-	FText GetRoleBadgeText() const;
+	// Live data getters
+	FText GetLiveStatusText() const;
+	FText GetShortClockText() const;
+	FText GetLargeClockText() const;
+	FText GetCameraCaptionText() const;
+	FText GetRoleSubText() const;
+	FText GetFovValueText() const;
+	FText GetResScaleValueText() const;
+	float GetTimeSliderValue() const;
+	float GetFovSliderValue() const;
+	float GetResScaleSliderValue() const;
+	void PlayClick(bool bConfirm = false) const;
 
 	TWeakObjectPtr<APWRHUD> OwnerHUD;
-	TSharedPtr<SBox> ContentHost;
-	TSharedPtr<SBox> SidebarHost;
-	TSharedPtr<SBox> FooterHost;
+	TSharedPtr<SBox> RootHost;
+
 	bool bIsMainMenu = true;
-	int32 ActiveTab = 0; // 0=Roles, 1=Quick Travel, 2=Environment, 3=Graphics, 4=Controls
+	int32 ActiveDrawer = 0; // 0=Closed (pure Title Screen), 1=Roles, 2=Travel, 3=Time&Weather, 4=Graphics, 5=Controls
 	EPWRPlayerRole SelectedRole = EPWRPlayerRole::FieldOperator;
 	int32 ActiveGraphicsPreset = 2; // 0=Low, 1=Balanced, 2=High, 3=Ultra
+	float CurrentFovDeg = 90.f;
+	float CurrentResScalePct = 100.f;
+	FString ActiveWeatherPreset = TEXT("clear");
+	float ActiveTimeSpeed = 0.5f;
+	bool bFpsShown = false;
 };

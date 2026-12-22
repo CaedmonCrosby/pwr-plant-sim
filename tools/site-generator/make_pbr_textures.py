@@ -524,28 +524,86 @@ def gen_wood_walnut():
     save_suite("wood_walnut_2k", diff, h, rough, nor_strength=3.6, ao_radius=5.0, ao_strength=1.5)
 
 
+# ---------------------------------------------------------------------------
+# 16. Woven Industrial Cotton/Nomex Workwear Twill (`cloth_*` uniforms)
+# ---------------------------------------------------------------------------
+def gen_fabric_twill():
+    U, V = _coords()
+    # Crisp 2/2 diagonal twill rib (128 ribs/tile) + fine perpendicular yarn crossings
+    diag = 0.5 + 0.5 * np.sin((U + V) * 2.0 * math.pi * 128.0)
+    warp = 0.5 + 0.5 * np.sin(U * 2.0 * math.pi * 256.0)
+    weft = 0.5 + 0.5 * np.sin(V * 2.0 * math.pi * 256.0)
+    weave = 0.52 * diag + 0.24 * warp + 0.24 * weft
+    # Subtle soft cloth fold/crease variation so uniforms look like real worn workwear
+    folds = norm01(fft_fbm(N, 1601, beta=2.4, fmin=2.0, fmax=26.0, aniso_x=0.7, aniso_y=1.5))
+    fuzz = norm01(fft_fbm(N, 1602, beta=1.0, fmin=90.0, fmax=900.0))
+    # Subtle vertical stitched seam line at U=0.5 for tailored uniform shirt/trouser realism
+    seam_d = np.abs(U - 0.5)
+    seam = np.exp(-((seam_d / 0.0032) ** 2))
+    h = 0.50 + 0.20 * (weave - 0.5) + 0.14 * (folds - 0.5) + 0.06 * (fuzz - 0.5) - 0.22 * seam
+    h = np.clip(h, 0.0, 1.0)
+    # Neutral light-grey albedo designed to be tinted cleanly by uniform MI Tint parameter!
+    tone = (0.82 + 0.16 * weave + 0.12 * (folds - 0.5) + 0.05 * (fuzz - 0.5)) * (1.0 - 0.22 * seam)
+    diff = np.clip(np.stack([tone, tone, tone], axis=-1), 0.0, 1.0)
+    rough = np.clip(0.86 + 0.08 * (1.0 - weave) + 0.04 * fuzz, 0.78, 0.97)
+    save_suite("fabric_twill_2k", diff, h, rough, nor_strength=5.2, ao_radius=5.0, ao_strength=1.8)
+
+
+# ---------------------------------------------------------------------------
+# 17. ANSI Class-2 High-Visibility Safety Vest Micro-Mesh (`hivis_yellow`)
+# ---------------------------------------------------------------------------
+def gen_fabric_hivis_mesh():
+    U, V = _coords()
+    # Breathable hexagonal/staggered safety-vest micro-mesh eyelets (48x48 cells)
+    cx = (U * 48.0) % 1.0 - 0.5
+    row = np.floor(V * 48.0).astype(np.int32)
+    cx_s = ((U * 48.0 + 0.5 * (row & 1)) % 1.0) - 0.5
+    cy = (V * 48.0) % 1.0 - 0.5
+    d = np.hypot(cx_s, cy * 1.15)
+    pore = np.clip((0.30 - d) * 6.5, 0.0, 1.0)
+    strand = 1.0 - pore
+    knit = 0.5 + 0.5 * np.sin((U - V) * 2.0 * math.pi * 192.0)
+    macro = norm01(fft_fbm(N, 1701, beta=2.3, fmin=2.0, fmax=32.0))
+    h = 0.24 + 0.56 * strand + 0.08 * (knit - 0.5) * strand + 0.08 * (macro - 0.5)
+    h = np.clip(h, 0.0, 1.0)
+    # Vibrant ANSI safety lime-yellow on mesh strands, darker recessed backing in eyelets
+    hi = np.array([0.82, 0.94, 0.14], dtype=np.float32)
+    lo = np.array([0.36, 0.44, 0.06], dtype=np.float32)
+    mix = np.clip(strand * 0.85 + 0.15 * knit, 0.0, 1.0)
+    diff = lo[None, None, :] * (1.0 - mix[..., None]) + hi[None, None, :] * mix[..., None]
+    diff = np.clip(diff * (0.90 + 0.18 * macro)[..., None], 0.0, 1.0)
+    rough = np.clip(0.76 + 0.14 * pore + 0.06 * (1.0 - knit), 0.64, 0.94)
+    save_suite("fabric_hivis_mesh_2k", diff, h, rough, nor_strength=7.5, ao_radius=6.0, ao_strength=2.8)
+
+
+ALL_SUITES = {
+    "concrete_formwork_2k": gen_concrete_formwork,
+    "concrete_epoxy_floor_2k": gen_concrete_epoxy_floor,
+    "steel_liner_blue_2k": gen_steel_liner_blue,
+    "steel_brushed_2k": gen_steel_brushed,
+    "steel_dark_iron_2k": gen_steel_dark_iron,
+    "aluminum_lagging_2k": gen_aluminum_lagging,
+    "diamond_plate_2k": gen_diamond_plate,
+    "industrial_enamel_blue_2k": gen_industrial_enamel_blue,
+    "safety_paint_yellow_2k": gen_safety_paint_yellow,
+    "corrugated_cladding_2k": gen_corrugated_cladding,
+    "mcr_enamel_sage_2k": gen_mcr_enamel_sage,
+    "acoustic_ceiling_2k": gen_acoustic_ceiling,
+    "carpet_tech_2k": gen_carpet_tech,
+    "asphalt_hq_2k": gen_asphalt_hq,
+    "wood_walnut_2k": gen_wood_walnut,
+    "fabric_twill_2k": gen_fabric_twill,
+    "fabric_hivis_mesh_2k": gen_fabric_hivis_mesh,
+}
+
+
 def main():
     t0 = time.time()
-    print(f"=== Generating 15 seamless {N}x{N} PBR texture suites into {OUT_DIR} ===", flush=True)
-    for fn in (
-        gen_concrete_formwork,
-        gen_concrete_epoxy_floor,
-        gen_steel_liner_blue,
-        gen_steel_brushed,
-        gen_steel_dark_iron,
-        gen_aluminum_lagging,
-        gen_diamond_plate,
-        gen_industrial_enamel_blue,
-        gen_safety_paint_yellow,
-        gen_corrugated_cladding,
-        gen_mcr_enamel_sage,
-        gen_acoustic_ceiling,
-        gen_carpet_tech,
-        gen_asphalt_hq,
-        gen_wood_walnut,
-    ):
-        fn()
-    print(f"=== All 60 2K PBR maps generated in {time.time() - t0:.1f}s ===", flush=True)
+    wanted = sys.argv[1:] if len(sys.argv) > 1 else list(ALL_SUITES.keys())
+    print(f"=== Generating {len(wanted)} seamless {N}x{N} PBR texture suites into {OUT_DIR} ===", flush=True)
+    for k in wanted:
+        ALL_SUITES[k]()
+    print(f"=== Done ({len(wanted) * 4} 2K PBR maps in {time.time() - t0:.1f}s) ===", flush=True)
 
 
 if __name__ == "__main__":

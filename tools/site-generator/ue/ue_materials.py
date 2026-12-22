@@ -57,6 +57,7 @@ PBR2K = [
     "diamond_plate_2k", "industrial_enamel_blue_2k", "safety_paint_yellow_2k",
     "corrugated_cladding_2k", "mcr_enamel_sage_2k", "acoustic_ceiling_2k",
     "carpet_tech_2k", "asphalt_hq_2k", "wood_walnut_2k",
+    "fabric_twill_2k", "fabric_hivis_mesh_2k",
 ]
 GEN = ["leaf_oak", "leaf_olive", "leaf_pine", "leaf_palm", "grass_blade", "chainlink", "solar_cells", "tile_roof", "warning_stripes", "smoke_cloud"]
 
@@ -646,8 +647,8 @@ def run():
     out['concrete_new'] = pbr2k("concrete_new", "concrete_epoxy_floor_2k", 0.24, (1.02, 1.00, 0.96), 1.05, 0.0, ao_str=0.75, detail_str=0.22, grime=0.35)
     out['concrete_rough'] = pbr2k("concrete_rough", "concrete_formwork_2k", 0.24, (0.68, 0.67, 0.65), 1.08, 0.0, ao_str=1.0, detail_str=0.34, grime=0.80)
     out['asphalt'] = pbr2k("asphalt", "asphalt_hq_2k", 0.24, (0.88, 0.88, 0.90), 1.0, 0.0, ao_str=0.85, detail_str=0.32, grime=0.75)
-    out['gravel_white'] = textured("gravel_white", "gravel_embedded_concrete", 0.5, (1.15, 1.15, 1.10))
-    out['gravel'] = textured("gravel", "gravel_embedded_concrete", 0.55, (0.72, 0.70, 0.68))
+    out['gravel_white'] = textured("gravel_white", "gravel_embedded_concrete", 0.5, (0.82, 0.81, 0.78))
+    out['gravel'] = textured("gravel", "gravel_embedded_concrete", 0.55, (0.58, 0.58, 0.57))
     out['corrugated'] = pbr2k("corrugated", "corrugated_cladding_2k", 0.26, (0.68, 0.72, 0.76), 0.98, 0.70, ao_str=0.95, detail_str=0.22, grime=0.48)
     out['metal_plate'] = pbr2k("metal_plate", "diamond_plate_2k", 0.55, (0.88, 0.89, 0.90), 0.95, 0.88, ao_str=1.0, detail_str=0.18, grime=0.42)
     out['brick'] = textured("brick", "brick_wall_005", 0.5)
@@ -661,8 +662,8 @@ def run():
     # Hero 2K PBR Industrial Metals, Containment Liner, Lagging & Painted Machinery!
     out['cont_liner_blue'] = pbr2k("cont_liner_blue", "steel_liner_blue_2k", 0.14, (0.96, 0.98, 1.0), 0.95, 0.42, ao_str=0.95, detail_str=0.24, grime=0.22)
     out['steel'] = pbr2k("steel", "steel_brushed_2k", 0.45, (0.76, 0.78, 0.80), 0.95, 0.90, ao_str=0.80, detail_str=0.26, grime=0.32)
-    out['steel_galv'] = pbr2k("steel_galv", "steel_brushed_2k", 0.48, (0.82, 0.84, 0.86), 0.88, 0.92, ao_str=0.75, detail_str=0.22, grime=0.30)
-    out['steel_dark'] = pbr2k("steel_dark", "steel_dark_iron_2k", 0.55, (0.88, 0.88, 0.92), 0.98, 0.82, ao_str=0.95, detail_str=0.28, grime=0.35)
+    out['steel_galv'] = pbr2k("steel_galv", "steel_brushed_2k", 0.48, (0.76, 0.78, 0.80), 1.18, 0.76, ao_str=0.78, detail_str=0.24, grime=0.38)
+    out['steel_dark'] = pbr2k("steel_dark", "steel_dark_iron_2k", 0.55, (1.04, 1.05, 1.08), 0.92, 0.78, ao_str=0.92, detail_str=0.28, grime=0.32)
     out['steel_rail'] = pbr2k("steel_rail", "steel_dark_iron_2k", 0.55, (1.10, 1.04, 0.98), 1.0, 0.86, ao_str=0.90, detail_str=0.25, grime=0.45)
     out['steel_insulation'] = pbr2k("steel_insulation", "aluminum_lagging_2k", 0.36, (0.78, 0.80, 0.82), 0.94, 0.92, ao_str=0.90, detail_str=0.22, grime=0.28)
     out['steel_paint_blue'] = pbr2k("steel_paint_blue", "industrial_enamel_blue_2k", 0.38, (0.94, 0.96, 1.0), 0.96, 0.28, ao_str=0.90, detail_str=0.24, grime=0.22)
@@ -673,6 +674,14 @@ def run():
     out['tile_floor'] = pbr2k("tile_floor", "concrete_epoxy_floor_2k", 0.42, (1.35, 1.35, 1.32), 0.58, 0.0, ao_str=0.65, detail_str=0.16, grime=0.12)
     out['wood'] = pbr2k("wood", "wood_walnut_2k", 0.50, (1.00, 0.96, 0.92), 1.05, 0.0, ao_str=0.70, detail_str=0.20, grime=0.12)
     out['wood_dark'] = pbr2k("wood_dark", "wood_walnut_2k", 0.50, (0.50, 0.46, 0.42), 1.15, 0.0, ao_str=0.80, detail_str=0.22, grime=0.15)
+    # 2K Woven Industrial Uniform Fabrics, ANSI Hi-Vis Mesh & Cast-Iron Tool Enamel!
+    out['cloth_navy'] = pbr2k("cloth_navy", "fabric_twill_2k", 4.5, (0.09, 0.13, 0.24), 1.02, 0.0, ao_str=0.75, detail_str=0.28, detail_scale=3.0, grime=0.10)
+    out['cloth_khaki'] = pbr2k("cloth_khaki", "fabric_twill_2k", 4.5, (0.52, 0.46, 0.31), 1.02, 0.0, ao_str=0.75, detail_str=0.28, detail_scale=3.0, grime=0.12)
+    out['cloth_orange'] = pbr2k("cloth_orange", "fabric_twill_2k", 4.5, (0.78, 0.24, 0.07), 0.98, 0.0, ao_str=0.75, detail_str=0.26, detail_scale=3.0, grime=0.12)
+    out['cloth_white'] = pbr2k("cloth_white", "fabric_twill_2k", 4.5, (0.86, 0.86, 0.83), 1.02, 0.0, ao_str=0.65, detail_str=0.24, detail_scale=3.0, grime=0.08)
+    out['cloth_denim'] = pbr2k("cloth_denim", "fabric_twill_2k", 5.0, (0.16, 0.23, 0.38), 1.04, 0.0, ao_str=0.80, detail_str=0.30, detail_scale=3.2, grime=0.14)
+    out['hivis_yellow'] = pbr2k("hivis_yellow", "fabric_hivis_mesh_2k", 3.6, (1.02, 1.05, 0.96), 0.98, 0.0, ao_str=0.85, detail_str=0.24, detail_scale=2.5, grime=0.08)
+    out['cast_iron_red'] = pbr2k("cast_iron_red", "steel_dark_iron_2k", 1.25, (1.85, 0.24, 0.18), 0.95, 0.26, ao_str=0.85, detail_str=0.30, grime=0.14)
     # foliage
     out['leaf_oak'] = foliage("leaf_oak", "leaf_oak")
     out['leaf_olive'] = foliage("leaf_olive", "leaf_olive")
@@ -687,8 +696,7 @@ def run():
         'skin_light': ((210, 168, 138), 0.72, 0.0), 'skin_med': ((168, 118, 86), 0.72, 0.0), 'skin_tan': ((138, 92, 62), 0.72, 0.0),
         'skin_deep': ((78, 48, 32), 0.72, 0.0), 'hair_black': ((18, 14, 12), 0.85, 0.0), 'hair_brown': ((62, 38, 22), 0.85, 0.0),
         'hair_blonde': ((168, 138, 78), 0.8, 0.0), 'hair_grey': ((120, 118, 112), 0.85, 0.0),
-        'cloth_navy': ((28, 36, 58), 0.9, 0.0), 'cloth_khaki': ((118, 108, 78), 0.9, 0.0), 'cloth_orange': ((168, 72, 28), 0.85, 0.0),
-        'cloth_white': ((220, 220, 214), 0.9, 0.0), 'cloth_denim': ((48, 62, 92), 0.92, 0.0),
+        'leather_dark': ((26, 20, 17), 0.44, 0.04), 'glass_safety': ((24, 38, 48), 0.04, 0.12),
         'glass': ((18, 30, 38), 0.04, 0.0), 'glass_blue': ((30, 72, 98), 0.04, 0.0), 'car_glass': ((14, 20, 26), 0.03, 0.0),
         'rubber': ((18, 18, 18), 0.92, 0.0),
         'cardboard': ((172, 138, 92), 0.85, 0.0), 'carpet': ((72, 78, 90), 0.96, 0.0), 'fabric_grey': ((92, 94, 98), 0.95, 0.0),
@@ -702,8 +710,8 @@ def run():
         'car_red': ((142, 12, 16), 0.16, 0.35), 'car_silver': ((172, 174, 178), 0.18, 0.60), 'car_grey': ((90, 92, 96), 0.18, 0.45),
         'car_green': ((32, 82, 52), 0.16, 0.35), 'car_yellow': ((236, 184, 14), 0.22, 0.22),
         'car_chrome': ((218, 222, 228), 0.10, 0.96), 'car_interior': ((34, 36, 40), 0.78, 0.02),
-        'hivis_yellow': ((214, 242, 28), 0.68, 0.0), 'hivis_reflect': ((228, 234, 240), 0.16, 0.85),
-        'brass': ((196, 158, 64), 0.24, 0.92), 'cast_iron_red': ((148, 30, 26), 0.56, 0.32),
+        'hivis_reflect': ((228, 234, 240), 0.16, 0.85),
+        'brass': ((196, 158, 64), 0.24, 0.92),
         'anodized_black': ((24, 26, 30), 0.34, 0.72), 'badge_card': ((242, 244, 246), 0.26, 0.0),
         'container_blue': ((30, 70, 130), 0.55, 0.2), 'container_red': ((150, 36, 30), 0.55, 0.2), 'container_green': ((40, 110, 70), 0.55, 0.2),
         'container_grey': ((120, 126, 128), 0.55, 0.2),

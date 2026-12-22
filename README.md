@@ -16,6 +16,7 @@ A pressurised-water-reactor (PWR) simulator project: control room, plant model a
 
 Map: `/Game/PWRSite/PWRSite`. Open with `unreal/PWRControlRoom/Play-PWRSite.bat` (first launch compiles shaders and takes a few minutes), or open `PWRControlRoom.uproject` in UE 5.8 and load the map.
 
+![Main Menu](docs/screenshots/site-menu.png)
 ![Site overview](docs/screenshots/site-overview.png)
 ![Coastal twilight](docs/screenshots/site-twilight.png)
 ![Main Control Room](docs/screenshots/site-mcr.png)

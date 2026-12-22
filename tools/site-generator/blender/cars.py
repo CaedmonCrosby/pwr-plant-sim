@@ -215,27 +215,35 @@ def steerwheel(kind):
     K = KINDS[kind]
     r = 0.155 if K.get('is_cart') else 0.175
     mb = MB('steerwheel_' + kind)
-    n_sw = 20
+    n_sw = 24
     pts = []
     for k in range(n_sw + 1):
         a = 2.0 * math.pi * k / n_sw
         pts.append((0.0, math.cos(a) * r, math.sin(a) * r))
-    tube(mb, pts, 0.018, 8, 'rubber', caps=False)
-    # Center airbag hub + emblem + 3 contoured spokes
-    cyl(mb, 0.0, 0.0, -0.02, 0.056, 0.04, 14, 'car_interior', cap_top=True, cap_bot=True)
-    box(mb, -0.024, 0.0, 0.0, 0.012, 0.040, 0.022, 'car_chrome')
+    tube(mb, pts, 0.0185, 8, 'rubber', caps=False)
+    # Ergonomic 9 & 3 o'clock leather thumb-rest swells on the rim
+    for sg_t in (-1.0, 1.0):
+        box(mb, 0.0, sg_t * (r - 0.008), 0.025, 0.036, 0.024, 0.055, 'leather_dark')
+    # Sculpted center airbag pad + chrome emblem + brushed-metal 3-spoke frame + thumb control pods
+    cyl(mb, 0.0, 0.0, -0.02, 0.058, 0.044, 16, 'car_interior', cap_top=True, cap_bot=True)
+    box(mb, -0.025, 0.0, 0.0, 0.012, 0.042, 0.024, 'car_chrome')
     for a_deg in (0.0, 180.0, -90.0):
         ar = math.radians(a_deg)
         strut(mb, (0.0, 0.0, 0.0), (0.0, math.cos(ar) * (r - 0.01), math.sin(ar) * (r - 0.01)), 0.018, 'steel_galv')
+    if not K.get('is_cart'):
+        for sg_b in (-1.0, 1.0):
+            box(mb, -0.012, sg_b * 0.088, 0.0, 0.018, 0.036, 0.028, 'paint_black')
+            box(mb, -0.022, sg_b * 0.088, 0.0, 0.005, 0.022, 0.010, 'car_dash_glow')
     # Top 12-o'clock centering stripe
-    box(mb, 0.0, 0.0, r, 0.036, 0.018, 0.022, 'paint_yellow' if K.get('is_cart') else 'paint_red')
+    box(mb, 0.0, 0.0, r, 0.038, 0.018, 0.022, 'paint_yellow' if K.get('is_cart') else 'paint_red')
     return mb
 
 
 def _add_interior(mb, K, include_wheel=False):
-    """Build detailed 1st-person cabin interior: dark floor tub, multi-tier dashboard with glowing
-    instrument cluster & infotainment display, center console + shifter, A-pillars, sun visor,
-    rear-view mirror, and sculpted seats with headrests."""
+    """Build detailed 1st-person cabin interior: dark floor tub, multi-tier dashboard with twin recessed
+    circular tachometer/speedometer pods, HVAC louver vents & plant GPS screen, steering-column stalks,
+    pedals, center console with cupholders/armrest, A-pillars, sun visors, overhead dome light,
+    rear-view mirror, and contoured side-bolstered bucket seats with chrome headrest rods."""
     L = K['L']
     fbelt, fhw, fbot, fcab = pchip(K['belt']), pchip(K['hw']), pchip(K['bot']), pchip(K['cab'])
     s_front, s_mid, s_rear = K['doors'][0], K['doors'][1], K['doors'][2]
@@ -247,58 +255,94 @@ def _add_interior(mb, K, include_wheel=False):
     z_belt = fbelt(s_mid)
     z_roof = fcab(0.5 * (s_front + s_mid))
 
-    # Interior floor, firewall bulkhead & center console tunnel
+    # Interior floor, firewall bulkhead, footwell pedals & sculpted center console tunnel
     cab_len = max(1.1, (s_front - s_rear) + 0.25)
     cab_cx = 0.5 * (s_front + s_rear) - L / 2.0
     box(mb, cab_cx, 0.0, z_floor, cab_len, hw_cab * 1.9, 0.06, 'car_interior')
-    box(mb, cab_cx + 0.15, 0.0, z_floor + 0.06, cab_len * 0.78, 0.24, 0.26, 'car_interior')
-    # Gear shifter stalk + chrome knob + handbrake lever on center console
-    box(mb, x_dash - 0.28, 0.0, z_floor + 0.32, 0.16, 0.12, 0.04, 'paint_black')
-    strut(mb, (x_dash - 0.28, 0.0, z_floor + 0.34), (x_dash - 0.24, 0.0, z_floor + 0.50), 0.015, 'car_chrome')
-    cyl(mb, x_dash - 0.24, 0.0, z_floor + 0.49, 0.028, 0.045, 10, 'paint_black', cap_top=True)
+    box(mb, cab_cx + 0.15, 0.0, z_floor + 0.06, cab_len * 0.78, 0.25, 0.26, 'car_interior')
+    # Driver brushed-aluminum brake & gas pedals + dead pedal in footwell
+    for py_p, pw_p, ph_p in ((0.27, 0.065, 0.12), (0.38, 0.095, 0.085), (0.52, 0.08, 0.15)):
+        box(mb, x_dash + 0.05, py_p, z_floor + 0.14, 0.025, pw_p, ph_p, 'steel_galv')
+    # Center console leather armrest lid + twin recessed cupholders + chrome-trimmed gear shifter & handbrake
+    box(mb, x_seat_f - 0.06, 0.0, z_floor + 0.32, 0.44, 0.22, 0.085, 'leather_dark')
+    for cx_cup in (x_dash - 0.50, x_dash - 0.40):
+        cyl(mb, cx_cup, 0.0, z_floor + 0.315, 0.042, 0.018, 12, 'paint_black', cap_top=True)
+    box(mb, x_dash - 0.26, 0.0, z_floor + 0.32, 0.18, 0.14, 0.04, 'paint_black')
+    strut(mb, (x_dash - 0.26, 0.0, z_floor + 0.34), (x_dash - 0.22, 0.0, z_floor + 0.50), 0.016, 'car_chrome')
+    cyl(mb, x_dash - 0.22, 0.0, z_floor + 0.49, 0.029, 0.048, 12, 'leather_dark', cap_top=True)
+    strut(mb, (x_dash - 0.34, 0.08, z_floor + 0.33), (x_dash - 0.48, 0.08, z_floor + 0.42), 0.016, 'paint_black')
 
-    # Multi-tier sculpted Dashboard + hooded gauge binnacle + glowing digital/analog cluster + infotainment screen!
+    # Multi-tier sculpted Dashboard + soft curved upper cowl + twin recessed circular gauge pods!
     box(mb, x_dash, 0.0, z_belt - 0.30, 0.38, hw_cab * 1.92, 0.28, 'car_interior')
-    box(mb, x_dash - 0.02, 0.0, z_belt - 0.04, 0.32, hw_cab * 1.86, 0.06, 'paint_black')
-    # Driver hooded gauge cluster binnacle (+Y driver side)
-    box(mb, x_dash - 0.08, 0.38, z_belt - 0.02, 0.18, 0.46, 0.14, 'paint_black')
-    # Crisp glowing gauge cluster face (faces -X toward driver!)
-    box(mb, x_dash - 0.175, 0.38, z_belt + 0.01, 0.015, 0.38, 0.095, 'car_dash_glow')
-    # Center touchscreen infotainment & HVAC display (angled toward cabin)
-    box(mb, x_dash - 0.16, 0.0, z_belt - 0.07, 0.04, 0.28, 0.17, 'paint_black')
-    box(mb, x_dash - 0.182, 0.0, z_belt - 0.065, 0.01, 0.24, 0.135, 'mcr_crt_cyan')
-    # Brushed aluminum dash trim accent bar
-    box(mb, x_dash - 0.185, -0.36, z_belt - 0.08, 0.015, 0.42, 0.028, 'car_chrome')
+    box(mb, x_dash - 0.02, 0.0, z_belt - 0.04, 0.34, hw_cab * 1.86, 0.065, 'paint_black')
+    # Driver hooded gauge cluster binnacle (+Y driver side) with twin circular speedometer/tachometer pods + red needles!
+    box(mb, x_dash - 0.08, 0.38, z_belt - 0.02, 0.20, 0.48, 0.145, 'paint_black')
+    box(mb, x_dash - 0.175, 0.38, z_belt + 0.015, 0.012, 0.42, 0.105, 'car_interior')
+    for gy_pod in (0.27, 0.49):
+        # Recessed circular chrome bezel + illuminated dial ring + red pointer needle (oriented facing -X)
+        box(mb, x_dash - 0.184, gy_pod, z_belt + 0.015, 0.018, 0.115, 0.105, 'paint_black')
+        box(mb, x_dash - 0.194, gy_pod, z_belt + 0.015, 0.008, 0.095, 0.088, 'car_dash_glow')
+        box(mb, x_dash - 0.199, gy_pod, z_belt + 0.022, 0.005, 0.010, 0.046, 'paint_red')
+    # Central digital gear/trip MID screen between tachometer & speedometer
+    box(mb, x_dash - 0.194, 0.38, z_belt + 0.015, 0.008, 0.075, 0.082, 'mcr_crt_cyan')
 
-    # Steering column housing (connects dashboard to live rotating steerwheel hub)
+    # Center stack: Plant GPS Infotainment Touchscreen + flanking HVAC louver vents + 3 rotary climate knobs + hazard button!
+    box(mb, x_dash - 0.16, 0.0, z_belt - 0.06, 0.045, 0.32, 0.19, 'paint_black')
+    box(mb, x_dash - 0.184, 0.0, z_belt - 0.055, 0.010, 0.27, 0.145, 'mcr_crt_cyan')
+    # Flanking slatted HVAC air vents (driver side, center pair, passenger side)
+    for vy_v in (-0.62, -0.22, 0.18, 0.66):
+        box(mb, x_dash - 0.178, vy_v, z_belt - 0.07, 0.024, 0.11, 0.075, 'paint_black')
+        for vz_s in (-0.020, 0.0, 0.020):
+            box(mb, x_dash - 0.191, vy_v, z_belt - 0.07 + vz_s, 0.008, 0.095, 0.008, 'steel_galv')
+    # 3 rotary HVAC dials + red hazard triangle switch below infotainment screen
+    for ky_d in (-0.075, 0.0, 0.075):
+        box(mb, x_dash - 0.186, ky_d, z_belt - 0.185, 0.022, 0.036, 0.036, 'car_chrome')
+    box(mb, x_dash - 0.186, 0.0, z_belt - 0.142, 0.016, 0.028, 0.018, 'paint_red')
+    # Brushed aluminum dash trim accent bar & passenger glovebox seam
+    box(mb, x_dash - 0.185, -0.38, z_belt - 0.07, 0.015, 0.44, 0.026, 'car_chrome')
+    box(mb, x_dash - 0.182, -0.38, z_belt - 0.20, 0.018, 0.42, 0.16, 'car_interior')
+
+    # Steering column housing + turn-signal (left) & wiper (right) stalks!
     sw_x, sw_y, sw_z = steer_pos('sedan') if K is KINDS['sedan'] else (x_dash - 0.25, 0.38, z_belt - 0.01)
-    strut(mb, (x_dash + 0.04, sw_y, z_belt - 0.10), (sw_x + 0.02, sw_y, sw_z), 0.042, 'paint_black')
+    strut(mb, (x_dash + 0.04, sw_y, z_belt - 0.10), (sw_x + 0.02, sw_y, sw_z), 0.044, 'paint_black')
+    strut(mb, (sw_x + 0.06, sw_y + 0.03, sw_z - 0.01), (sw_x + 0.05, sw_y + 0.16, sw_z + 0.03), 0.009, 'paint_black')  # turn-signal stalk
+    strut(mb, (sw_x + 0.06, sw_y - 0.03, sw_z - 0.01), (sw_x + 0.05, sw_y - 0.15, sw_z + 0.02), 0.009, 'paint_black')  # wiper stalk
     if include_wheel:
         # Static merged traffic car gets a baked-in steering wheel
         mb.merge(steerwheel('sedan'), sw_x, sw_y, sw_z)
 
-    # Interior A-pillars framing the windshield + upper sun-visor header + rear-view mirror on stalk!
+    # Interior A-pillars framing the windshield + twin folded sun visors + overhead dome light console + rear-view mirror!
     x_wind_top = K['roof'][1] - L / 2.0 + 0.06
     for sy in (-1.0, 1.0):
         strut(mb, (x_dash + 0.04, sy * hw_cab * 0.94, z_belt),
               (x_wind_top, sy * hw_cab * 0.78, z_roof - 0.04), 0.038, 'car_interior')
+        # Folded sun visor panel against upper windshield header
+        box(mb, x_wind_top - 0.03, sy * 0.36, z_roof - 0.065, 0.13, 0.34, 0.024, 'fabric_grey')
     box(mb, x_wind_top - 0.04, 0.0, z_roof - 0.05, 0.14, hw_cab * 1.56, 0.06, 'car_interior')
+    # Overhead map/dome light console
+    box(mb, x_wind_top - 0.16, 0.0, z_roof - 0.055, 0.16, 0.18, 0.03, 'paint_black')
+    box(mb, x_wind_top - 0.16, 0.0, z_roof - 0.068, 0.10, 0.12, 0.01, 'lamp')
     strut(mb, (x_wind_top - 0.02, 0.0, z_roof - 0.06), (x_wind_top - 0.06, 0.0, z_roof - 0.16), 0.014, 'paint_black')
     box(mb, x_wind_top - 0.08, 0.0, z_roof - 0.18, 0.035, 0.22, 0.065, 'paint_black')
     box(mb, x_wind_top - 0.098, 0.0, z_roof - 0.18, 0.008, 0.19, 0.048, 'car_chrome')
 
-    # Front bucket seats + side bolsters + headrests
+    # Contoured front bucket seats with sculpted thigh/rib side bolsters & twin chrome headrest rods!
     for sy in (0.39, -0.39):
-        box(mb, x_seat_f + 0.06, sy, z_floor + 0.08, 0.48, 0.46, 0.14, 'car_interior')
-        box(mb, x_seat_f - 0.18, sy, z_floor + 0.20, 0.14, 0.44, 0.56, 'car_interior')
-        box(mb, x_seat_f - 0.20, sy, z_floor + 0.78, 0.11, 0.22, 0.18, 'car_interior')
+        box(mb, x_seat_f + 0.06, sy, z_floor + 0.08, 0.48, 0.44, 0.13, 'car_interior')
+        box(mb, x_seat_f - 0.18, sy, z_floor + 0.20, 0.13, 0.42, 0.56, 'car_interior')
+        for sb in (-0.21, 0.21):
+            box(mb, x_seat_f + 0.05, sy + sb, z_floor + 0.13, 0.44, 0.08, 0.11, 'leather_dark')
+            box(mb, x_seat_f - 0.15, sy + sb, z_floor + 0.24, 0.14, 0.08, 0.44, 'leather_dark')
+        for hr in (-0.06, 0.06):
+            cyl(mb, x_seat_f - 0.19, sy + hr, z_floor + 0.74, 0.008, 0.08, 6, 'car_chrome', cap_top=True)
+        box(mb, x_seat_f - 0.20, sy, z_floor + 0.80, 0.11, 0.23, 0.18, 'leather_dark')
 
     # Rear bench seat (except cargo van)
     if K.get('wins') and len(K['wins']) >= 2:
         box(mb, x_seat_r + 0.05, 0.0, z_floor + 0.08, 0.46, hw_cab * 1.68, 0.15, 'car_interior')
         box(mb, x_seat_r - 0.20, 0.0, z_floor + 0.22, 0.14, hw_cab * 1.64, 0.54, 'car_interior')
         for sy in (-0.42, 0.42):
-            box(mb, x_seat_r - 0.22, sy, z_floor + 0.78, 0.10, 0.22, 0.16, 'car_interior')
+            box(mb, x_seat_r - 0.22, sy, z_floor + 0.78, 0.10, 0.22, 0.16, 'leather_dark')
 
 
 def cart_body(color='car_white', include_wheel=False):
@@ -319,16 +363,27 @@ def cart_body(color='car_white', include_wheel=False):
     # Sculpted sloped front cowl & wheel fenders (painted body color)
     box(mb, 0.98, 0.0, 0.40, 0.80, 1.26, 0.48, color)
     box(mb, 1.22, 0.0, 0.40, 0.34, 1.22, 0.34, color)
-    # Front dark grille recess + twin bright LED headlights + amber turn signals
+    # Front tubular steel brush guard + dark grille recess + twin bright LED headlights + amber turn signals
     box(mb, 1.39, 0.0, 0.56, 0.04, 0.82, 0.16, 'paint_black')
+    for sy_bg in (-0.48, 0.48):
+        strut(mb, (1.42, sy_bg, 0.36), (1.44, sy_bg, 0.76), 0.022, 'steel_dark')
+    strut(mb, (1.44, -0.50, 0.76), (1.44, 0.50, 0.76), 0.022, 'steel_dark')
+    strut(mb, (1.43, -0.50, 0.54), (1.43, 0.50, 0.54), 0.018, 'steel_dark')
     for sy in (-0.44, 0.44):
         box(mb, 1.38, sy, 0.62, 0.06, 0.20, 0.12, 'car_headlight')
         box(mb, 1.37, sy * 1.20, 0.62, 0.06, 0.07, 0.10, 'car_amber')
-    # Sculpted Dashboard + Battery State-of-Charge / Speedometer digital display + steering column!
+    # Sculpted Dashboard + Battery Charge LED Bar + F/N/R toggle + key switch + steering column!
     box(mb, 0.62, 0.0, 0.86, 0.26, 1.20, 0.16, 'car_interior')
-    box(mb, 0.50, 0.30, 0.96, 0.06, 0.28, 0.10, 'paint_black')
-    box(mb, 0.465, 0.30, 0.97, 0.012, 0.22, 0.07, 'car_dash_glow')
-    box(mb, 0.48, -0.15, 0.93, 0.04, 0.20, 0.08, 'mcr_crt_cyan')
+    box(mb, 0.50, 0.30, 0.96, 0.06, 0.30, 0.11, 'paint_black')
+    box(mb, 0.465, 0.30, 0.97, 0.012, 0.24, 0.07, 'car_dash_glow')
+    # Segmented Battery State-of-Charge bar + F/N/R switch + chrome key cylinder + clipboard clip
+    box(mb, 0.48, -0.15, 0.94, 0.04, 0.24, 0.09, 'paint_black')
+    for bi in range(4):
+        box(mb, 0.456, -0.22 + bi * 0.046, 0.96, 0.008, 0.032, 0.028, 'mcr_led_green' if bi < 3 else 'mcr_led_amber')
+    box(mb, 0.46, 0.06, 0.94, 0.035, 0.045, 0.055, 'steel_dark')   # F/N/R toggle housing
+    cyl(mb, 0.45, 0.14, 0.94, 0.016, 0.025, 8, 'car_chrome', cap_top=True)  # ignition key switch
+    box(mb, 0.54, -0.38, 1.02, 0.20, 0.15, 0.016, 'wood')           # plant rounds clipboard on passenger dash
+    box(mb, 0.54, -0.38, 1.036, 0.16, 0.12, 0.006, 'paint_white')
     # Steering column (+Y driver side)
     strut(mb, (0.72, 0.30, 0.50), (0.46, 0.30, 1.03), 0.036, 'paint_black')
     if include_wheel:
@@ -429,6 +484,17 @@ def car_door_left(color, kind):
                   (dx1, p1[i + 1][0] - 0.05, p1[i + 1][1]), (dx1, p1[i][0] - 0.05, p1[i][1])]
             imat = 'car_glass' if mat == 'car_glass' else 'car_interior'
             mb.face(_facing(qi, (0.0, -1.0, 0.0)), imat, smooth=False)
+
+    # Interior door card details (armrest shelf, grab handle, chrome latch, window switches & speaker grille)
+    sm_c = 0.5 * (s0 + s1)
+    cx_d = (sm_c - L / 2.0) - hx
+    cy_in = fhw(sm_c) * 0.94 - hy - 0.065
+    zb_d = fbelt(sm_c)
+    box(mb, cx_d, cy_in, zb_d - 0.24, (s1 - s0) * 0.68, 0.075, 0.055, 'leather_dark')         # padded armrest
+    box(mb, cx_d + 0.14, cy_in - 0.015, zb_d - 0.21, 0.16, 0.032, 0.022, 'paint_black')       # power window switch pod
+    box(mb, cx_d + 0.14, cy_in - 0.015, zb_d - 0.198, 0.10, 0.012, 0.008, 'car_dash_glow')    # backlit switches
+    box(mb, cx_d + 0.24, cy_in - 0.010, zb_d - 0.10, 0.11, 0.022, 0.034, 'car_chrome')        # interior chrome door latch
+    box(mb, cx_d + 0.26, cy_in - 0.005, zb_d - 0.44, 0.16, 0.020, 0.16, 'paint_black')        # lower door speaker grille
 
     # Door handle + aerodynamic driver side mirror (attached to door so mirror swings with door!)
     sh = s0 + (s1 - s0) * 0.24

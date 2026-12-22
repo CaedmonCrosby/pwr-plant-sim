@@ -142,21 +142,78 @@ def _console_bay(mb, cx, cy, z0, yaw_deg, width=2.55, label="RCS CONTROL", rng=N
 
 
 def _operator_chair(mb, x, y, z0, yaw_deg=0.0):
-    """Detailed wheeled ergonomic control room swivel chair."""
+    """Sculpted ergonomic high-back nuclear control room swivel chair (contoured waterfall cushion, lumbar back, headrest, chrome gas lift & casters)."""
     loc = MB("mcr_chair")
-    # 5-star caster base
-    cyl(loc, 0.0, 0.0, 0.06, 0.032, 0.36, 8, 'steel_dark', cap_top=True)
+    # Chrome pneumatic center column + heavy 5-star angled aluminum spider base with hooded dual-wheel casters
+    cyl(loc, 0.0, 0.0, 0.09, 0.032, 0.34, 10, 'steel_galv', cap_top=True)
+    cyl(loc, 0.0, 0.0, 0.14, 0.044, 0.14, 10, 'paint_black', cap_top=True)
     for k in range(5):
         a = 2.0 * math.pi * k / 5.0
-        strut(loc, (0.0, 0.0, 0.10), (0.30 * math.cos(a), 0.30 * math.sin(a), 0.05), 0.022, 'steel_dark')
-        cyl(loc, 0.30 * math.cos(a), 0.30 * math.sin(a), 0.0, 0.026, 0.05, 8, 'rubber', cap_top=True)
-    # Cushioned seat pan + contoured backrest + armrests
-    box(loc, 0.0, 0.0, 0.43, 0.48, 0.48, 0.08, 'mcr_chair_fabric')
-    box(loc, -0.22, 0.0, 0.48, 0.08, 0.44, 0.54, 'mcr_chair_fabric')
-    for sy_a in (-0.26, 0.26):
-        box(loc, -0.02, sy_a, 0.48, 0.05, 0.04, 0.20, 'steel_dark')
-        box(loc, 0.02, sy_a, 0.67, 0.30, 0.06, 0.035, 'paint_black')
+        ca, sa = math.cos(a), math.sin(a)
+        strut(loc, (0.0, 0.0, 0.115), (0.31 * ca, 0.31 * sa, 0.062), 0.022, 'steel_dark')
+        cyl(loc, 0.31 * ca, 0.31 * sa, 0.004, 0.028, 0.056, 8, 'rubber', cap_top=True)
+        box(loc, 0.31 * ca, 0.31 * sa, 0.048, 0.058, 0.042, 0.022, 'steel_dark', rot=a)
+    # Tilt-mechanism housing under seat
+    box(loc, -0.02, 0.0, 0.39, 0.22, 0.18, 0.055, 'steel_dark')
+    # Contoured multi-part seat pan with rounded front waterfall knee-bolster & side bolsters
+    box(loc, -0.01, 0.0, 0.435, 0.44, 0.48, 0.068, 'mcr_chair_fabric')
+    tube(loc, [(0.21, -0.22, 0.465), (0.21, 0.22, 0.465)], 0.034, 8, 'mcr_chair_fabric')
+    for sy_b in (-0.23, 0.23):
+        box(loc, -0.01, sy_b, 0.455, 0.42, 0.05, 0.055, 'mcr_chair_fabric')
+    # Curved steel spine bracket + contoured lumbar backrest + upper shoulder bolster + headrest pillow
+    strut(loc, (-0.12, 0.0, 0.41), (-0.24, 0.0, 0.56), 0.032, 'steel_dark')
+    box(loc, -0.22, 0.0, 0.50, 0.075, 0.44, 0.28, 'mcr_chair_fabric')
+    box(loc, -0.24, 0.0, 0.76, 0.070, 0.42, 0.28, 'mcr_chair_fabric')
+    box(loc, -0.21, 0.0, 0.59, 0.045, 0.36, 0.10, 'mcr_chair_fabric')  # lumbar pillow
+    box(loc, -0.23, 0.0, 1.06, 0.065, 0.28, 0.13, 'leather_dark')      # upholstered headrest
+    for sx_h in (-0.07, 0.07):
+        cyl(loc, -0.24, sx_h, 1.01, 0.010, 0.07, 6, 'steel_galv', cap_top=True)
+    # T-shaped adjustable steel armrests with padded leather caps
+    for sy_a in (-0.27, 0.27):
+        box(loc, -0.02, sy_a, 0.46, 0.045, 0.036, 0.22, 'steel_dark')
+        box(loc, 0.02, sy_a, 0.675, 0.31, 0.068, 0.036, 'leather_dark')
     mb.merge(loc, x, y, z0, math.radians(yaw_deg))
+
+
+def _desk_phone_and_binders(mb, x, y, z_top, yaw_deg=0.0):
+    """Realistic MCR desk telephone, operator headset stand, open EOP procedure binder, clipboard & coffee mug."""
+    loc = MB("mcr_props")
+    # Industrial multi-line desk phone with angled keypad bezel & curved handset
+    box(loc, 0.0, -0.24, 0.0, 0.22, 0.20, 0.065, 'paint_black')
+    box(loc, -0.04, -0.24, 0.065, 0.08, 0.16, 0.035, 'mcr_bench_dark')
+    box(loc, 0.02, -0.24, 0.066, 0.09, 0.11, 0.012, 'mcr_crt_cyan')
+    box(loc, -0.08, -0.24, 0.082, 0.055, 0.23, 0.038, 'paint_black')
+    # Open Emergency Operating Procedure (EOP) 3-ring binder with white pages & red cover
+    box(loc, 0.02, 0.18, 0.0, 0.32, 0.48, 0.018, 'paint_red')
+    box(loc, 0.02, 0.07, 0.018, 0.28, 0.20, 0.020, 'paint_white')
+    box(loc, 0.02, 0.29, 0.018, 0.28, 0.20, 0.020, 'paint_white')
+    cyl(loc, 0.02, 0.18, 0.018, 0.012, 0.26, 6, 'steel_galv', cap_top=True)
+    # Ceramic plant-logo coffee mug
+    cyl(loc, -0.14, 0.48, 0.0, 0.044, 0.105, 12, 'paint_white', cap_top=True)
+    cyl(loc, -0.14, 0.48, 0.095, 0.036, 0.012, 10, 'wood_dark', cap_top=True)
+    # Operator communications headset resting beside binder
+    box(loc, -0.14, -0.02, 0.0, 0.08, 0.08, 0.015, 'steel_dark')
+    cyl(loc, -0.14, -0.02, 0.015, 0.010, 0.22, 8, 'steel_galv', cap_top=True)
+    box(loc, -0.14, -0.02, 0.22, 0.04, 0.16, 0.03, 'paint_black')
+    for dy_e in (-0.075, 0.075):
+        cyl(loc, -0.14, -0.02 + dy_e, 0.14, 0.036, 0.045, 10, 'leather_dark', cap_top=True)
+    mb.merge(loc, x, y, z_top, math.radians(yaw_deg))
+
+
+def _wall_clock(mb, x, y, z, yaw_deg=0.0):
+    """Large synchronized nuclear station wall clock (brushed bezel, white dial, bold hands, digital UTC strip below)."""
+    loc = MB("mcr_clk")
+    # Cylindrical bezel & dial facing +X (matches sign() convention for yaw_deg!)
+    tube(loc, [(0.0, 0.0, 0.0), (0.055, 0.0, 0.0)], 0.28, 20, 'steel_dark', caps=True)
+    tube(loc, [(0.052, 0.0, 0.0), (0.066, 0.0, 0.0)], 0.245, 20, 'mcr_dial_face', caps=True)
+    # Center pin + hour, minute & red second hands
+    box(loc, 0.069, 0.0, 0.065, 0.008, 0.016, 0.13, 'paint_black')
+    box(loc, 0.070, 0.075, 0.0, 0.008, 0.16, 0.014, 'paint_black')
+    box(loc, 0.072, -0.055, -0.055, 0.006, 0.14, 0.008, 'paint_red')
+    # Red LED synchronized UTC time strip mounted directly underneath analog clock
+    box(loc, 0.025, 0.0, -0.36, 0.05, 0.44, 0.11, 'paint_black')
+    box(loc, 0.052, 0.0, -0.36, 0.012, 0.36, 0.065, 'mcr_led_red')
+    mb.merge(loc, x, y, z, math.radians(yaw_deg))
 
 
 def _scada_workstation(mb, x, y, z_top, yaw_deg=0.0, triple=False):
@@ -209,6 +266,22 @@ def _horseshoe_unit(mb, unit_num, cy_center, zc, rng):
     _operator_chair(mb, -30.5, cy_center - 1.6, zc + 0.04, yaw_deg=-15.0)
     _operator_chair(mb, -34.2, cy_center + 2.6, zc + 0.04, yaw_deg=90.0)
     _operator_chair(mb, -34.2, cy_center - 2.6, zc + 0.04, yaw_deg=-90.0)
+
+    # Central Reactor Operator Log / EOP Reference Table tucked cleanly in the horseshoe center-west (leaves wide walkways!)
+    box2(mb, -35.1, cy_center - 1.15, -33.7, cy_center + 1.15, zc + 0.04, zc + 0.76, 'mcr_bench_charcoal')
+    box2(mb, -35.2, cy_center - 1.22, -33.6, cy_center + 1.22, zc + 0.76, zc + 0.82, 'mcr_desk_walnut')
+    _desk_phone_and_binders(mb, -34.4, cy_center - 0.35, zc + 0.82, yaw_deg=0.0)
+    # Anti-fatigue black rubber standing mat in front of main reactor & turbine boards
+    box(mb, -29.8, cy_center, zc + 0.042, 0.90, 4.4, 0.012, 'rubber')
+
+    # Overhead static Unit MW / Tavg / PZR digital status marquee suspended above the horseshoe center
+    box(mb, -31.8, cy_center, zc + 3.45, 0.24, 5.4, 0.52, 'mcr_bench_dark')
+    for sy_h in (-2.2, 2.2):
+        cyl(mb, -31.8, cy_center + sy_h, zc + 3.96, 0.025, 0.30, 8, 'steel_galv', cap_top=True)
+    sign(mb, "UNIT %d   |   1,127 MWe   |   Tavg 582 F   |   PZR 2250 PSIA" % unit_num,
+         -31.93, cy_center, zc + 3.71, 5.2, 0.34, 180.0, bg='paint_black', fg='mcr_led_green', border='mcr_trim_alum')
+    sign(mb, "UNIT %d   |   1,127 MWe   |   100.0%% RTP   |   MODE 1" % unit_num,
+         -31.67, cy_center, zc + 3.71, 5.2, 0.34,   0.0, bg='paint_black', fg='mcr_led_green', border='mcr_trim_alum')
 
     # Safety-yellow NRC "AT-THE-CONTROLS" floor boundary marking around the horseshoe entrance!
     box(mb, -36.5, cy_center, zc + 0.044, 0.14, 9.2, 0.008, 'mcr_hazard_yellow')
@@ -341,15 +414,21 @@ def build_mcr(mb, cx=-35.0, cy=0.0, z0=10.0, rng=None):
     # Triple-monitor SCADA workstation + dual-monitor STA workstation + Red NRC ENS hotline phone!
     _scada_workstation(mb, -18.7, -1.6, zt + 0.82, yaw_deg=180.0, triple=True)
     _scada_workstation(mb, -18.7,  1.6, zt + 0.82, yaw_deg=180.0, triple=True)
-    # Red NRC Emergency Notification System (ENS) hotline phone + colored EOP binder rack!
+    # Red NRC Emergency Notification System (ENS) hotline phone + colored EOP binder rack + operator props!
     box(mb, -18.8, 0.0, zt + 0.82, 0.22, 0.20, 0.09, 'paint_red')
     box(mb, -18.8, 0.0, zt + 0.91, 0.06, 0.24, 0.04, 'paint_red')
+    _desk_phone_and_binders(mb, -20.1, 3.1, zt + 0.82, yaw_deg=90.0)
     for ib, bmat in enumerate(('paint_red', 'paint_red', 'mcr_hazard_yellow', 'mcr_hazard_yellow', 'steel_paint_blue', 'steel_paint_blue', 'paint_white')):
         box(mb, -20.2 + ib * 0.11, -3.1, zt + 0.82, 0.075, 0.26, 0.31, bmat)
     # SRO & STA executive swivel chairs
     _operator_chair(mb, -17.3, -1.5, zt, yaw_deg=180.0)
     _operator_chair(mb, -17.3,  1.5, zt, yaw_deg=180.0)
     sign(mb, "SHIFT SUPERVISOR (SRO) COMMAND", -19.32, 0.0, zt + 0.48, 3.8, 0.26, 180.0, bg='paint_black', fg='paint_yellow', border='mcr_trim_alum')
+
+    # Synchronized Station Wall Clocks (East Mimic Wall flanks + West Entry Header)
+    _wall_clock(mb, crx1 - 0.18, -11.5, zc + 3.05, yaw_deg=180.0)
+    _wall_clock(mb, crx1 - 0.18,  11.5, zc + 3.05, yaw_deg=180.0)
+    _wall_clock(mb, crx0 + 0.18,   0.0, zc + 3.82, yaw_deg=  0.0)
 
     # ================================================================ 5) EAST WALL ILLUMINATED PLANT OVERVIEW MIMIC WALL
     _plant_overview_mimic_wall(mb, crx1 - 0.10, cym, zc)
@@ -372,21 +451,36 @@ def build_mcr(mb, cx=-35.0, cy=0.0, z0=10.0, rng=None):
     box2(mb, -39.6, 9.2, -39.4, 16.8, zc + 0.04, zc + 1.05, 'mcr_wall_acoustic')
     box2(mb, -39.6, 9.2, -39.4, 16.8, zc + 2.55, zc + ceil_h, 'mcr_wall_acoustic')
     box2(mb, -39.53, 9.3, -39.47, 16.7, zc + 1.05, zc + 2.55, 'glass')
+    for ym_o in (9.3, 11.15, 13.0, 14.85, 16.7):
+        box(mb, -39.50, ym_o, zc + 1.05, 0.14, 0.07, 1.50, 'mcr_trim_alum')
     box2(mb, -46.8, 9.1, -42.0, 9.3, zc + 0.04, zc + 1.05, 'mcr_wall_acoustic')
     box2(mb, -46.8, 9.1, -42.0, 9.3, zc + 2.55, zc + ceil_h, 'mcr_wall_acoustic')
     box2(mb, -46.7, 9.17, -42.1, 9.23, zc + 1.05, zc + 2.55, 'glass')
-    # Walnut desk & chair inside Shift Manager Office
+    for xm_o in (-46.7, -44.4, -42.1):
+        box(mb, xm_o, 9.20, zc + 1.05, 0.07, 0.14, 1.50, 'mcr_trim_alum')
+    # Walnut desk, chair, desk props & wall whiteboard inside Shift Manager Office
     box2(mb, -44.2, 13.0, -42.4, 15.2, zc + 0.04, zc + 0.78, 'mcr_desk_walnut')
     _scada_workstation(mb, -43.3, 14.1, zc + 0.78, yaw_deg=0.0, triple=False)
+    _desk_phone_and_binders(mb, -43.3, 13.3, zc + 0.78, yaw_deg=0.0)
     _operator_chair(mb, -44.6, 14.1, zc + 0.04, yaw_deg=0.0)
+    box(mb, -43.2, 16.74, zc + 1.25, 2.8, 0.05, 1.25, 'mcr_trim_alum')
+    box(mb, -43.2, 16.70, zc + 1.29, 2.68, 0.02, 1.13, 'paint_white')
     sign(mb, "SHIFT MANAGER OFFICE", -39.35, 13.0, zc + 2.82, 4.4, 0.30, 0.0, bg='paint_black', fg='paint_white', border='mcr_trim_alum')
 
-    # SW Corner: Technical Reference Library, EOP Shelving & Shift Turnover Conference Table (x = -46.5..-39.5, y = -16.6..-9.2)
+    # SW Corner: Technical Reference Library, EOP Shelving, Coffee Credenza & Shift Turnover Table (x = -46.5..-39.5, y = -16.6..-9.2)
     box2(mb, -44.8, -14.0, -41.4, -11.4, zc + 0.04, zc + 0.76, 'mcr_bench_charcoal')
     box2(mb, -44.9, -14.1, -41.3, -11.3, zc + 0.76, zc + 0.82, 'mcr_desk_walnut')
+    _desk_phone_and_binders(mb, -43.1, -12.7, zc + 0.82, yaw_deg=0.0)
     for cy_t in (-13.4, -12.0):
         _operator_chair(mb, -45.4, cy_t, zc + 0.04, yaw_deg=0.0)
         _operator_chair(mb, -40.8, cy_t, zc + 0.04, yaw_deg=180.0)
+    # Crew Coffee & Hydration Credenza against west partition wall (x = -46.4, y = -9.6..-7.4)
+    box2(mb, -46.7, -9.8, -45.9, -7.4, zc + 0.04, zc + 0.88, 'mcr_bench_charcoal')
+    box2(mb, -46.75, -9.85, -45.85, -7.35, zc + 0.88, zc + 0.93, 'mcr_desk_walnut')
+    cyl(mb, -46.25, -9.2, zc + 0.93, 0.14, 0.44, 14, 'steel_galv', cap_top=True)  # stainless coffee urn
+    cyl(mb, -46.25, -8.6, zc + 0.93, 0.14, 0.44, 14, 'steel_galv', cap_top=True)  # hot water urn
+    box(mb, -46.25, -7.9, zc + 0.93, 0.34, 0.36, 0.50, 'paint_white')             # chilled water dispenser
+    cyl(mb, -46.25, -7.9, zc + 1.43, 0.13, 0.38, 12, 'glass_blue', cap_top=True)  # 5-gal water jug
     # Procedure bookcase along south wall
     for bx_s in (-45.0, -42.6, -40.2):
         box(mb, bx_s, cry0 + 0.55, zc + 0.05, 2.1, 0.55, 2.20, 'mcr_bench_dark')

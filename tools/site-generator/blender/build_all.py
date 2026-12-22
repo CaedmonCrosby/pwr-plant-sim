@@ -86,18 +86,18 @@ for sg in (1, -1):
 for sg in (1, -1):
     cy = sg * DY
     yend = cy - sg * 38.5
-    # Concrete MSIV valve house bridging Aux east wall (x=48) toward Turbine Hall (matching PWR plant structure reference!)
+    # Concrete MSIV valve house nestled cleanly in the exterior alley between Aux east wall and Turbine Hall west wall (x=51.0)
     msiv_y = cy - sg * 16.0
-    shell(CM, 53.5, msiv_y, 9.0, 14.0, Z, 18.5, 0.55, 'concrete', 0.0,
+    shell(CM, 47.0, msiv_y, 6.8, 14.0, Z, 18.5, 0.55, 'concrete', 0.0,
           ops=[O('S' if sg > 0 else 'N', 0, 2.4, 2.6)], parapet=0.8, floor_mat='concrete_worn')
     sign(CM, "UNIT %d MSIV & FEEDWATER VAULT" % (3 if sg > 0 else 2),
-         53.5, msiv_y - sg * 7.06, Z + 14.0, 7.2, 0.48, -90.0 if sg > 0 else 90.0,
+         47.0, msiv_y - sg * 7.06, Z + 14.0, 6.2, 0.44, -90.0 if sg > 0 else 90.0,
          bg='paint_black', fg='paint_yellow', border='paint_yellow')
     for k in range(4):
         ys = cy - sg * 18.0 + (k - 1.5) * 1.4
-        tube(CM, catmull([(49.0, ys, Z + 16.0), (55.0, ys, Z + 16.2), (62.0, (ys + yend) / 2.0, Z + 17.0), (HX + (k - 1.5) * 0.5, yend, Z + 17.6)], 3), 0.44, 14, 'steel_insulation')
-        # Structural steel pipe-bridge bents supporting steam headers
-        box(CM, 60.0, (ys + yend) * 0.5, Z, 0.45, 0.45, 16.8, 'steel_dark')
+        tube(CM, catmull([(49.0, ys, Z + 16.0), (52.5, ys, Z + 16.2), (62.0, (ys + yend) / 2.0, Z + 17.0), (HX + (k - 1.5) * 0.5, yend, Z + 17.6)], 3), 0.44, 14, 'steel_insulation')
+        # Structural steel pipe-bridge bents outside Turbine Hall west wall
+        box(CM, 50.3, (ys + yend) * 0.5, Z, 0.40, 0.40, 16.8, 'steel_dark')
     for k in range(2):
         ys = cy - sg * 8.0 + (k - 0.5) * 3.0
         tube(CM, [(49.0, ys, Z + 12.0), (62.0, ys, Z + 12.0), (66.0, ys, Z + 5.0)], 0.32, 12, 'steel')
@@ -212,8 +212,9 @@ def proad(pts, w=9.0, kind='plant', flat=Z, sidewalk=False):
     world.road(ASP, MRK, pts, w, kind, 6.0, 0.04, flat=flat, sidewalk=sidewalk)
 
 
-# graded access road from the mesa service road down to the plant (follows the widened hf.CUTS corridor)
-world.road(ASP, MRK, [(-162.0, -250.0), (-120.0, -238.0), (-100.0, -215.0), (-88.0, -190.0), (-84.0, -168.0)], 8.2, 'plant', 3.0, 0.18, flat=None, sidewalk=False, swin=1)
+# graded access road from the mesa service road down to the plant (smooth Catmull spline matching hf.CUTS corridor)
+_ac_ctrl = [(-162.0, -250.0), (-124.0, -238.0), (-102.0, -214.0), (-88.0, -189.0), (-84.0, -168.0)]
+world.road(ASP, MRK, [(p[0], p[1]) for p in catmull(_ac_ctrl, 6)], 8.2, 'plant', 3.0, 0.18, flat=None, sidewalk=False, swin=3)
 proad([(-84.0, -168.0), (-60.0, -168.0), (-40.0, -168.0), (40.0, -168.0), (104.0, -168.0)], 9.6)
 # Pedestrian crosswalk across main access road right into SAF North entrance plaza!
 yard._crosswalk(MRK, -10.0, -168.0, w=3.6, span=8.8, rot=math.pi / 2, z=Z + 0.065)
@@ -275,6 +276,72 @@ for k in range(12):
         continue
     place('palm_' + 'ab'[k % 2], px_, -176.5, Z, rng.uniform(0, 360), rng.uniform(0.95, 1.15))
 
+# ---- Exterior North & South Strip Industrial Aprons, Laydown Yards, Fleet Parking & Bluff Chaparral ----
+# 1) North Strip (y = -204..-173): paved Fire Station turnout & Warehouse loading/laydown aprons (eliminates bare tan dirt!)
+box2(ASP, 27.0, -203.0, 106.0, -172.8, Z - 0.03, Z + 0.025, 'concrete_worn', top='concrete_worn', bottom=False)
+box2(ASP, -76.0, -204.0, 27.5, -172.8, Z - 0.04, Z + 0.015, 'asphalt', top='asphalt', bottom=False)
+# Fire Station bright red-bordered emergency apparatus turnout pad (x=31..55, y=-174..-168.5)
+box2(MRK, 32.0, -177.2, 54.0, -172.6, Z + 0.025, Z + 0.038, 'concrete_new', top='concrete_new', bottom=False)
+box(MRK, 43.0, -172.9, Z + 0.040, 22.0, 0.25, 0.008, 'paint_red')
+# Warehouse loading dock staging containers, dumpsters, Jersey barriers & parked service fleet
+for (cx_, cy_, rot_, cname) in (
+    (101.0, -196.0,  90.0, 'container_blue'),
+    (101.0, -189.0,  90.0, 'container_grey'),
+    ( 60.5, -197.5,   0.0, 'container_green'),
+    ( 67.5, -197.5,   0.0, 'container_red'),
+    ( 57.5, -189.0,  90.0, 'dumpster'),
+    ( 57.5, -185.0,  90.0, 'dumpster'),
+):
+    place(cname, cx_, cy_, Z + 0.025, rot_)
+for jx in range(-66, 102, 10):
+    place('jersey', float(jx), -203.5, Z + 0.02, 0.0)
+for (vx, vy, va) in ((33.5, -196.0, 90.0), (37.5, -196.0, 90.0), (63.0, -176.5, 180.0), (72.0, -176.5, 180.0), (88.0, -176.5, 180.0)):
+    world.place_car(vx, vy, Z + 0.04, va, rng)
+
+# 2) South Strip (y = +150..+204): paved Training Center & Tank Farm aprons, service road, employee lot & laydown!
+box2(ASP, -68.0, 151.0, 105.0, 203.0, Z - 0.04, Z + 0.02, 'concrete_worn', top='concrete_worn', bottom=False)
+proad([(-64.0, 159.0), (102.0, 159.0)], 7.6)
+world.parking_lot(ASP, MRK, -62.0, 165.0, -45.0, 198.0, rng, z=Z + 0.02, fill=0.55, lights=False)
+for (cx_, cy_, rot_, cname) in (
+    ( 80.0, 170.0, 90.0, 'container_blue'),
+    ( 84.0, 170.0, 90.0, 'container_grey'),
+    ( 88.0, 170.0, 90.0, 'container_green'),
+    ( 80.0, 180.0,  0.0, 'container_red'),
+    ( 88.0, 180.0,  0.0, 'container_grey'),
+    ( 76.0, 192.0, 90.0, 'dumpster'),
+    ( 80.0, 192.0, 90.0, 'dumpster'),
+    (-40.0, 198.0,  0.0, 'dumpster'),
+):
+    place(cname, cx_, cy_, Z + 0.02, rot_)
+for jx in range(-64, 102, 10):
+    place('jersey', float(jx), 202.2, Z + 0.02, 0.0)
+for px_ in (-42.0, -30.0, -18.0, -6.0, 6.0, 18.0, 94.0):
+    place('palm_' + rng.choice('ab'), px_, 199.5, Z + 0.02, rng.uniform(0, 360), rng.uniform(0.95, 1.2))
+for px_ in (-58.0, -30.0, 0.0, 30.0, 60.0, 90.0):
+    place('lamp_post', px_, 163.5, Z + 0.02, -90.0)
+
+# 3) Coastal Sagebrush / Chaparral & Sandstone Boulders dressing the bare bluff slopes between switchyard & rail spur + north/south edges!
+_brng = random.Random(909)
+for _ in range(420):
+    bx_ = _brng.uniform(-98.0, -75.0)
+    by_ = _brng.uniform(-205.0, 205.0)
+    if -245.0 <= by_ <= -160.0 and bx_ < -78.0:
+        continue  # keep graded access road corridor 100% clear
+    bz_ = hf.h1(bx_, by_)
+    if bz_ > Z + 0.8:
+        place('shrub_' + _brng.choice('ab'), bx_, by_, bz_ - 0.12, _brng.uniform(0, 360), _brng.uniform(0.9, 2.0))
+        if _brng.random() < 0.25:
+            place('rock_' + _brng.choice('abc'), bx_ + _brng.uniform(-1.5, 1.5), by_ + _brng.uniform(-1.5, 1.5), bz_ - 0.22, _brng.uniform(0, 360), _brng.uniform(0.9, 2.1))
+for _ in range(260):
+    # Coastal scrub & grass tufts along east bluff rim (outside seawall) and north/south sandy margins
+    by_ = _brng.uniform(-260.0, 260.0)
+    bx_ = _brng.uniform(-145.0, -100.0) if abs(by_) > 158.0 else _brng.uniform(106.0, 118.0)
+    if -255.0 <= by_ <= -155.0 and -160.0 <= bx_ <= -75.0:
+        continue
+    bz_ = hf.h1(bx_, by_)
+    if bz_ > 3.5:
+        place('shrub_' + _brng.choice('ab') if _brng.random() < 0.65 else 'tuft', bx_, by_, bz_ - 0.08, _brng.uniform(0, 360), _brng.uniform(0.85, 1.85))
+
 # ================================================================ REAL WORLD AROUND THE PLANT (OSM + DEM)
 res = geo_world.build_all(random.Random(5))
 log("geo", res)
@@ -304,10 +371,14 @@ for (ccx, ccy) in (C1, C2):
         box(CM, fx_, fy_, Z + 0.55, 0.68, 0.52, 0.42, 'steel_dark', rot=a_)
         box(CM, fx_, fy_, Z + 0.96, 0.56, 0.40, 0.06, 'lamp_sodium', rot=a_)
         nlight(fx_, fy_, Z + 1.15, 22000.0, 10500.0, (1.0, 0.78, 0.46), spot=(58.0, math.degrees(a_) + 180.0, 44.0))
-# switchyard bench floodlights + warm HPS yard wash
-for gx in (-156.0, -129.0, -104.0):
-    for gy in range(-130, 141, 30):
-        nlight(gx, float(gy), hf.PAD2['z'] + 9.0, 4400.0, 5200.0, (1.0, 0.82, 0.54), spot=(-90.0, 0.0, 85.0))
+# switchyard bench floodlights: physical galvanized substation masts with balanced warm HPS pools (ZERO white gravel blow-out!)
+for gx in (-154.0, -108.0):
+    for gy in range(-120, 125, 48):
+        sz_ = hf.PAD2['z']
+        cyl(SB, gx, float(gy), sz_, 0.16, 11.5, 8, 'steel_galv', r_top=0.09)
+        box(SB, gx, float(gy), sz_ + 11.5, 1.2, 0.32, 0.24, 'steel_dark')
+        box(SB, gx, float(gy), sz_ + 11.38, 1.0, 0.26, 0.05, 'lamp_sodium')
+        nlight(gx, float(gy), sz_ + 11.0, 1800.0, 3400.0, (1.0, 0.80, 0.48), spot=(-90.0, 0.0, 76.0))
 # turbine hall + aux wall packs (physical hooded HPS fixtures + warm grazing lights along inland road!)
 for gy in range(-130, 131, 26):
     box(CM, 50.6, float(gy), Z + 9.3, 0.55, 0.75, 0.42, 'steel_dark')
@@ -381,7 +452,7 @@ if water:
 pobjs = []
 used = set(INST.keys()) | {k for k in PROPS if k.startswith((
     'car_', 'carb_', 'cardoor_', 'wheel_', 'steerwheel_',
-    'hardhat_', 'hair_', 'boots_', 'cap_', 'vest_', 'prop_',
+    'hardhat_', 'hair_', 'boots_', 'cap_', 'vest_', 'gear_', 'prop_',
 ))}
 for name, mbp in PROPS.items():
     if name not in used:

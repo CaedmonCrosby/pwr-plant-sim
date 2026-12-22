@@ -142,7 +142,9 @@ protected:
 	UPROPERTY() TObjectPtr<UTextRenderComponent> Tag;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Hat;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Hair;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> SafetyGlasses;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Vest;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> DutyBelt;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> ChestBadge;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> ToolProp;
 	UPROPERTY() TObjectPtr<UPointLightComponent> CameraFlash;

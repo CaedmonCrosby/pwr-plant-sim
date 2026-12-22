@@ -139,11 +139,26 @@ def _road_prep(r):
     paved = hw not in ('track', 'path') and t.get('surface') not in ('unpaved', 'dirt', 'ground', 'gravel', 'sand', 'compacted', 'fine_gravel')
     if len(P0) > 2 and polyline_len(P0) / (len(P0) - 1) > 22:
         P0 = [(p[0], p[1]) for p in catmull(P0, 5)]
-    P = dens(P0, 4.0)
-    # hand-built plant ground (pad, switchyard bench, ISFSI) is never touched by the OSM roads
-    P = [p for p in P if inside(*p) and not inbox(p[0], p[1], PLANT) and not inbox(p[0], p[1], BENCH)]
-    if len(P) < 2:
+    P_all = dens(P0, 4.0)
+    # hand-built plant ground (pad, switchyard bench, ISFSI) + graded access-road bluff box are never touched by OSM stubs
+    ACCESS_BLUFF = (-166.0, -76.0, -256.0, -150.0)
+    runs, cur = [], []
+    for p in P_all:
+        valid = (inside(*p)
+                 and not inbox(p[0], p[1], PLANT)
+                 and not inbox(p[0], p[1], BENCH)
+                 and not (hw in ('service', 'track', 'path', 'unclassified') and inbox(p[0], p[1], ACCESS_BLUFF)))
+        if valid:
+            cur.append(p)
+        else:
+            if len(cur) >= 3 and polyline_len(cur) >= 14.0:
+                runs.append(cur)
+            cur = []
+    if len(cur) >= 3 and polyline_len(cur) >= 14.0:
+        runs.append(cur)
+    if not runs:
         return None
+    P = max(runs, key=polyline_len)
     return dict(P=P, w=w, hw=hw, lanes=lanes, oneway=oneway, paved=paved, bridge=t.get('bridge') == 'yes', t=t)
 
 
@@ -188,9 +203,10 @@ def plan_corridors():
         hf.add_corridor(P, z, d['w'] / 2 + (1.0 if small else 2.4), flat=4.0, blend=8.0 if small else 14.0)
         d['zprof'] = z
         n += 1
-    # the graded access road into the plant (wide corridor so zero hillside pokes through asphalt!)
-    ac = dens([(-162.0, -250.0), (-120.0, -238.0), (-100.0, -215.0), (-88.0, -190.0), (-84.0, -168.0)], 3.0)
-    hf.add_corridor(ac, smooth(hz(ac), 3), 7.0, flat=4.5, blend=13.0)
+    # the graded access road into the plant (smooth Catmull spline + wide corridor so zero hillside pokes through asphalt!)
+    ac_ctrl = [(-162.0, -250.0), (-124.0, -238.0), (-102.0, -214.0), (-88.0, -189.0), (-84.0, -168.0)]
+    ac = dens([(p[0], p[1]) for p in catmull(ac_ctrl, 6)], 3.0)
+    hf.add_corridor(ac, smooth(hz(ac), 5), 7.4, flat=4.8, blend=14.0)
     for i, r in enumerate(W['rails']):
         d = _rail_prep(i, r)
         if d is None or d['bridge']:

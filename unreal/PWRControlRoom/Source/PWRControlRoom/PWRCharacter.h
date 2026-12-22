@@ -20,6 +20,8 @@ void PWRApplyMannequin(ACharacter* C, bool bQuinn);
 /** Attaches a static mesh component cleanly to a skeletal bone using an exact upright Mesh-Component-Space target pose. */
 void PWRAttachMeshToRefBone(USkeletalMeshComponent* Skel, UStaticMeshComponent* Comp, FName BoneName,
 	const FVector& MeshSpaceLoc, const FRotator& MeshSpaceRot, const FVector& Scale = FVector::OneVector);
+void PWRAttachMeshOffsetFromRefBone(USkeletalMeshComponent* Skel, UStaticMeshComponent* Comp, FName BoneName,
+	const FVector& OffsetFromBoneCS, const FRotator& MeshSpaceRot, const FVector& Scale = FVector::OneVector);
 
 /** Selectable player job roles from the Main Menu & Pause Menu. */
 UENUM(BlueprintType)
@@ -89,6 +91,8 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "PWR") void SetFirstPerson(bool bFirst);
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsFirstPerson() const { return bFirstPerson; }
+	UFUNCTION(BlueprintCallable, Category = "PWR") void SetCameraFOV(float NewFovDeg);
+	UFUNCTION(BlueprintPure, Category = "PWR") float GetCameraFOV() const;
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsMantling() const { return bMantling; }
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsOnLadder() const { return bOnLadder; }
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsRagdolling() const { return bRagdoll; }
@@ -111,6 +115,9 @@ public:
 	void SelectOrToggleSlot(int32 Slot1To6);
 	void ToggleItem(uint32 ItemBit);
 	float GetPlayerHealth() const { return PlayerHealth; }
+	float GetRadiationMremHr() const { return CurrentDoseRateMremHr; }
+	const FString& GetRadiationZoneName() const { return CurrentRadZoneName; }
+	bool IsGeigerActive() const;
 
 	// ---- console commands
 	UFUNCTION(Exec) void PWRTp(float X, float Y, float Z);
@@ -131,8 +138,13 @@ public:
 	UFUNCTION(Exec) void PWRFlashlight();
 	UFUNCTION(Exec) void PWRRole(const FString& RoleName);
 	UFUNCTION(Exec) void PWRMenu();
+	UFUNCTION(Exec) void PWRMainMenu();
+	UFUNCTION(Exec) void PWRMenuPage(int32 Page = 0);
+	UFUNCTION(Exec) void PWRMenuCam(int32 CamIdx = 0);
+	UFUNCTION(Exec) void PWRShotUI(const FString& OutPath, float DelaySec = 6.f);
 	UFUNCTION(Exec) void PWRCloseMenu();
 	UFUNCTION(Exec) void PWRHideHands(int32 Hide = 1);
+	UFUNCTION(Exec) void PWRHideHUD(int32 Hide = 1);
 
 	/** Prompt shown on HUD when near any ladder, enterable/hijackable car, or talkable NPC. */
 	FString GetInteractPrompt() const;
@@ -164,9 +176,12 @@ protected:
 	void TickLadderClimb(float Dt);
 	void ExitLadder(bool bTopExit);
 
-	// Realistic procedural movement & footstep audio
+	// Realistic procedural movement, spatialized industrial ambience & live Geiger counter
 	void TickProceduralBodyMotion(float Dt);
 	void TickFirstPersonViewModel(float Dt);
+	void TickIndustrialAmbience(float Dt);
+	void TickGeigerCounter(float Dt);
+	void PlayGeigerClick(float Intensity01);
 	void PlayFootstepSound(bool bMetalRung = false);
 	void PlayFlashlightClick();
 
@@ -175,7 +190,9 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<USpotLightComponent> Flashlight;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> Hat;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> Hair;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> SafetyGlasses;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> Vest;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> DutyBelt;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> ChestBadge;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> HandProp;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> HandPropL;
@@ -241,6 +258,21 @@ protected:
 	FVector BaseFPRLoc = FVector(42.f, 22.f, -18.f);
 	FRotator BaseFPRRot = FRotator(6.f, -14.f, 0.f);
 	FVector BaseFPRScale = FVector(1.f);
+
+	// Spatialized procedural industrial soundscape + live Geiger-Mueller survey meter
+	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> AmbienceAudio;
+	UPROPERTY(Transient) TObjectPtr<class USoundWaveProcedural> AmbienceWave;
+	double AmbPhase60 = 0.0;
+	double AmbPhase48 = 0.0;
+	double AmbPhaseSurf = 0.0;
+	float AmbNoiseLP = 0.f;
+	float AmbNoiseLP2 = 0.f;
+	uint32 AmbRng = 0x51A7F00Du;
+	float ZoneTurbine = 0.f, ZoneSwitchyard = 0.f, ZoneMCR = 0.f, ZoneContainment = 0.f, ZoneOcean = 0.f, ZoneBreeze = 0.35f;
+
+	float CurrentDoseRateMremHr = 0.015f;
+	FString CurrentRadZoneName = TEXT("NATURAL BACKGROUND");
+	float GeigerNextClickSec = 0.4f;
 
 	bool bRagdoll = false;
 	float RagdollLeft = 0.f;

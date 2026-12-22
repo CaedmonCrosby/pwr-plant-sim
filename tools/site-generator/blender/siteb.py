@@ -674,7 +674,13 @@ def isfsi(mb, cx, cy, rng):
 
 def switchyard(mb, cx, cy, sx, sy, rng):
     """500 kV switchyard: gantries, breakers, disconnects, transformers, bus tubes, control house."""
-    box2(mb, cx - sx / 2, cy - sy / 2, cx + sx / 2, cy + sy / 2, Z, Z + 0.08, 'gravel_white', top='gravel_white')
+    # Dark crushed basalt/granite substation aggregate (never blows out to white under sodium floods!)
+    box2(mb, cx - sx / 2, cy - sy / 2, cx + sx / 2, cy + sy / 2, Z, Z + 0.08, 'gravel', top='gravel')
+    # Concrete perimeter curb + central maintenance access lane & precast cable trenches
+    box2(mb, cx - sx / 2 - 0.35, cy - sy / 2 - 0.35, cx + sx / 2 + 0.35, cy - sy / 2, Z, Z + 0.16, 'concrete')
+    box2(mb, cx - sx / 2 - 0.35, cy + sy / 2, cx + sx / 2 + 0.35, cy + sy / 2 + 0.35, Z, Z + 0.16, 'concrete')
+    box2(mb, cx - sx / 2 + 4.0, cy - sy / 2 + 12.0, cx + sx / 2 - 4.0, cy - sy / 2 + 16.2, Z + 0.06, Z + 0.12, 'asphalt', top='asphalt')
+    box2(mb, cx - sx / 2 + 4.0, cy + 12.2, cx + sx / 2 - 4.0, cy + 13.4, Z + 0.06, Z + 0.14, 'concrete_new', top='metal_plate')
     bays = int(sx // 14)
     for i in range(bays):
         x = cx - sx / 2 + 8 + i * 14.0

@@ -531,3 +531,40 @@ def build_protected_area_yard(sb, asp, mrk, rng):
     ):
         cyl(sb, sx, sy, Z, 0.05, 2.5, 8, 'steel_galv')
         sign(sb, txt, sx, sy, Z + 2.2, 1.9, 0.55, yaw, bg='paint_white', fg='paint_black', border='paint_black')
+
+    # ================================================================ 8) INDUSTRIAL LAYDOWN POCKETS, PIPE SPOOLS, CABLE REELS & FIRE CABINETS
+    # Cleanly positioned on paved aprons away from all roads, walkways & building doors!
+    for (cx_, cy_, rot_, cname) in (
+        ( 18.0, -126.0,   0.0, 'container_grey'),
+        ( 25.0, -126.0,   0.0, 'container_blue'),
+        ( 18.0,  126.0,   0.0, 'container_grey'),
+        ( 25.0,  126.0,   0.0, 'container_green'),
+        (-36.0,  118.0,  90.0, 'container_blue'),
+        ( 52.0,  -22.0,  90.0, 'dumpster'),
+        ( 52.0,   22.0,  90.0, 'dumpster'),
+    ):
+        place(cname, cx_, cy_, Z + 0.015, rot_)
+
+    # Wooden-cribbed stainless pipe-spool laydown racks & heavy HV cable reels
+    for (rx, ry, rot_deg) in ((33.0, -126.0, 0.0), (33.0, 126.0, 0.0), (54.0, -34.0, 90.0)):
+        ang = math.radians(rot_deg)
+        loc = MB('laydn')
+        for sx in (-1.6, 1.6):
+            box(loc, sx, 0.0, 0.0, 0.22, 2.4, 0.20, 'wood_dark')
+        for py in (-0.85, -0.28, 0.28, 0.85):
+            tube(loc, [(-2.6, py, 0.36), (2.6, py, 0.36)], 0.16, 10, 'steel_insulation')
+        for py in (-0.56, 0.0, 0.56):
+            tube(loc, [(-2.5, py, 0.64), (2.5, py, 0.64)], 0.15, 10, 'steel')
+        # Adjacent heavy wooden HV cable reel resting flat on cribbing
+        cyl(loc, 4.0, 0.0, 0.00, 0.92, 0.09, 16, 'wood', cap_top=True)
+        cyl(loc, 4.0, 0.0, 0.09, 0.68, 0.72, 16, 'cable', cap_top=False)
+        cyl(loc, 4.0, 0.0, 0.81, 0.92, 0.09, 16, 'wood', cap_top=True)
+        cyl(loc, 4.0, 0.0, 0.90, 0.16, 0.04, 10, 'steel_dark', cap_top=True)
+        sb.merge(loc, rx, ry, Z + 0.015, ang)
+
+    # Bright red fire-hose & extinguisher cabinets mounted near key PA hydrants/buildings
+    for (fx, fy, fyaw) in ((-11.0, -24.0, 0.0), (-11.0, 24.0, 0.0), (38.0, -45.0, 90.0), (38.0, 45.0, -90.0)):
+        ang = math.radians(fyaw)
+        box(sb, fx, fy, Z + 0.02, 0.42, 0.92, 1.38, 'paint_red', rot=ang)
+        box(sb, fx + 0.18 * math.cos(ang), fy + 0.18 * math.sin(ang), Z + 0.72, 0.08, 0.68, 0.44, 'glass', rot=ang)
+        box(sb, fx, fy, Z + 1.40, 0.48, 0.98, 0.06, 'steel_dark', rot=ang)

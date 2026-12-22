@@ -265,16 +265,98 @@ def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
     box(inn, br_x, cy, Z + DECK + 0.96, 1.55, 10.1, 0.08, 'metal_plate')
     rail_line(inn, [(br_x - 0.78, cy - 4.7), (br_x - 0.78, cy + 4.7)], Z + DECK + 1.02, mat='paint_yellow', h=1.05)
     rail_line(inn, [(br_x + 0.78, cy - 4.7), (br_x + 0.78, cy + 4.7)], Z + DECK + 1.02, mat='paint_yellow', h=1.05)
-    # Operator enclosed glazed control booth + winch drum + telemetry screen + amber safety beacon
-    box(inn, br_x, cy - 2.2, Z + DECK + 1.04, 1.35, 1.75, 1.05, 'steel_paint_blue')
-    box(inn, br_x, cy - 2.2, Z + DECK + 2.09, 1.30, 1.70, 1.10, 'glass')
-    box(inn, br_x, cy - 2.2, Z + DECK + 3.19, 1.42, 1.85, 0.12, 'steel_dark')
-    box(inn, br_x - 0.48, cy - 2.2, Z + DECK + 1.85, 0.06, 0.75, 0.42, 'mcr_crt_cyan')
-    cyl(inn, br_x, cy - 2.2, Z + DECK + 3.31, 0.09, 0.18, 10, 'mcr_led_amber', cap_top=True)
+    # Operator enclosed aluminum-framed glazed control cab (4 corner mullions + clear glass + interior desk, glowing telemetry & chair!)
+    box(inn, br_x, cy - 2.2, Z + DECK + 1.04, 1.45, 1.85, 0.96, 'steel_paint_blue')
+    for dx_m in (-0.68, 0.68):
+        for dy_m in (-0.88, 0.88):
+            box(inn, br_x + dx_m, cy - 2.2 + dy_m, Z + DECK + 2.00, 0.08, 0.08, 1.20, 'mcr_trim_alum')
+    # Wrap-around clear observation glazing panels on all 4 sides (thin panes so interior console reads cleanly!)
+    for dx_g in (-0.68, 0.68):
+        box(inn, br_x + dx_g, cy - 2.2, Z + DECK + 2.00, 0.03, 1.66, 1.14, 'glass')
+    for dy_g in (-0.88, 0.88):
+        box(inn, br_x, cy - 2.2 + dy_g, Z + DECK + 2.00, 1.26, 0.03, 1.14, 'glass')
+    box(inn, br_x, cy - 2.2, Z + DECK + 3.20, 1.54, 1.94, 0.14, 'steel_galv')
+    box(inn, br_x, cy - 2.5, Z + DECK + 3.34, 0.72, 0.68, 0.28, 'steel_dark')  # cab roof HVAC unit
+    # Interior control desk, glowing XY coordinate monitor & operator stool inside glazed cab
+    box(inn, br_x - 0.34, cy - 2.2, Z + DECK + 1.55, 0.45, 1.30, 0.42, 'mcr_bench_charcoal')
+    box(inn, br_x - 0.44, cy - 2.2, Z + DECK + 2.00, 0.05, 0.78, 0.42, 'mcr_crt_cyan')
+    cyl(inn, br_x + 0.22, cy - 2.2, Z + DECK + 1.25, 0.22, 0.10, 12, 'mcr_chair_fabric', cap_top=True)
+    cyl(inn, br_x, cy - 2.2, Z + DECK + 3.34, 0.09, 0.20, 10, 'mcr_led_amber', cap_top=True)
+    # Festoon power cable loops draping along the manipulator bridge girder
+    for fk in range(4):
+        fy0 = cy - 4.4 + fk * 2.1
+        pts_f = [(br_x + 0.88, fy0 + 2.1 * (j / 6.0), Z + DECK + 0.92 - 0.42 * math.sin(math.pi * j / 6.0)) for j in range(7)]
+        tube(inn, pts_f, 0.032, 6, 'cable', caps=False)
     # Hoist drum & vertical stainless refueling mast with guide rollers
     tube(inn, [(br_x - 0.45, cy + 0.8, Z + DECK + 1.55), (br_x + 0.45, cy + 0.8, Z + DECK + 1.55)], 0.36, 14, 'steel_dark')
     cyl(inn, br_x, cy + 0.8, Z + DECK - 2.2, 0.20, 5.6, 14, 'steel_galv', cap_top=True)
     cyl(inn, br_x, cy + 0.8, Z + DECK - 2.4, 0.28, 0.32, 14, 'paint_yellow', cap_top=True)
+
+    # ---- Operating Deck Outage & Maintenance Dressing (RPV Head Stand, Stud Tensioner Rack, Laydown Mat, Rad Stanchions & Gauge Racks!)
+    zd = Z + DECK
+    # 1) RPV Closure Head Storage Stand (West-South Operating Deck — yellow/steel bolted circular outage pedestal!)
+    hx_s, hy_s = cx - 10.6, cy - 8.6
+    box(inn, hx_s, hy_s, zd + 0.01, 6.2, 6.2, 0.03, 'hazard_stripe')
+    box(inn, hx_s, hy_s, zd + 0.04, 5.6, 5.6, 0.03, 'metal_plate')
+    for k_h in range(8):
+        ah_s = k_h * math.pi / 4.0
+        px_h, py_h = hx_s + 2.15 * math.cos(ah_s), hy_s + 2.15 * math.sin(ah_s)
+        box(inn, px_h, py_h, zd + 0.07, 0.42, 0.42, 1.85, 'paint_yellow', rot=ah_s)
+        box(inn, px_h, py_h, zd + 1.92, 0.48, 0.48, 0.10, 'steel_dark', rot=ah_s)
+    ring_seg(inn, hx_s, hy_s, zd + 1.98, 1.92, 2.38, 0.22, 0.0, 2.0 * math.pi, 'steel_dark', cap_top=True, cap_bot=True)
+    ring_seg(inn, hx_s, hy_s, zd + 2.20, 1.98, 2.32, 0.08, 0.0, 2.0 * math.pi, 'rubber', cap_top=True)
+
+    # 2) RPV Stud Tensioner & Long-Handle Fuel Inspection Tool Rack (West-North Operating Deck)
+    tx_r, ty_r = cx - 11.4, cy + 8.4
+    box(inn, tx_r, ty_r, zd + 0.02, 3.6, 1.4, 0.12, 'steel_dark')
+    for dx_r in (-1.5, 1.5):
+        box(inn, tx_r + dx_r, ty_r, zd + 0.14, 0.14, 0.14, 2.4, 'paint_yellow')
+    box(inn, tx_r, ty_r, zd + 2.45, 3.3, 0.18, 0.16, 'paint_yellow')
+    for k_t in range(4):
+        sx_t = tx_r - 1.05 + k_t * 0.70
+        cyl(inn, sx_t, ty_r, zd + 0.14, 0.18, 1.35, 12, 'steel_paint_blue', cap_top=True)
+        cyl(inn, sx_t, ty_r, zd + 1.49, 0.09, 0.55, 10, 'steel_galv', cap_top=True)
+
+    # 3) Bolted Equipment-Hatch Laydown Mat, Outage Cribbing & Rolling Red Tool Chest (East-South Deck)
+    lx_m, ly_m = cx + 10.4, cy - 8.2
+    box(inn, lx_m, ly_m, zd + 0.01, 5.8, 4.4, 0.025, 'hazard_stripe')
+    box(inn, lx_m, ly_m, zd + 0.035, 5.2, 3.8, 0.035, 'metal_plate')
+    for ck in range(3):
+        box(inn, lx_m - 1.3, ly_m - 0.8 + ck * 0.65, zd + 0.07, 1.8, 0.24, 0.24, 'wood_dark')
+        box(inn, lx_m - 1.3, ly_m - 0.8 + ck * 0.65, zd + 0.31, 1.8, 0.24, 0.24, 'wood')
+    # Rolling red industrial mechanics tool chest
+    box(inn, lx_m + 1.6, ly_m + 0.9, zd + 0.15, 1.25, 0.62, 1.08, 'paint_red')
+    box(inn, lx_m + 1.6, ly_m + 0.9, zd + 1.23, 1.28, 0.66, 0.05, 'steel_dark')
+    for dr in range(5):
+        box(inn, lx_m + 1.6, ly_m + 0.58, zd + 0.28 + dr * 0.18, 1.12, 0.03, 0.025, 'steel_galv')
+
+    # 4) Local Containment Pressure / Sump-Level / H2 Analyzer Instrument Rack (East-North Deck)
+    gx_r, gy_r = cx + 11.2, cy + 8.2
+    box(inn, gx_r, gy_r, zd + 0.02, 2.6, 0.72, 0.12, 'steel_dark')
+    for dx_g in (-1.15, 1.15):
+        box(inn, gx_r + dx_g, gy_r, zd + 0.14, 0.09, 0.09, 2.05, 'steel_galv')
+    box(inn, gx_r, gy_r, zd + 1.15, 2.38, 0.22, 0.85, 'mcr_panel_sage')
+    for ig in range(4):
+        xx_g = gx_r - 0.78 + ig * 0.52
+        cyl(inn, xx_g, gy_r - 0.13, zd + 1.55, 0.11, 0.04, 12, 'mcr_dial_face', cap_top=True)
+        tube(inn, [(xx_g, gy_r + 0.08, zd + 0.14), (xx_g, gy_r + 0.08, zd + 1.30)], 0.025, 6, 'steel_galv')
+    box(inn, gx_r, gy_r - 0.13, zd + 1.98, 1.85, 0.04, 0.22, 'paint_yellow')
+
+    # 5) Yellow-and-Black Radiation-Zone Stanchions & Rope Barriers flanking Refueling Canal approaches
+    for row_pts in (
+        [(cx - 6.8, cy - 6.2), (cx - 6.8, cy - 2.2), (cx - 6.8, cy + 2.2), (cx - 6.8, cy + 6.2)],
+        [(cx + 6.8, cy - 6.2), (cx + 6.8, cy - 2.2), (cx + 6.8, cy + 2.2), (cx + 6.8, cy + 6.2)],
+    ):
+        for (px_s, py_s) in row_pts:
+            cyl(inn, px_s, py_s, zd + 0.01, 0.18, 0.05, 10, 'rubber', cap_top=True)
+            cyl(inn, px_s, py_s, zd + 0.06, 0.032, 0.96, 8, 'paint_yellow', cap_top=True)
+            cyl(inn, px_s, py_s, zd + 0.45, 0.035, 0.14, 8, 'paint_black', cap_top=True)
+        for i_r in range(len(row_pts) - 1):
+            a_p, b_p = row_pts[i_r], row_pts[i_r + 1]
+            r_pts = [(a_p[0] + (b_p[0] - a_p[0]) * (k / 5.0),
+                      a_p[1] + (b_p[1] - a_p[1]) * (k / 5.0),
+                      zd + 0.92 - 0.16 * math.sin(math.pi * k / 5.0)) for k in range(6)]
+            tube(inn, r_pts, 0.018, 6, 'paint_yellow', caps=False)
 
     # ---- Submerged / Recessed Quartz Refueling Cavity Floodlights (dramatic blue-white glow on RPV flange!)
     for (fx_q, fy_q) in ((cx - 4.46, cy - 2.0), (cx - 4.46, cy + 2.0), (cx + 4.46, cy - 2.0), (cx + 4.46, cy + 2.0)):

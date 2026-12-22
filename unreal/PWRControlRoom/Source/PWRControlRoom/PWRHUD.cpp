@@ -6,6 +6,9 @@
 #include "PWRNPC.h"
 #include "PWRWeather.h"
 #include "PWRSecurityPortal.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "Components/AudioComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -14,7 +17,58 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Sound/SoundWaveProcedural.h"
+#include "UnrealClient.h"
 #include "Widgets/SWeakWidget.h"
+
+namespace PWRMenuCams
+{
+	struct FShot
+	{
+		const TCHAR* Caption;
+		FVector EyeStartB;   // Blender metres (+X ocean, +Y Unit 3, +Z up)
+		FVector EyeEndB;
+		FVector LookStartB;
+		FVector LookEndB;
+		float FovDeg;
+		float DurationSec;
+	};
+
+	// Hand-framed cinematic shots composed with the hero station on the open right two-thirds
+	// and generous Pacific sky/horizon headroom so the Title Screen feels like cinema key art.
+	static const FShot Shots[] = {
+		{
+			TEXT("COASTAL STATION OVERVIEW"),
+			FVector(-215.f, -255.f,  68.f), FVector(-175.f, -270.f,  60.f),
+			FVector(  15.f,   -6.f,  26.f), FVector(  24.f,   12.f,  24.f),
+			50.f, 18.f
+		},
+		{
+			TEXT("TWIN CONTAINMENT DOMES"),
+			FVector(-118.f, -188.f,  36.f), FVector( -88.f, -158.f,  34.f),
+			FVector(  -4.f,  -10.f,  30.f), FVector(   6.f,   18.f,  31.f),
+			52.f, 18.f
+		},
+		{
+			TEXT("MAIN CONTROL ROOM  (LEVEL 2)"),
+			FVector( -44.6f,  -7.2f, 23.35f), FVector( -44.6f,   7.2f, 23.35f),
+			FVector( -30.5f,   2.2f, 22.30f), FVector( -30.5f,  -2.2f, 22.30f),
+			62.f, 16.f
+		},
+		{
+			TEXT("230 KV SWITCHYARD & PACIFIC COAST"),
+			FVector(-190.f,  185.f,  62.f), FVector(-150.f,  205.f,  56.f),
+			FVector(  14.f,  -12.f,  26.f), FVector(  24.f,  -28.f,  24.f),
+			50.f, 18.f
+		},
+	};
+	static constexpr int32 NumShots = UE_ARRAY_COUNT(Shots);
+
+	static FVector BlenderToUE(const FVector& B)
+	{
+		return FVector(B.X * 100.f, -B.Y * 100.f, B.Z * 100.f);
+	}
+}
 
 static FLinearColor HealthColor(float Damage01)
 {
@@ -23,10 +77,16 @@ static FLinearColor HealthColor(float Damage01)
 	return FLinearColor(0.95f, 0.20f, 0.15f, 0.95f);
 }
 
+APWRHUD::APWRHUD()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bTickEvenWhenPaused = true;
+}
+
 void APWRHUD::BeginPlay()
 {
 	Super::BeginPlay();
-	// Open the Role-Selection Main Menu on startup unless -nomenu or automated screenshot flags were passed
+	// Open the full-screen live 3D Title Screen on startup unless -nomenu or automated screenshot flags were passed
 	const TCHAR* Cmd = FCommandLine::Get();
 	const bool bSkipMenu = FParse::Param(Cmd, TEXT("nomenu")) || FString(Cmd).Contains(TEXT("ExecCmds="));
 	if (!bSkipMenu)
@@ -38,7 +98,162 @@ void APWRHUD::BeginPlay()
 void APWRHUD::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	CloseMenu();
+	if (MenuCamera && IsValid(MenuCamera))
+	{
+		MenuCamera->Destroy();
+		MenuCamera = nullptr;
+	}
 	Super::EndPlay(EndPlayReason);
+}
+
+void APWRHUD::EnsureMenuCamera()
+{
+	UWorld* W = GetWorld();
+	if (!W) return;
+	if (!MenuCamera || !IsValid(MenuCamera))
+	{
+		FActorSpawnParameters SP;
+		SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		MenuCamera = W->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, SP);
+		if (MenuCamera && MenuCamera->GetCameraComponent())
+		{
+			MenuCamera->GetCameraComponent()->bConstrainAspectRatio = false;
+			MenuCamera->GetCameraComponent()->SetFieldOfView(54.f);
+		}
+	}
+}
+
+void APWRHUD::UpdateMenuCameraTransform(float DeltaSeconds)
+{
+	if (!bMenuVisible || !bShowingMainMenu || !MenuCamera || !IsValid(MenuCamera)) return;
+
+	const PWRMenuCams::FShot& S = PWRMenuCams::Shots[MenuCameraIndex % PWRMenuCams::NumShots];
+	MenuCameraShotTime += FMath::Clamp(DeltaSeconds, 0.f, 0.1f);
+	if (MenuCameraShotTime >= S.DurationSec)
+	{
+		MenuCameraShotTime = 0.f;
+		MenuCameraIndex = (MenuCameraIndex + 1) % PWRMenuCams::NumShots;
+	}
+
+	const PWRMenuCams::FShot& Cur = PWRMenuCams::Shots[MenuCameraIndex % PWRMenuCams::NumShots];
+	const float RawAlpha = FMath::Clamp(MenuCameraShotTime / FMath::Max(1.f, Cur.DurationSec), 0.f, 1.f);
+	// Smooth cosine S-curve glide (zero harsh starts or stops)
+	const float Alpha = 0.5f - 0.5f * FMath::Cos(RawAlpha * PI);
+
+	const FVector Eye  = PWRMenuCams::BlenderToUE(FMath::Lerp(Cur.EyeStartB,  Cur.EyeEndB,  Alpha));
+	const FVector Look = PWRMenuCams::BlenderToUE(FMath::Lerp(Cur.LookStartB, Cur.LookEndB, Alpha));
+	const FRotator Rot = (Look - Eye).Rotation();
+
+	MenuCamera->SetActorLocationAndRotation(Eye, Rot, false, nullptr, ETeleportType::TeleportPhysics);
+	if (UCameraComponent* CC = MenuCamera->GetCameraComponent())
+	{
+		CC->SetFieldOfView(Cur.FovDeg);
+	}
+
+	// Keep the player controller locked onto the live cinematic Title Screen camera & keep pawn unobtrusive
+	if (PlayerOwner)
+	{
+		if (PlayerOwner->GetViewTarget() != MenuCamera)
+		{
+			PlayerOwner->SetViewTarget(MenuCamera);
+		}
+		if (APawn* P = PlayerOwner->GetPawn())
+		{
+			if (!P->IsHidden()) P->SetActorHiddenInGame(true);
+		}
+	}
+}
+
+void APWRHUD::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (bMenuVisible && bShowingMainMenu)
+	{
+		EnsureMenuCamera();
+		UpdateMenuCameraTransform(DeltaSeconds);
+	}
+	if (PendingShotCountdown >= 0.f)
+	{
+		PendingShotCountdown -= FMath::Clamp(DeltaSeconds, 0.001f, 0.1f);
+		if (PendingShotCountdown < 0.f && !PendingShotPath.IsEmpty())
+		{
+			FScreenshotRequest::RequestScreenshot(PendingShotPath, true, false);
+			PendingShotPath.Empty();
+		}
+	}
+}
+
+void APWRHUD::RequestDelayedUIScreenshot(const FString& OutPath, float DelaySec)
+{
+	PendingShotPath = OutPath;
+	PendingShotCountdown = FMath::Max(0.5f, DelaySec);
+}
+
+int32 APWRHUD::GetMenuCameraCount() const
+{
+	return PWRMenuCams::NumShots;
+}
+
+FString APWRHUD::GetMenuCameraCaption() const
+{
+	const int32 Idx = FMath::Clamp(MenuCameraIndex, 0, PWRMenuCams::NumShots - 1);
+	return FString::Printf(TEXT("CAM %02d / %02d   •   %s"), Idx + 1, PWRMenuCams::NumShots, PWRMenuCams::Shots[Idx].Caption);
+}
+
+void APWRHUD::NextMenuCamera()
+{
+	MenuCameraIndex = (MenuCameraIndex + 1) % PWRMenuCams::NumShots;
+	MenuCameraShotTime = 0.f;
+	UpdateMenuCameraTransform(0.f);
+	PlayMenuSound(false);
+}
+
+void APWRHUD::PrevMenuCamera()
+{
+	MenuCameraIndex = (MenuCameraIndex - 1 + PWRMenuCams::NumShots) % PWRMenuCams::NumShots;
+	MenuCameraShotTime = 0.f;
+	UpdateMenuCameraTransform(0.f);
+	PlayMenuSound(false);
+}
+
+void APWRHUD::SetMenuCameraIndex(int32 Index)
+{
+	MenuCameraIndex = ((Index % PWRMenuCams::NumShots) + PWRMenuCams::NumShots) % PWRMenuCams::NumShots;
+	MenuCameraShotTime = 0.f;
+	UpdateMenuCameraTransform(0.f);
+}
+
+void APWRHUD::PlayMenuSound(bool bConfirm)
+{
+	if (!GetWorld()) return;
+	// Subtle tactile studio UI click / soft harmonic confirm tone (works even while paused via bIsUISound)
+	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
+	if (!Wave) return;
+	const int32 SR = 22050;
+	const int32 Samples = bConfirm ? (SR * 58 / 1000) : (SR * 22 / 1000);
+	Wave->SetSampleRate(SR);
+	Wave->NumChannels = 1;
+	Wave->Duration = (float)Samples / (float)SR;
+	Wave->SoundGroup = SOUNDGROUP_UI;
+	Wave->bLooping = false;
+
+	TArray<int16> Pcm;
+	Pcm.SetNumUninitialized(Samples);
+	const float F1 = bConfirm ? 520.f : 940.f;
+	const float F2 = bConfirm ? 780.f : 1420.f;
+	for (int32 i = 0; i < Samples; ++i)
+	{
+		const float t = (float)i / (float)SR;
+		const float Env = FMath::Min(1.f, t * 400.f) * FMath::Exp(-t * (bConfirm ? 48.f : 135.f));
+		const float Sig = 0.62f * FMath::Sin(2.f * PI * F1 * t) + 0.38f * FMath::Sin(2.f * PI * F2 * t);
+		Pcm[i] = (int16)FMath::Clamp(Sig * Env * (bConfirm ? 0.30f : 0.20f) * 32767.f, -32767.f, 32767.f);
+	}
+	Wave->QueueAudio(reinterpret_cast<const uint8*>(Pcm.GetData()), Pcm.Num() * sizeof(int16));
+	if (UAudioComponent* AC = UGameplayStatics::SpawnSound2D(this, Wave, 1.f, 1.f, 0.f, nullptr, false, true))
+	{
+		AC->bIsUISound = true;
+		AC->Play();
+	}
 }
 
 void APWRHUD::OpenMenu(bool bMainMenu)
@@ -65,14 +280,47 @@ void APWRHUD::OpenMenu(bool bMainMenu)
 		bMenuVisible = true;
 	}
 
-	// Truly pause the entire simulation (vehicles, NPCs, weather, physics) while Menu is open!
-	UGameplayStatics::SetGamePaused(GetWorld(), true);
+	if (bMainMenu)
+	{
+		// Title Screen: keep the coastal world LIVE (ocean, clouds, sun, traffic) with our cinematic camera!
+		UGameplayStatics::SetGamePaused(GetWorld(), false);
+		PlayerOwner->SetIgnoreMoveInput(true);
+		PlayerOwner->SetIgnoreLookInput(true);
+		if (APawn* P = PlayerOwner->GetPawn())
+		{
+			P->SetActorHiddenInGame(true);
+		}
+		EnsureMenuCamera();
+		UpdateMenuCameraTransform(0.f);
+		if (MenuCamera && IsValid(MenuCamera))
+		{
+			PlayerOwner->SetViewTarget(MenuCamera);
+		}
+	}
+	else
+	{
+		// Pause Menu: truly freeze gameplay simulation beneath the frosted left rail
+		UGameplayStatics::SetGamePaused(GetWorld(), true);
+	}
+
 	PlayerOwner->SetShowMouseCursor(true);
 	FInputModeGameAndUI Mode;
 	Mode.SetWidgetToFocus(MenuWidget);
 	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 	Mode.SetHideCursorDuringCapture(false);
 	PlayerOwner->SetInputMode(Mode);
+}
+
+void APWRHUD::RestorePlayerViewAndInput()
+{
+	if (!PlayerOwner) return;
+	PlayerOwner->SetIgnoreMoveInput(false);
+	PlayerOwner->SetIgnoreLookInput(false);
+	if (APawn* P = PlayerOwner->GetPawn())
+	{
+		P->SetActorHiddenInGame(false);
+		PlayerOwner->SetViewTarget(P);
+	}
 }
 
 void APWRHUD::CloseMenu()
@@ -89,11 +337,28 @@ void APWRHUD::CloseMenu()
 	{
 		UGameplayStatics::SetGamePaused(GetWorld(), false);
 	}
+	RestorePlayerViewAndInput();
 	if (PlayerOwner)
 	{
 		PlayerOwner->SetShowMouseCursor(false);
 		FInputModeGameOnly GameMode;
 		PlayerOwner->SetInputMode(GameMode);
+	}
+}
+
+void APWRHUD::ReturnToMainMenu()
+{
+	PlayMenuSound(true);
+	MenuCameraIndex = 0;
+	MenuCameraShotTime = 0.f;
+	OpenMenu(true);
+}
+
+void APWRHUD::OpenMenuDrawer(int32 DrawerId)
+{
+	if (MenuWidget.IsValid())
+	{
+		MenuWidget->SetActiveDrawer(DrawerId);
 	}
 }
 
@@ -103,11 +368,13 @@ void APWRHUD::TogglePauseMenu()
 	{
 		if (!bShowingMainMenu)
 		{
+			PlayMenuSound(false);
 			CloseMenu();
 		}
 	}
 	else
 	{
+		PlayMenuSound(false);
 		OpenMenu(false);
 	}
 }
@@ -115,7 +382,7 @@ void APWRHUD::TogglePauseMenu()
 void APWRHUD::DrawHUD()
 {
 	Super::DrawHUD();
-	if (!Canvas || !PlayerOwner || bMenuVisible) return;
+	if (!Canvas || !PlayerOwner || bMenuVisible || bHideHUD) return;
 
 	APawn* P = PlayerOwner->GetPawn();
 	const float W = Canvas->ClipX;
@@ -222,6 +489,27 @@ void APWRHUD::DrawHUD()
 			DrawRect(FLinearColor(0.04f, 0.05f, 0.07f, 0.82f), X, Y, BoxW, BoxH);
 			DrawRect(FLinearColor(0.20f, 0.75f, 0.95f, 0.95f), X, Y, 4.f, BoxH);
 			DrawText(Prompt, FLinearColor::White, X + 18.f, Y + 10.f, Font, 1.05f);
+		}
+
+		// ---- Live Ludlum Model 3 Geiger-Mueller Survey Meter Readout (when holding [4] Geiger)
+		if (Char->IsGeigerActive())
+		{
+			const float Dose = Char->GetRadiationMremHr();
+			const FLinearColor DoseCol = (Dose >= 5.0f) ? FLinearColor(1.0f, 0.22f, 0.16f, 1.f)
+				: (Dose >= 0.5f) ? FLinearColor(1.0f, 0.76f, 0.14f, 1.f)
+				: FLinearColor(0.28f, 0.95f, 0.48f, 1.f);
+			const float GX = W - 292.f, GY = H - 108.f, GW = 270.f, GH = 86.f;
+			DrawRect(FLinearColor(0.03f, 0.045f, 0.065f, 0.86f), GX, GY, GW, GH);
+			DrawRect(DoseCol, GX, GY, GW, 3.f);
+			DrawText(TEXT("LUDLUM MODEL 3  —  GM SURVEY"), FLinearColor(0.75f, 0.82f, 0.90f, 0.95f), GX + 12.f, GY + 8.f, Font, 0.76f);
+			const FString DoseStr = (Dose < 1.0f)
+				? FString::Printf(TEXT("%.3f mrem/hr"), Dose)
+				: FString::Printf(TEXT("%.1f mrem/hr"), Dose);
+			DrawText(DoseStr, DoseCol, GX + 12.f, GY + 24.f, LargeFont, 1.25f);
+			const float LogFrac = FMath::Clamp((FMath::LogX(10.f, FMath::Max(Dose, 0.01f)) + 2.f) / 4.f, 0.f, 1.f);
+			DrawRect(FLinearColor(0.10f, 0.13f, 0.18f, 0.95f), GX + 12.f, GY + 54.f, GW - 24.f, 8.f);
+			DrawRect(DoseCol, GX + 12.f, GY + 54.f, (GW - 24.f) * LogFrac, 8.f);
+			DrawText(Char->GetRadiationZoneName(), FLinearColor(0.86f, 0.90f, 0.95f, 0.95f), GX + 12.f, GY + 66.f, Font, 0.76f);
 		}
 		return;
 	}

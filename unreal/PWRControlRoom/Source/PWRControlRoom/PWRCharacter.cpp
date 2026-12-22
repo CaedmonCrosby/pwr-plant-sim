@@ -30,6 +30,7 @@
 #include "InputActionValue.h"
 #include "InputCoreTypes.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Components/AudioComponent.h"
 #include "Sound/SoundWaveProcedural.h"
 #include "Kismet/GameplayStatics.h"
 #include "EngineUtils.h"
@@ -95,6 +96,41 @@ void PWRAttachMeshToRefBone(USkeletalMeshComponent* Skel, UStaticMeshComponent* 
 	}
 	Comp->AttachToComponent(Skel, FAttachmentTransformRules::KeepRelativeTransform);
 	Comp->SetRelativeLocation(MeshSpaceLoc);
+	Comp->SetRelativeRotation(MeshSpaceRot);
+	Comp->SetRelativeScale3D(Scale);
+}
+
+void PWRAttachMeshOffsetFromRefBone(USkeletalMeshComponent* Skel, UStaticMeshComponent* Comp, FName BoneName,
+	const FVector& OffsetFromBoneCS, const FRotator& MeshSpaceRot, const FVector& Scale)
+{
+	if (!Skel || !Comp)
+	{
+		return;
+	}
+	USkeletalMesh* SK = Skel->GetSkeletalMeshAsset();
+	if (SK && BoneName != NAME_None && Skel->DoesSocketExist(BoneName))
+	{
+		const FReferenceSkeleton& Ref = SK->GetRefSkeleton();
+		int32 Idx = Ref.FindBoneIndex(BoneName);
+		if (Idx != INDEX_NONE)
+		{
+			FTransform BoneCS = FTransform::Identity;
+			while (Idx != INDEX_NONE)
+			{
+				BoneCS = BoneCS * Ref.GetRefBonePose()[Idx];
+				Idx = Ref.GetParentIndex(Idx);
+			}
+			const FTransform DesiredCS(MeshSpaceRot.Quaternion(), BoneCS.GetLocation() + OffsetFromBoneCS, FVector::OneVector);
+			const FTransform LocalToBone = DesiredCS.GetRelativeTransform(BoneCS);
+			Comp->AttachToComponent(Skel, FAttachmentTransformRules::SnapToTargetNotIncludingScale, BoneName);
+			Comp->SetRelativeLocation(LocalToBone.GetLocation());
+			Comp->SetRelativeRotation(LocalToBone.GetRotation().Rotator());
+			Comp->SetRelativeScale3D(Scale);
+			return;
+		}
+	}
+	Comp->AttachToComponent(Skel, FAttachmentTransformRules::KeepRelativeTransform);
+	Comp->SetRelativeLocation(OffsetFromBoneCS);
 	Comp->SetRelativeRotation(MeshSpaceRot);
 	Comp->SetRelativeScale3D(Scale);
 }
@@ -270,12 +306,14 @@ APWRCharacter::APWRCharacter()
 		return C;
 	};
 
-	Hat        = MakeAccessory(TEXT("Hat"),        GetMesh(), true);
-	Hair       = MakeAccessory(TEXT("Hair"),       GetMesh(), true);
-	Vest       = MakeAccessory(TEXT("Vest"),       GetMesh(), true);
-	ChestBadge = MakeAccessory(TEXT("ChestBadge"), GetMesh(), false);
-	HandProp   = MakeAccessory(TEXT("HandProp"),   GetMesh(), true);
-	HandPropL  = MakeAccessory(TEXT("HandPropL"),  GetMesh(), true);
+	Hat           = MakeAccessory(TEXT("Hat"),           GetMesh(), true);
+	Hair          = MakeAccessory(TEXT("Hair"),          GetMesh(), true);
+	SafetyGlasses = MakeAccessory(TEXT("SafetyGlasses"), GetMesh(), false);
+	Vest          = MakeAccessory(TEXT("Vest"),          GetMesh(), true);
+	DutyBelt      = MakeAccessory(TEXT("DutyBelt"),      GetMesh(), true);
+	ChestBadge    = MakeAccessory(TEXT("ChestBadge"),    GetMesh(), false);
+	HandProp      = MakeAccessory(TEXT("HandProp"),      GetMesh(), true);
+	HandPropL     = MakeAccessory(TEXT("HandPropL"),     GetMesh(), true);
 
 	// Dedicated 1st-person view-model components attached to Cam so equipped tools are ALWAYS visible in 1st person!
 	FPHandPropR = MakeAccessory(TEXT("FPHandPropR"), Cam, false);
@@ -315,7 +353,7 @@ void APWRCharacter::ApplyPlayerLook()
 		}
 	}
 
-	// Socket Hat & Hair cleanly onto the 'head' bone so they move, crouch, lean & sit seamlessly with the skull!
+	// Socket Hat, Hair & Safety Glasses cleanly onto the 'head' bone using bone-relative offsets (exact fit on Manny & Quinn!)
 	if (Hat)
 	{
 		if (Desc.HeadwearMesh)
@@ -323,7 +361,10 @@ void APWRCharacter::ApplyPlayerLook()
 			if (UStaticMesh* HM = LoadCharMesh(Desc.HeadwearMesh))
 			{
 				Hat->SetStaticMesh(HM);
-				PWRAttachMeshToRefBone(M, Hat, TEXT("head"), FVector(0.f, 0.5f, 165.f), FRotator(0.f, 90.f, 0.f), FVector(1.08f));
+				const bool bIsCap = FString(Desc.HeadwearMesh).Contains(TEXT("cap"));
+				PWRAttachMeshOffsetFromRefBone(M, Hat, TEXT("head"),
+					FVector(0.f, bIsCap ? 1.2f : 0.8f, bIsCap ? 11.8f : 11.2f),
+					FRotator(0.f, 90.f, 0.f), FVector(bIsCap ? 1.09f : 1.13f));
 				Hat->SetVisibility(true);
 				Hat->SetOwnerNoSee(bFirstPerson);
 			}
@@ -338,21 +379,46 @@ void APWRCharacter::ApplyPlayerLook()
 		if (UStaticMesh* Hs = LoadCharMesh(TEXT("hair_short_brown")))
 		{
 			Hair->SetStaticMesh(Hs);
-			PWRAttachMeshToRefBone(M, Hair, TEXT("head"), FVector(0.f, -0.5f, 161.5f), FRotator(0.f, 90.f, 0.f), FVector(Desc.HeadwearMesh ? 0.96f : 1.04f));
+			PWRAttachMeshOffsetFromRefBone(M, Hair, TEXT("head"),
+				FVector(0.f, -0.8f, 8.6f), FRotator(0.f, 90.f, 0.f),
+				FVector(Desc.HeadwearMesh ? 0.96f : 1.06f));
 			Hair->SetVisibility(true);
 			Hair->SetOwnerNoSee(bFirstPerson);
 		}
 	}
+	if (SafetyGlasses)
+	{
+		const bool bWearGlasses = (CurrentRole == EPWRPlayerRole::FieldOperator || CurrentRole == EPWRPlayerRole::MaintenanceTech
+			|| CurrentRole == EPWRPlayerRole::HealthPhysicist || CurrentRole == EPWRPlayerRole::SecurityOfficer);
+		if (bWearGlasses)
+		{
+			if (UStaticMesh* GM = LoadCharMesh(TEXT("gear_safety_glasses")))
+			{
+				SafetyGlasses->SetStaticMesh(GM);
+				PWRAttachMeshOffsetFromRefBone(M, SafetyGlasses, TEXT("head"),
+					FVector(0.f, 1.0f, 6.2f), FRotator(0.f, 90.f, 0.f), FVector(1.04f));
+				SafetyGlasses->SetVisibility(true);
+				SafetyGlasses->SetOwnerNoSee(bFirstPerson);
+			}
+		}
+		else
+		{
+			SafetyGlasses->SetVisibility(false);
+		}
+	}
 
-	// Socket Hi-Vis ANSI Safety Vest onto 'spine_03' for Field/Maintenance/RP roles!
+	// Socket Contoured ANSI Safety Vest or Tactical Security Vest onto 'spine_03'
 	if (Vest)
 	{
-		if (Desc.bWearHiVisVest)
+		const TCHAR* VestName = Desc.bWearHiVisVest ? TEXT("vest_hivis")
+			: (CurrentRole == EPWRPlayerRole::SecurityOfficer ? TEXT("gear_security_vest") : nullptr);
+		if (VestName)
 		{
-			if (UStaticMesh* VM = LoadCharMesh(TEXT("vest_hivis")))
+			if (UStaticMesh* VM = LoadCharMesh(VestName))
 			{
 				Vest->SetStaticMesh(VM);
-				PWRAttachMeshToRefBone(M, Vest, TEXT("spine_03"), FVector(0.f, 3.2f, 126.f), FRotator(0.f, 90.f, 0.f), FVector(0.90f, 1.00f, 0.96f));
+				PWRAttachMeshOffsetFromRefBone(M, Vest, TEXT("spine_03"),
+					FVector(0.f, 1.8f, 2.0f), FRotator(0.f, 90.f, 0.f), FVector(0.98f, 1.02f, 0.98f));
 				Vest->SetVisibility(true);
 				Vest->SetOwnerNoSee(bFirstPerson);
 			}
@@ -363,13 +429,34 @@ void APWRCharacter::ApplyPlayerLook()
 		}
 	}
 
+	// Socket Industrial/Tactical Duty Belt onto 'spine_01' for all plant staff roles (except Visitor)
+	if (DutyBelt)
+	{
+		if (CurrentRole != EPWRPlayerRole::PlantVisitor)
+		{
+			if (UStaticMesh* DB = LoadCharMesh(TEXT("gear_duty_belt")))
+			{
+				DutyBelt->SetStaticMesh(DB);
+				PWRAttachMeshOffsetFromRefBone(M, DutyBelt, TEXT("spine_01"),
+					FVector(0.f, 1.0f, -2.5f), FRotator(0.f, 90.f, 0.f), FVector(1.02f, 1.04f, 1.0f));
+				DutyBelt->SetVisibility(true);
+				DutyBelt->SetOwnerNoSee(bFirstPerson);
+			}
+		}
+		else
+		{
+			DutyBelt->SetVisibility(false);
+		}
+	}
+
 	// Socket Plant ID Badge Lanyard on chest ('spine_03') whenever Badge is carried!
 	if (ChestBadge)
 	{
 		if (UStaticMesh* BM = LoadCharMesh(TEXT("prop_badge_lanyard")))
 		{
 			ChestBadge->SetStaticMesh(BM);
-			PWRAttachMeshToRefBone(M, ChestBadge, TEXT("spine_03"), FVector(-7.5f, 13.5f, 132.f), FRotator(0.f, 90.f, 0.f), FVector(1.0f));
+			PWRAttachMeshOffsetFromRefBone(M, ChestBadge, TEXT("spine_03"),
+				FVector(-7.5f, 14.8f, 7.5f), FRotator(0.f, 90.f, 0.f), FVector(1.0f));
 			ChestBadge->SetVisibility((EquippedItemMask & EPWRItem::Badge) != 0);
 			ChestBadge->SetOwnerNoSee(bFirstPerson);
 		}
@@ -532,25 +619,27 @@ void APWRCharacter::UpdateHandPropVisual()
 		MeshName     = TEXT("prop_pipe_wrench");
 		HandLoc      = FVector(10.f, 3.f, 0.f);
 		HandRot      = FRotator(0.f, 12.f, 0.f);
-		BaseFPRLoc   = FVector(32.f, 25.f, -26.f);
-		BaseFPRRot   = FRotator(58.f, -42.f, -20.f);
-		BaseFPRScale = FVector(0.68f);
+		// Natural lower-right ready grip: angled forward-inward so cast-iron handle & forged jaws frame cleanly!
+		BaseFPRLoc   = FVector(34.f, 24.f, -24.f);
+		BaseFPRRot   = FRotator(28.f, -34.f, -26.f);
+		BaseFPRScale = FVector(0.76f);
 		break;
 	case EPWRItem::Radio:
 		MeshName     = TEXT("prop_radio");
 		HandLoc      = FVector(8.f, 3.f, -2.f);
 		HandRot      = FRotator(8.f, 80.f, 0.f);
-		BaseFPRLoc   = FVector(34.f, 21.f, -19.f);
-		BaseFPRRot   = FRotator(8.f, 154.f, -8.f);
-		BaseFPRScale = FVector(0.82f);
+		BaseFPRLoc   = FVector(32.f, 21.f, -19.f);
+		BaseFPRRot   = FRotator(10.f, 152.f, -10.f);
+		BaseFPRScale = FVector(0.84f);
 		break;
 	case EPWRItem::Geiger:
 		MeshName     = TEXT("prop_geiger");
 		HandLoc      = FVector(11.f, 3.f, -2.f);
 		HandRot      = FRotator(-6.f, 8.f, 0.f);
-		BaseFPRLoc   = FVector(34.f, 22.f, -20.f);
-		BaseFPRRot   = FRotator(14.f, -28.f, 10.f);
-		BaseFPRScale = FVector(0.76f);
+		// Tilted slightly so the white analog Ludlum meter dial & red needle are clearly readable in 1st person!
+		BaseFPRLoc   = FVector(33.f, 21.f, -19.f);
+		BaseFPRRot   = FRotator(22.f, -24.f, 14.f);
+		BaseFPRScale = FVector(0.82f);
 		break;
 	case EPWRItem::Keycard:
 		MeshName     = TEXT("prop_keycard");
@@ -950,12 +1039,14 @@ void APWRCharacter::SetFirstPerson(bool bFirst)
 		bUseControllerRotationYaw = false;
 	}
 	// Sync owner visibility on all 3rd-person accessories & 1st-person view-model props
-	if (Hat)        Hat->SetOwnerNoSee(bFirst);
-	if (Hair)       Hair->SetOwnerNoSee(bFirst);
-	if (Vest)       Vest->SetOwnerNoSee(bFirst);
-	if (ChestBadge) ChestBadge->SetOwnerNoSee(bFirst);
-	if (HandProp)   HandProp->SetOwnerNoSee(bFirst);
-	if (HandPropL)  HandPropL->SetOwnerNoSee(bFirst);
+	if (Hat)           Hat->SetOwnerNoSee(bFirst);
+	if (Hair)          Hair->SetOwnerNoSee(bFirst);
+	if (SafetyGlasses) SafetyGlasses->SetOwnerNoSee(bFirst);
+	if (Vest)          Vest->SetOwnerNoSee(bFirst);
+	if (DutyBelt)      DutyBelt->SetOwnerNoSee(bFirst);
+	if (ChestBadge)    ChestBadge->SetOwnerNoSee(bFirst);
+	if (HandProp)      HandProp->SetOwnerNoSee(bFirst);
+	if (HandPropL)     HandPropL->SetOwnerNoSee(bFirst);
 	UpdateHandPropVisual();
 }
 
@@ -1698,6 +1789,286 @@ void APWRCharacter::Tick(float Dt)
 
 	TickProceduralBodyMotion(Dt);
 	TickFirstPersonViewModel(Dt);
+	TickIndustrialAmbience(Dt);
+	TickGeigerCounter(Dt);
+}
+
+bool APWRCharacter::IsGeigerActive() const
+{
+	return (ActiveItemSlot == 4) && ((EquippedItemMask & EPWRItem::Geiger) != 0);
+}
+
+void APWRCharacter::PlayGeigerClick(float Intensity01)
+{
+	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
+	if (!Wave) return;
+	constexpr int32 SR = 22050;
+	constexpr int32 N = 64; // ~2.9 ms crisp GM-tube impulse snap
+	Wave->SetSampleRate(SR);
+	Wave->NumChannels = 1;
+	Wave->Duration = float(N) / float(SR);
+	Wave->bLooping = false;
+	Wave->SoundGroup = SOUNDGROUP_Effects;
+
+	TArray<int16> Pcm;
+	Pcm.SetNumUninitialized(N);
+	const float Freq = FMath::FRandRange(2800.f, 3900.f);
+	const float Amp = FMath::Lerp(0.45f, 0.78f, FMath::Clamp(Intensity01, 0.f, 1.f));
+	for (int32 i = 0; i < N; ++i)
+	{
+		const float t = float(i) / float(SR);
+		const float Env = FMath::Exp(-t * 1400.f);
+		const float Imp = (i < 4) ? 1.0f : 0.f;
+		const float S = (Imp * 0.65f + FMath::Sin(2.f * PI * Freq * t) * 0.55f + FMath::FRandRange(-0.25f, 0.25f)) * Env * Amp;
+		Pcm[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
+	}
+	Wave->QueueAudio(reinterpret_cast<const uint8*>(Pcm.GetData()), Pcm.Num() * sizeof(int16));
+	UGameplayStatics::PlaySound2D(this, Wave, 0.65f, FMath::FRandRange(0.95f, 1.06f));
+}
+
+void APWRCharacter::TickGeigerCounter(float Dt)
+{
+	if (IsHidden()) return;
+	// Compute authentic SONGS site dose rate (mrem/hr) in Blender-frame metres:
+	// Xm = +east toward Pacific, Ym = -Loc.Y/100 (+south toward Unit 3), Zm = Loc.Z/100 (grade = 10 m)
+	const FVector Loc = GetActorLocation();
+	const float Xm = Loc.X * 0.01f;
+	const float Ym = -Loc.Y * 0.01f;
+	const float Zm = Loc.Z * 0.01f;
+
+	float Dose = 0.015f; // Natural California coastal background (~15 urem/hr)
+	FString Zone = TEXT("NATURAL BACKGROUND");
+
+	// 1) Unit 2 (-20, -65.88) & Unit 3 (-20, +65.88) Containment Buildings
+	for (int32 u = 0; u < 2; ++u)
+	{
+		const float Cy = (u == 0) ? -65.88f : 65.88f;
+		const float R = FVector2D(Xm - (-20.f), Ym - Cy).Size();
+		if (R < 22.8f && Zm > 8.5f && Zm < 56.f)
+		{
+			const float DzCav = FMath::Abs(Zm - 24.f);
+			if (R < 6.5f)
+			{
+				const float D = FMath::Lerp(85.f, 22.f, FMath::Clamp(DzCav / 14.f, 0.f, 1.f));
+				if (D > Dose) { Dose = D; Zone = (u == 0) ? TEXT("U2 PRIMARY SHIELD — HIGH RAD") : TEXT("U3 PRIMARY SHIELD — HIGH RAD"); }
+			}
+			else if (R < 16.5f)
+			{
+				const float D = FMath::Lerp(14.f, 2.8f, FMath::Clamp((R - 6.5f) / 10.f, 0.f, 1.f));
+				if (D > Dose) { Dose = D; Zone = (u == 0) ? TEXT("U2 CONTAINMENT — RAD AREA") : TEXT("U3 CONTAINMENT — RAD AREA"); }
+			}
+			else
+			{
+				const float D = 1.6f;
+				if (D > Dose) { Dose = D; Zone = (u == 0) ? TEXT("U2 CONTAINMENT ANNULUS") : TEXT("U3 CONTAINMENT ANNULUS"); }
+			}
+		}
+	}
+
+	// 2) Unit 2 & Unit 3 Spent Fuel Pools (27, +-109.88)
+	for (int32 u = 0; u < 2; ++u)
+	{
+		const float Fy = (u == 0) ? -109.88f : 109.88f;
+		const float Dx = FMath::Abs(Xm - 27.f);
+		const float Dy = FMath::Abs(Ym - Fy);
+		if (Dx < 22.f && Dy < 15.f && Zm > 9.f && Zm < 38.f)
+		{
+			if (Dx < 8.f && Dy < 6.f && Zm > 21.f)
+			{
+				const float D = 18.5f;
+				if (D > Dose) { Dose = D; Zone = TEXT("SPENT FUEL POOL — HIGH RAD"); }
+			}
+			else
+			{
+				const float D = 3.2f;
+				if (D > Dose) { Dose = D; Zone = TEXT("FUEL BLDG — RCA DECK"); }
+			}
+		}
+	}
+
+	// 3) Radwaste & Hot Machine Shop (24, 0, Z=10..27)
+	if (FMath::Abs(Xm - 24.f) < 21.f && FMath::Abs(Ym) < 14.5f && Zm > 9.f && Zm < 27.f)
+	{
+		const float D = 4.2f;
+		if (D > Dose) { Dose = D; Zone = TEXT("RADWASTE BLDG — RCA"); }
+	}
+
+	// 4) ISFSI Dry Cask Storage Pad (-3, -314)
+	if (FMath::Abs(Xm - (-3.f)) < 50.f && FMath::Abs(Ym - (-314.f)) < 22.f)
+	{
+		const float D = 1.35f;
+		if (D > Dose) { Dose = D; Zone = TEXT("ISFSI DRY CASK PAD — RCA"); }
+	}
+
+	// Natural stochastic fluctuation (+/- 6%)
+	const float Jitter = 1.f + FMath::Sin(GetWorld()->GetTimeSeconds() * 3.7f) * 0.04f;
+	CurrentDoseRateMremHr = FMath::FInterpTo(CurrentDoseRateMremHr, Dose * Jitter, Dt, 5.f);
+	CurrentRadZoneName = Zone;
+
+	// Synthesize realistic Poisson-random GM-tube clicks when holding [5] Geiger
+	if (!IsGeigerActive())
+	{
+		GeigerNextClickSec = 0.25f;
+		return;
+	}
+	GeigerNextClickSec -= Dt;
+	if (GeigerNextClickSec <= 0.f)
+	{
+		// Map 0.015 mrem/hr -> ~0.7 CPS, 1 mrem/hr -> ~7 CPS, 20+ mrem/hr -> ~34 CPS
+		const float Cps = FMath::Clamp(0.65f + 5.8f * FMath::Pow(FMath::Max(CurrentDoseRateMremHr, 0.01f), 0.52f), 0.5f, 38.f);
+		const float U = FMath::Clamp(FMath::FRand(), 0.02f, 0.99f);
+		GeigerNextClickSec = FMath::Clamp(-FMath::Loge(U) / Cps, 0.022f, 2.6f);
+		const float Intensity = FMath::Clamp(FMath::LogX(10.f, FMath::Max(CurrentDoseRateMremHr, 0.01f) * 100.f) / 4.f, 0.f, 1.f);
+		PlayGeigerClick(Intensity);
+	}
+}
+
+void APWRCharacter::TickIndustrialAmbience(float Dt)
+{
+	// Skip procedural ambience in headless/commandlet or paused worlds
+	if (!GetWorld() || GetWorld()->IsPaused()) return;
+	if (!AmbienceWave)
+	{
+		AmbienceWave = NewObject<USoundWaveProcedural>(this);
+		if (!AmbienceWave) return;
+		AmbienceWave->SetSampleRate(22050);
+		AmbienceWave->NumChannels = 1;
+		AmbienceWave->Duration = INDEFINITELY_LOOPING_DURATION;
+		AmbienceWave->SoundGroup = SOUNDGROUP_Default;
+		AmbienceWave->bLooping = false;
+	}
+	if (!AmbienceAudio)
+	{
+		AmbienceAudio = UGameplayStatics::SpawnSound2D(this, AmbienceWave, 0.34f, 1.f, 0.f, nullptr, false, false);
+		if (AmbienceAudio) AmbienceAudio->Play();
+	}
+	if (!AmbienceAudio || !AmbienceWave) return;
+	if (!AmbienceAudio->IsPlaying()) AmbienceAudio->Play();
+
+	// Listener location in Blender-frame metres
+	const FVector Loc = GetActorLocation();
+	const float Xm = Loc.X * 0.01f;
+	const float Ym = -Loc.Y * 0.01f;
+	const float Zm = Loc.Z * 0.01f;
+
+	// Compute target spatial zone weights
+	float WTurb = 0.f, WSw = 0.f, WMcr = 0.f, WCont = 0.f, WOcean = 0.f, WBreeze = 0.32f;
+
+	// Turbine Halls (HX=73, DY=+-65.88, len 122 along Y -> |Ym| in [6..126], Xm in [50..96])
+	if (Xm > 49.f && Xm < 97.f && FMath::Abs(Ym) > 6.f && FMath::Abs(Ym) < 128.f && Zm > 8.5f && Zm < 46.f)
+	{
+		WTurb = 1.0f; WBreeze = 0.05f;
+	}
+	else if (Xm > 35.f && Xm < 110.f && FMath::Abs(Ym) < 138.f)
+	{
+		WTurb = 0.22f; // exterior turbine building wall rumble
+	}
+
+	// 230 kV Switchyard (-166..-96, |Ym| < 154) & Central GSU Bay (52..94, |Ym| < 14)
+	if ((Xm > -168.f && Xm < -94.f && FMath::Abs(Ym) < 156.f) || (Xm > 50.f && Xm < 96.f && FMath::Abs(Ym) < 15.f))
+	{
+		WSw = 1.0f;
+	}
+
+	// Main Control Room (Level 2 Control Bldg: Xm in [-48..-7], |Ym| < 18, Zm in [20..26])
+	if (Xm > -48.f && Xm < -7.f && FMath::Abs(Ym) < 18.f && Zm > 19.5f && Zm < 26.5f)
+	{
+		WMcr = 1.0f; WBreeze = 0.f; WTurb = 0.f; WOcean = 0.f;
+	}
+
+	// Unit 2 & Unit 3 Containments
+	const float Rc2 = FVector2D(Xm + 20.f, Ym + 65.88f).Size();
+	const float Rc3 = FVector2D(Xm + 20.f, Ym - 65.88f).Size();
+	if (FMath::Min(Rc2, Rc3) < 23.0f && Zm > 8.5f && Zm < 56.f)
+	{
+		WCont = 1.0f; WBreeze = 0.f; WOcean = 0.f;
+	}
+
+	// Pacific Ocean surf near seawall & beach (Xm > 70, exterior)
+	if (WMcr < 0.5f && WCont < 0.5f && WTurb < 0.7f)
+	{
+		WOcean = FMath::Clamp((Xm - 55.f) / 60.f, 0.f, 1.f);
+	}
+
+	ZoneTurbine     = FMath::FInterpTo(ZoneTurbine,     WTurb,   Dt, 2.2f);
+	ZoneSwitchyard  = FMath::FInterpTo(ZoneSwitchyard,  WSw,     Dt, 2.5f);
+	ZoneMCR         = FMath::FInterpTo(ZoneMCR,         WMcr,    Dt, 3.0f);
+	ZoneContainment = FMath::FInterpTo(ZoneContainment, WCont,   Dt, 2.5f);
+	ZoneOcean       = FMath::FInterpTo(ZoneOcean,       WOcean,  Dt, 1.8f);
+	ZoneBreeze      = FMath::FInterpTo(ZoneBreeze,      WBreeze, Dt, 2.0f);
+
+	// Top up procedural PCM stream whenever buffer falls below ~220 ms (9700 bytes at 22050 Hz mono 16-bit)
+	constexpr int32 SR = 22050;
+	if (AmbienceWave->GetAvailableAudioByteCount() > 9700) return;
+
+	constexpr int32 N = 1764; // 80 ms chunk
+	TArray<int16> Pcm;
+	Pcm.SetNumUninitialized(N);
+	const double dP60   = (2.0 * PI * 60.0) / double(SR);
+	const double dP48   = (2.0 * PI * 48.0) / double(SR);
+	const double dPSurf = (2.0 * PI * 0.14) / double(SR);
+
+	for (int32 i = 0; i < N; ++i)
+	{
+		AmbPhase60   += dP60;
+		AmbPhase48   += dP48;
+		AmbPhaseSurf += dPSurf;
+		if (AmbPhase60 > 2.0 * PI) AmbPhase60 -= 2.0 * PI;
+		if (AmbPhase48 > 2.0 * PI) AmbPhase48 -= 2.0 * PI;
+		if (AmbPhaseSurf > 2.0 * PI) AmbPhaseSurf -= 2.0 * PI;
+
+		// Fast xorshift32 white noise -> dual-pole lowpass for warm wind/surf/steam
+		AmbRng ^= AmbRng << 13; AmbRng ^= AmbRng >> 17; AmbRng ^= AmbRng << 5;
+		const float White = (float(int32(AmbRng)) / 2147483648.f);
+		AmbNoiseLP  += 0.035f * (White - AmbNoiseLP);
+		AmbNoiseLP2 += 0.008f * (AmbNoiseLP - AmbNoiseLP2);
+
+		float S = 0.f;
+		// 1) Turbine Hall: 60/120/180 Hz synchronous roar + broadband steam rush
+		if (ZoneTurbine > 0.01f)
+		{
+			const float Hum = 0.55f * FMath::Sin((float)AmbPhase60)
+				+ 0.30f * FMath::Sin((float)(AmbPhase60 * 2.0))
+				+ 0.14f * FMath::Sin((float)(AmbPhase60 * 3.0));
+			const float Steam = AmbNoiseLP * 1.45f;
+			S += ZoneTurbine * (Hum * 0.24f + Steam * 0.22f);
+		}
+		// 2) 230 kV Switchyard & GSU: 120 Hz + 240 Hz magnetostrictive transformer buzz + corona crackle
+		if (ZoneSwitchyard > 0.01f)
+		{
+			const float Buzz = 0.55f * FMath::Sin((float)(AmbPhase60 * 2.0))
+				+ 0.32f * FMath::Sin((float)(AmbPhase60 * 4.0))
+				+ 0.13f * FMath::Sin((float)(AmbPhase60 * 6.0));
+			const float Corona = (FMath::Abs(White) > 0.985f) ? White * 0.18f : 0.f;
+			S += ZoneSwitchyard * (Buzz * 0.19f + Corona);
+		}
+		// 3) Main Control Room: refined pressurized HVAC tone + subtle electronics whisper
+		if (ZoneMCR > 0.01f)
+		{
+			const float Hvac = AmbNoiseLP2 * 0.55f + 0.035f * FMath::Sin((float)(AmbPhase60 * 3.0));
+			S += ZoneMCR * Hvac * 0.30f;
+		}
+		// 4) Containment: resonant 48/96 Hz recirculation fan-cooler drone
+		if (ZoneContainment > 0.01f)
+		{
+			const float Fan = 0.62f * FMath::Sin((float)AmbPhase48) + 0.28f * FMath::Sin((float)(AmbPhase48 * 2.0));
+			S += ZoneContainment * (Fan * 0.18f + AmbNoiseLP2 * 0.30f);
+		}
+		// 5) Pacific Ocean Surf: rhythmic 7-second breaking swells
+		if (ZoneOcean > 0.01f)
+		{
+			const float Swell = 0.35f + 0.65f * FMath::Pow(0.5f + 0.5f * FMath::Sin((float)AmbPhaseSurf), 2.2f);
+			S += ZoneOcean * (AmbNoiseLP * 0.65f + AmbNoiseLP2 * 1.15f) * Swell * 0.42f;
+		}
+		// 6) Coastal outdoor breeze
+		if (ZoneBreeze > 0.01f)
+		{
+			S += ZoneBreeze * AmbNoiseLP2 * 0.22f;
+		}
+
+		Pcm[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
+	}
+	AmbienceWave->QueueAudio(reinterpret_cast<const uint8*>(Pcm.GetData()), Pcm.Num() * sizeof(int16));
 }
 
 // ------------------------------------------------------------------ console helpers
@@ -1883,6 +2254,24 @@ void APWRCharacter::PWRRole(const FString& RoleName)
 	}
 }
 
+void APWRCharacter::SetCameraFOV(float NewFovDeg)
+{
+	const float Clamped = FMath::Clamp(NewFovDeg, 65.f, 115.f);
+	if (Cam)
+	{
+		Cam->SetFieldOfView(Clamped);
+	}
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		PC->FOV(Clamped);
+	}
+}
+
+float APWRCharacter::GetCameraFOV() const
+{
+	return Cam ? Cam->FieldOfView : 90.f;
+}
+
 void APWRCharacter::PWRMenu()
 {
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
@@ -1891,7 +2280,51 @@ void APWRCharacter::PWRMenu()
 	}
 }
 
+void APWRCharacter::PWRMainMenu()
+{
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		if (APWRHUD* HUD = Cast<APWRHUD>(PC->GetHUD())) HUD->OpenMenu(true);
+	}
+}
+
+void APWRCharacter::PWRMenuPage(int32 Page)
+{
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		if (APWRHUD* HUD = Cast<APWRHUD>(PC->GetHUD()))
+		{
+			if (!HUD->IsMenuOpen()) HUD->OpenMenu(true);
+			HUD->OpenMenuDrawer(Page);
+		}
+	}
+}
+
+void APWRCharacter::PWRMenuCam(int32 CamIdx)
+{
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		if (APWRHUD* HUD = Cast<APWRHUD>(PC->GetHUD())) HUD->SetMenuCameraIndex(CamIdx);
+	}
+}
+
+void APWRCharacter::PWRShotUI(const FString& OutPath, float DelaySec)
+{
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		if (APWRHUD* HUD = Cast<APWRHUD>(PC->GetHUD())) HUD->RequestDelayedUIScreenshot(OutPath, DelaySec);
+	}
+}
+
 void APWRCharacter::PWRCloseMenu() { DismissMenusForTeleport(); }
+
+void APWRCharacter::PWRHideHUD(int32 Hide)
+{
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		if (APWRHUD* HUD = Cast<APWRHUD>(PC->GetHUD())) HUD->SetHUDHidden(Hide != 0);
+	}
+}
 
 void APWRCharacter::PWRHideHands(int32 Hide)
 {

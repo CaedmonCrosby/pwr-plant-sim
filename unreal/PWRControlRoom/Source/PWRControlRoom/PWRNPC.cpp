@@ -153,11 +153,23 @@ APWRNPC::APWRNPC()
 	Hair->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Hair->SetCastShadow(true);
 
+	SafetyGlasses = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("SafetyGlasses"));
+	SafetyGlasses->SetupAttachment(GetMesh());
+	SafetyGlasses->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	SafetyGlasses->SetCastShadow(false);
+	SafetyGlasses->SetVisibility(false);
+
 	Vest = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Vest"));
 	Vest->SetupAttachment(GetMesh());
 	Vest->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Vest->SetCastShadow(true);
 	Vest->SetVisibility(false);
+
+	DutyBelt = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("DutyBelt"));
+	DutyBelt->SetupAttachment(GetMesh());
+	DutyBelt->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	DutyBelt->SetCastShadow(true);
+	DutyBelt->SetVisibility(false);
 
 	ChestBadge = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ChestBadge"));
 	ChestBadge->SetupAttachment(GetMesh());
@@ -260,7 +272,10 @@ void APWRNPC::ApplyLook()
 		if (UStaticMesh* HM = LoadMesh(HatMesh))
 		{
 			Hat->SetStaticMesh(HM);
-			PWRAttachMeshToRefBone(M, Hat, TEXT("head"), FVector(0.f, 0.5f, 165.f), FRotator(0.f, 90.f, 0.f), FVector(1.08f));
+			const bool bIsCap = FString(HatMesh).Contains(TEXT("cap"));
+			PWRAttachMeshOffsetFromRefBone(M, Hat, TEXT("head"),
+				FVector(0.f, bIsCap ? 1.2f : 0.8f, bIsCap ? 11.8f : 11.2f),
+				FRotator(0.f, 90.f, 0.f), FVector(bIsCap ? 1.09f : 1.13f));
 			Hat->SetVisibility(true);
 		}
 	}
@@ -276,18 +291,43 @@ void APWRNPC::ApplyLook()
 	if (UStaticMesh* Hs = LoadMesh(HairName))
 	{
 		Hair->SetStaticMesh(Hs);
-		PWRAttachMeshToRefBone(M, Hair, TEXT("head"), FVector(0.f, -0.5f, 161.5f), FRotator(0.f, 90.f, 0.f), FVector(bWearHat ? 0.96f : 1.04f));
+		PWRAttachMeshOffsetFromRefBone(M, Hair, TEXT("head"),
+			FVector(0.f, -0.8f, 8.6f), FRotator(0.f, 90.f, 0.f), FVector(bWearHat ? 0.96f : 1.06f));
 		Hair->SetVisibility(true);
+	}
+
+	if (SafetyGlasses)
+	{
+		const bool bWearGlasses = (JobRole == EPWRRole::FieldOperator || JobRole == EPWRRole::Maintenance
+			|| JobRole == EPWRRole::Engineer || JobRole == EPWRRole::HealthPhysicist
+			|| JobRole == EPWRRole::SecurityOfficer || JobRole == EPWRRole::Chemist);
+		if (bWearGlasses)
+		{
+			if (UStaticMesh* GM = LoadMesh(TEXT("gear_safety_glasses")))
+			{
+				SafetyGlasses->SetStaticMesh(GM);
+				PWRAttachMeshOffsetFromRefBone(M, SafetyGlasses, TEXT("head"),
+					FVector(0.f, 1.0f, 6.2f), FRotator(0.f, 90.f, 0.f), FVector(1.04f));
+				SafetyGlasses->SetVisibility(true);
+			}
+		}
+		else
+		{
+			SafetyGlasses->SetVisibility(false);
+		}
 	}
 
 	if (Vest)
 	{
-		if (bWearVest)
+		const TCHAR* VestName = bWearVest ? TEXT("vest_hivis")
+			: (JobRole == EPWRRole::SecurityOfficer ? TEXT("gear_security_vest") : nullptr);
+		if (VestName)
 		{
-			if (UStaticMesh* VM = LoadMesh(TEXT("vest_hivis")))
+			if (UStaticMesh* VM = LoadMesh(VestName))
 			{
 				Vest->SetStaticMesh(VM);
-				PWRAttachMeshToRefBone(M, Vest, TEXT("spine_03"), FVector(0.f, 3.2f, 126.f), FRotator(0.f, 90.f, 0.f), FVector(0.90f, 1.00f, 0.96f));
+				PWRAttachMeshOffsetFromRefBone(M, Vest, TEXT("spine_03"),
+					FVector(0.f, 1.8f, 2.0f), FRotator(0.f, 90.f, 0.f), FVector(0.98f, 1.02f, 0.98f));
 				Vest->SetVisibility(true);
 			}
 		}
@@ -296,12 +336,30 @@ void APWRNPC::ApplyLook()
 			Vest->SetVisibility(false);
 		}
 	}
+	if (DutyBelt)
+	{
+		if (JobRole != EPWRRole::Visitor)
+		{
+			if (UStaticMesh* DB = LoadMesh(TEXT("gear_duty_belt")))
+			{
+				DutyBelt->SetStaticMesh(DB);
+				PWRAttachMeshOffsetFromRefBone(M, DutyBelt, TEXT("spine_01"),
+					FVector(0.f, 1.0f, -2.5f), FRotator(0.f, 90.f, 0.f), FVector(1.02f, 1.04f, 1.0f));
+				DutyBelt->SetVisibility(true);
+			}
+		}
+		else
+		{
+			DutyBelt->SetVisibility(false);
+		}
+	}
 	if (ChestBadge)
 	{
 		if (UStaticMesh* BM = LoadMesh(TEXT("prop_badge_lanyard")))
 		{
 			ChestBadge->SetStaticMesh(BM);
-			PWRAttachMeshToRefBone(M, ChestBadge, TEXT("spine_03"), FVector(-7.5f, 13.5f, 132.f), FRotator(0.f, 90.f, 0.f), FVector(1.0f));
+			PWRAttachMeshOffsetFromRefBone(M, ChestBadge, TEXT("spine_03"),
+				FVector(-7.5f, 14.8f, 7.5f), FRotator(0.f, 90.f, 0.f), FVector(1.0f));
 			ChestBadge->SetVisibility(JobRole != EPWRRole::Visitor);
 		}
 	}
@@ -1723,9 +1781,13 @@ void APWRNPC::TickRoleDwellBehavior(float Dt)
 	{
 	case EPWRRole::SecurityOfficer:
 	{
-		// Active perimeter watch: sweep left-to-right scanning the checkpoint/access road
-		const float ScanYaw = BaseDwellYaw + FMath::Sin(T * 0.85f) * 42.f;
-		SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0.f, ScanYaw, 0.f), Dt, 4.f));
+		// Active perimeter watch: face approaching visitor briskly when close, otherwise sweep checkpoint/access road
+		float TargetYaw = BaseDwellYaw + FMath::Sin(T * 0.85f) * 42.f;
+		if (PP && FVector::Dist2D(PP->GetActorLocation(), GetActorLocation()) < 360.f && FMath::Abs(PP->GetActorLocation().Z - GetActorLocation().Z) < 120.f)
+		{
+			TargetYaw = (PP->GetActorLocation() - GetActorLocation()).Rotation().Yaw;
+		}
+		SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0.f, TargetYaw, 0.f), Dt, 4.8f));
 		if (bPlayerNear && BarkCooldown <= 0.f && T > 4.f)
 		{
 			BarkCooldown = 18.f;

@@ -375,8 +375,8 @@ void APWRVehicle::ApplyKindTuning()
 		WheelFrontX = 104.f; WheelRearX = -98.f; WheelTrackY = 58.f; WheelRadiusCm = 24.f;
 		HullHalfExtents = FVector(152.f, 68.f, 62.f);
 		DoorHingeLocal = FVector(52.f, -66.f, 0.f);
-		if (SteerWheelRelPos.Equals(FVector(62.f, -38.f, 102.f))) SteerWheelRelPos = FVector(54.f, -31.f, 96.f);
-		if (DriverEyeRelPos.Equals(FVector(22.f, -38.f, 128.f)))  DriverEyeRelPos  = FVector(10.f, -31.f, 134.f);
+		if (SteerWheelRelPos.Equals(FVector(62.f, -38.f, 102.f))) SteerWheelRelPos = FVector(44.f, -30.f, 104.f);
+		if (DriverEyeRelPos.Equals(FVector(22.f, -38.f, 128.f)))  DriverEyeRelPos  = FVector(-6.f, -30.f, 144.f);
 		NumCylinders = 0;
 	}
 	else if (Kind == TEXT("hatch"))

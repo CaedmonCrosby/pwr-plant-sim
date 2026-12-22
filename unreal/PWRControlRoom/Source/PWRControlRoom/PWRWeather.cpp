@@ -165,12 +165,12 @@ void APWRWeather::ApplySun()
 			// Keep a grazing twilight angle near sunset so UE5 SkyAtmosphere produces a real deep indigo-violet & rose twilight sky (Image #8!)
 			const float PitchElev = FMath::Max(Elev, -2.5f);
 			C->SetWorldRotation(FRotator(-PitchElev, LightYaw, 0.f));
-			// warm/orange near the horizon (Rayleigh reddening), shifting to rose-gold at twilight, crisp white at noon
+			// warm/gold near the horizon (Rayleigh reddening), shifting smoothly without oversaturated red cast on galvanized steel towers
 			const float Warm = FMath::Clamp(1.f - Elev / 28.f, 0.f, 1.f);
-			C->SetLightColor(FLinearColor::LerpUsingHSV(FLinearColor(1.f, 0.96f, 0.90f), FLinearColor(1.f, 0.44f, 0.24f), Warm * Warm * 0.95f));
+			C->SetLightColor(FLinearColor::LerpUsingHSV(FLinearColor(1.f, 0.96f, 0.90f), FLinearColor(1.f, 0.62f, 0.40f), Warm * Warm * 0.88f));
 			const float Air = FMath::Clamp(FMath::Sin(FMath::Max(Elev, 0.f) * Rad) * 2.2f, 0.14f, 1.f);
-			const float Twi = FMath::Clamp((Elev + 7.5f) / 7.5f, 0.f, 1.f);
-			C->SetIntensity(FMath::Max(SunIntensityNoon * Daylight * Clear * Air, 1.45f * Twi * Twi * Clear));
+			const float Twi = FMath::Clamp((Elev + 3.5f) / 5.5f, 0.f, 1.f);
+			C->SetIntensity(FMath::Max(SunIntensityNoon * Daylight * Clear * Air, 0.42f * Twi * Twi * Clear));
 		}
 	}
 	const float TwiFactor = FMath::Clamp(1.f - FMath::Abs(Elev + 2.5f) / 10.f, 0.f, 1.f);
