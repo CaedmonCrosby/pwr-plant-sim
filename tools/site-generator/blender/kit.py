@@ -8,10 +8,139 @@ INST = {}         # prop name -> [(x,y,z,rotdeg,scale)]
 PROPS = {}        # prop name -> MB (unit mesh at origin)
 SPAWNS = []
 ZONES = []        # for documentation
+LADDERS = []      # dict(x,y,z0,z1,yaw) — Blender metres, yaw deg = direction climber faces INTO ladder
 
 
-def light(x, y, z, i=2500.0, r=1000.0, c=(1.0, 0.93, 0.8), shadow=False):
-    LIGHTS.append(dict(x=x, y=y, z=z, i=i, r=r, c=c, s=shadow))
+def light(x, y, z, i=2500.0, r=1000.0, c=(1.0, 0.93, 0.8), shadow=False, night=False):
+    LIGHTS.append(dict(x=x, y=y, z=z, i=i, r=r, c=c, s=shadow, n=night))
+
+
+def register_ladder(mb, x, y, z0, z1, yaw_deg=0.0, cage=False, register=True):
+    """Build a detailed 3D industrial steel vertical ladder and register it for climbable APWRLadder."""
+    ang = math.radians(yaw_deg)
+    c, s = math.cos(ang), math.sin(ang)
+    # Local +X = into the wall/ladder, local +Y = along rungs (width 0.50 m)
+    nx, ny = -s, c
+    h = z1 - z0
+    if h < 0.8:
+        return
+    # Side rails (extend 1.05 m above top landing for safe step-off!)
+    for sg in (-0.25, 0.25):
+        rx, ry = x + nx * sg, y + ny * sg
+        cyl(mb, rx, ry, z0, 0.025, h + 1.05, 8, 'paint_yellow', cap_top=True)
+        # Wall standoff brackets every 2.0 m
+        zb = z0 + 0.6
+        while zb < z1 - 0.2:
+            strut(mb, (rx, ry, zb), (rx + c * 0.22, ry + s * 0.22, zb), 0.022, 'steel_dark')
+            zb += 2.0
+    # Rungs every 0.30 m
+    zr = z0 + 0.28
+    while zr < z1 + 0.05:
+        strut(mb, (x - nx * 0.25, y - ny * 0.25, zr), (x + nx * 0.25, y + ny * 0.25, zr), 0.016, 'steel')
+        zr += 0.30
+    # Optional OSHA safety cage starting 2.2 m above bottom
+    if cage and h > 3.2:
+        zc = z0 + 2.3
+        while zc < z1 + 0.9:
+            pts = []
+            for k in range(9):
+                a = ang + math.pi * 0.5 + math.pi * (k / 8.0)
+                pts.append((x - c * 0.32 + 0.42 * math.cos(a), y - s * 0.32 + 0.42 * math.sin(a), zc))
+            tube(mb, pts, 0.016, 6, 'paint_yellow', caps=False)
+            zc += 1.25
+        for k in (1, 4, 7):
+            a = ang + math.pi * 0.5 + math.pi * (k / 8.0)
+            vx, vy = x - c * 0.32 + 0.42 * math.cos(a), y - s * 0.32 + 0.42 * math.sin(a)
+            strut(mb, (vx, vy, z0 + 2.3), (vx, vy, z1 + 0.9), 0.016, 'paint_yellow')
+    if register:
+        LADDERS.append(dict(x=x, y=y, z0=z0, z1=z1, yaw=yaw_deg))
+
+
+def switchback_stairs(mb, x0, cy, z0, z1, shaft_len=8.4, lane_w=2.0, mat='concrete', rmat='paint_yellow', flip_dir=False):
+    """Build a rock-solid, zero-clipping two-flight concrete switchback stair with mid-landing & handrails.
+    Occupies x in [x0, x0 + shaft_len], y in [cy - lane_w - 0.15, cy + lane_w + 0.15].
+    Flight 1 rises along +X on the -Y side (y = cy - lane_w/2 - 0.10) to mid-landing at x = x0 + shaft_len - 1.8..x0 + shaft_len.
+    Flight 2 rises along -X on the +Y side (y = cy + lane_w/2 + 0.10) back to x0 at z1.
+    Returns (hole_x0, hole_y0, hole_x1, hole_y1) in world coords for an exact ceiling/floor cut-out!
+    """
+    zm = 0.5 * (z0 + z1)
+    dz = zm - z0
+    land_len = 1.9
+    run_avail = shaft_len - land_len
+    n = max(6, int(round(dz / 0.185)))
+    step_run = run_avail / n
+    step_rise = dz / n
+    gap = 0.12
+    y_f1 = cy - (lane_w * 0.5 + gap)
+    y_f2 = cy + (lane_w * 0.5 + gap)
+    if flip_dir:
+        y_f1, y_f2 = y_f2, y_f1
+    # Flight 1: x0 -> x0 + run_avail, z0 -> zm (solid stepped concrete underside)
+    for i in range(n):
+        sx = x0 + (i + 0.5) * step_run
+        zt = z0 + (i + 1) * step_rise
+        zb = max(z0, zt - 0.55)
+        box(mb, sx, y_f1, zb, step_run + 0.01, lane_w, zt - zb, mat)
+        # Yellow safety nosing strip on each tread edge
+        box(mb, sx - step_run * 0.44, y_f1, zt + 0.002, 0.04, lane_w - 0.08, 0.006, 'paint_yellow')
+    # Solid support under first 4 steps
+    box(mb, x0 + 0.5 * min(1.2, run_avail), y_f1, z0, min(1.2, run_avail), lane_w, min(0.75, dz), mat)
+    # Intermediate concrete landing spanning both lanes at zm
+    lx0, lx1 = x0 + run_avail, x0 + shaft_len
+    ly0, ly1 = cy - (lane_w + gap + 0.08), cy + (lane_w + gap + 0.08)
+    box2(mb, lx0, ly0, lx1, ly1, zm - 0.30, zm, mat, bottom=True)
+    # Landing concrete support columns down to z0
+    for cx_p in (lx0 + 0.25, lx1 - 0.25):
+        for cy_p in (ly0 + 0.25, ly1 - 0.25):
+            box(mb, cx_p, cy_p, z0, 0.32, 0.32, zm - z0 - 0.30, 'concrete')
+    # Flight 2: x0 + run_avail -> x0 (going -X), zm -> z1
+    for i in range(n):
+        sx = lx0 - (i + 0.5) * step_run
+        zt = zm + (i + 1) * step_rise
+        zb = max(zm - 0.30, zt - 0.55)
+        box(mb, sx, y_f2, zb, step_run + 0.01, lane_w, zt - zb, mat)
+        box(mb, sx + step_run * 0.44, y_f2, zt + 0.002, 0.04, lane_w - 0.08, 0.006, 'paint_yellow')
+    # Handrails on both flights + landing outer guardrails
+    for sd in (-1.0, 1.0):
+        ry1 = y_f1 + sd * (lane_w * 0.5 - 0.05)
+        strut(mb, (x0, ry1, z0 + 0.98), (lx0, ry1, zm + 0.98), 0.04, rmat)
+        strut(mb, (x0, ry1, z0 + 0.50), (lx0, ry1, zm + 0.50), 0.025, rmat)
+        for k in range(0, 5):
+            f = k / 4.0
+            px = x0 + (lx0 - x0) * f
+            pz = z0 + (zm - z0) * f
+            strut(mb, (px, ry1, pz), (px, ry1, pz + 0.98), 0.032, rmat)
+        ry2 = y_f2 + sd * (lane_w * 0.5 - 0.05)
+        strut(mb, (lx0, ry2, zm + 0.98), (x0, ry2, z1 + 0.98), 0.04, rmat)
+        strut(mb, (lx0, ry2, zm + 0.50), (x0, ry2, z1 + 0.50), 0.025, rmat)
+        for k in range(0, 5):
+            f = k / 4.0
+            px = lx0 - (lx0 - x0) * f
+            pz = zm + (z1 - zm) * f
+            strut(mb, (px, ry2, pz), (px, ry2, pz + 0.98), 0.032, rmat)
+    # Landing back & side railings
+    rail_line(mb, [(lx0, ly0 + 0.06), (lx1 - 0.06, ly0 + 0.06), (lx1 - 0.06, ly1 - 0.06), (lx0, ly1 - 0.06)], zm, mat=rmat, h=1.02)
+    return (x0, ly0, lx1, ly1)
+
+
+def fire_cabinet(mb, x, y, z, yaw_deg=0.0):
+    """Detailed 3D wall-mounted industrial fire extinguisher cabinet (recessed steel frame, glass, red cylinder + brass valve)."""
+    loc = MB('fcab')
+    # Outer white/grey enameled steel cabinet box (local +X = outward from wall)
+    box(loc, 0.08, 0.0, 0.0, 0.18, 0.42, 0.78, 'steel')
+    box(loc, 0.14, 0.0, 0.05, 0.08, 0.34, 0.68, 'paint_black')   # recessed interior cavity
+    # Red steel extinguisher cylinder + brass valve + hose inside
+    cyl(loc, 0.12, 0.0, 0.08, 0.085, 0.44, 12, 'paint_red', cap_top=True)
+    cyl(loc, 0.12, 0.0, 0.52, 0.03, 0.09, 8, 'paint_yellow', cap_top=True)
+    box(loc, 0.12, 0.06, 0.58, 0.04, 0.14, 0.03, 'steel_dark')    # squeeze lever
+    tube(loc, [(0.14, -0.05, 0.55), (0.16, -0.10, 0.38), (0.15, -0.08, 0.16)], 0.015, 6, 'rubber')
+    # Red aluminum door frame border + clear glass pane
+    box(loc, 0.175, 0.0, 0.02, 0.02, 0.40, 0.04, 'paint_red')
+    box(loc, 0.175, 0.0, 0.72, 0.02, 0.40, 0.04, 'paint_red')
+    box(loc, 0.175, -0.18, 0.02, 0.02, 0.04, 0.74, 'paint_red')
+    box(loc, 0.175,  0.18, 0.02, 0.02, 0.04, 0.74, 'paint_red')
+    box(loc, 0.170, 0.0, 0.06, 0.01, 0.32, 0.66, 'glass')
+    mb.merge(loc, x, y, z, math.radians(yaw_deg))
 
 
 def place(name, x, y, z, rot=0.0, s=1.0):

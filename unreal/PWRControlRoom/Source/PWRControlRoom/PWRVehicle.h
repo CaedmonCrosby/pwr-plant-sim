@@ -122,6 +122,7 @@ public:
 	// ---- components
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UStaticMeshComponent> Body;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UStaticMeshComponent> DoorL;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UStaticMeshComponent> SteerWheel;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UProceduralMeshComponent> CrumpleMesh;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UStaticMeshComponent> WheelFL;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UStaticMeshComponent> WheelFR;
@@ -155,6 +156,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") float WheelRearX = -143.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") float WheelTrackY = 80.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") float WheelRadiusCm = 34.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") bool bIsElectricCart = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") FVector SteerWheelRelPos = FVector(62.f, -38.f, 102.f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") FVector DriverEyeRelPos = FVector(22.f, -38.f, 128.f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") TObjectPtr<UStaticMesh> SteerWheelMeshAsset;
 
 	/** Closed AI path in UE cm. Empty = parked. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|AI") TArray<FVector> AIPath;
@@ -162,6 +167,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|AI") bool bAIDrive = false;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|AI") bool bHasNPCDriver = false;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|AI") bool bTrafficPromoted = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|AI") bool bWorkStopDuty = false;
 
 	// ---- runtime telemetry & damage state
 	UPROPERTY(BlueprintReadOnly, Category = "PWR|State") int32 CurrentGear = 1; // -1=R, 0=N, 1..6
@@ -179,6 +185,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PWR") void Enter(APawn* Driver);
 	UFUNCTION(BlueprintCallable, Category = "PWR") void Hijack(APawn* Hijacker);
 	UFUNCTION(BlueprintCallable, Category = "PWR") void Exit();
+	void ExitImmediate();
 	UFUNCTION(BlueprintCallable, Category = "PWR") void RepairCar();
 	UFUNCTION(BlueprintCallable, Category = "PWR") void LaunchCrashTest(float SpeedCms = 4200.f);
 	void YankDriverOutByNPC(APWRNPC* Attacker);
@@ -219,6 +226,7 @@ protected:
 	void OnLightsPressed();
 	void OnCamPressed();
 	void OnFlipPressed();
+	void OnPausePressed();
 
 	void StartEngineAudio(bool bWithStarterCrank);
 	void EnsureNPCDriver();
@@ -305,7 +313,18 @@ protected:
 	float CamIdleTimer = 0.f;
 	float LastPlayerDriveTime = -100.f;
 	float CamPullback = 0.f;
-	int32 CamMode = 0; // 0=close chase, 1=far chase, 2=driver hood
+	int32 CamMode = 0; // 0=close chase, 1=far chase, 2=1st-person interior cabin view
+	float CabinLookYaw = 0.f;
+	float CabinLookPitch = -4.f;
+	float CurrentSteerVisual = 0.f;
+	float ReverseBeepTimer = 0.f;
+
+	// Purposeful Utility Cart work-stop state (worker steps out, inspects equipment, boards & drives on!)
+	float WorkStopTimer = 0.f;
+	float WorkStopCooldown = 0.f;
+	int32 LastWorkStopWP = -1;
+	bool bWorkerOutInspecting = false;
+	FVector WorkInspectTarget = FVector::ZeroVector;
 
 	// DSP Engine Audio state
 	int32 NumCylinders = 4;

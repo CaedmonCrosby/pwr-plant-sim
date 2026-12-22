@@ -7,18 +7,63 @@
 
 class USpringArmComponent;
 class UCameraComponent;
+class USpotLightComponent;
 class UInputMappingContext;
 class UInputAction;
 class UStaticMeshComponent;
+class APWRLadder;
 struct FInputActionValue;
 
 /** Applies the shared mannequin mesh + animation blueprint to a character (player and NPCs). */
 void PWRApplyMannequin(ACharacter* C, bool bQuinn);
 
+/** Attaches a static mesh component cleanly to a skeletal bone using an exact upright Mesh-Component-Space target pose. */
+void PWRAttachMeshToRefBone(USkeletalMeshComponent* Skel, UStaticMeshComponent* Comp, FName BoneName,
+	const FVector& MeshSpaceLoc, const FRotator& MeshSpaceRot, const FVector& Scale = FVector::OneVector);
+
+/** Selectable player job roles from the Main Menu & Pause Menu. */
+UENUM(BlueprintType)
+enum class EPWRPlayerRole : uint8
+{
+	ReactorOperator = 0,
+	ShiftSupervisor = 1,
+	SecurityOfficer = 2,
+	HealthPhysicist = 3,
+	FieldOperator   = 4,
+	MaintenanceTech = 5,
+	PlantVisitor    = 6,
+};
+
+struct FPWRRoleDescriptor
+{
+	EPWRPlayerRole Role;
+	const TCHAR* Title;
+	const TCHAR* ShortCode;
+	const TCHAR* Clearance;
+	const TCHAR* SpawnLabel;
+	const TCHAR* Description;
+	const TCHAR* SpawnPlace;
+	const TCHAR* PrimaryUniformMat;
+	const TCHAR* AccentUniformMat;
+	const TCHAR* HeadwearMesh;   // nullptr = no hat/cap
+	bool bWearHiVisVest;
+	uint32 DefaultItemMask;
+	int32 DefaultActiveSlot;
+};
+
+/** Returns metadata for all 7 selectable plant roles. */
+const TArray<FPWRRoleDescriptor>& PWRGetAllPlayerRoles();
+const FPWRRoleDescriptor& PWRGetRoleDescriptor(EPWRPlayerRole Role);
+
 /**
- * Player character: first / third person (V), WASD + mouse, Shift sprint, Space jump, C crouch,
- * automatic climb / vault over ledges (hold or press Space near a wall), E interact.
- * Input assets are created at runtime so no Blueprint / input asset setup is required.
+ * Player character:
+ * - First / third person (V), WASD + mouse, Shift sprint, Space jump/vault, C crouch
+ * - Toggleable high-CRI tactical Flashlight (T)
+ * - Realistic 3D equipped items (1-6) visible in BOTH 1st-person view-model and 3rd-person hand/chest sockets
+ * - Climbable industrial ladders (E near APWRLadder, W/S climb with rung audio, Space dismount)
+ * - Selectable Plant Roles with authentic uniforms, hardhats/caps, hi-vis vest & spawn stations
+ * - Realistic procedural body lean, acceleration pitch, breathing sway & surface-aware footsteps
+ * - Main Menu & Pause Menu (Esc / Tab / P)
  */
 UCLASS()
 class PWRCONTROLROOM_API APWRCharacter : public ACharacter
@@ -35,59 +80,60 @@ public:
 	virtual void PawnClientRestart() override;
 
 	// ---- tunables
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Movement") float WalkSpeed = 330.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Movement") float SprintSpeed = 720.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Movement") float CrouchSpeed = 170.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Movement") float JumpVelocity = 520.f;
-	/** Tallest obstacle (cm above the feet) the player can climb / vault. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Movement") float WalkSpeed = 325.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Movement") float SprintSpeed = 700.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Movement") float CrouchSpeed = 168.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Movement") float JumpVelocity = 510.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Movement") float MaxClimbHeight = 290.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Camera") float ThirdPersonArm = 330.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Camera") float ThirdPersonArm = 315.f;
 
 	UFUNCTION(BlueprintCallable, Category = "PWR") void SetFirstPerson(bool bFirst);
+	UFUNCTION(BlueprintPure, Category = "PWR") bool IsFirstPerson() const { return bFirstPerson; }
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsMantling() const { return bMantling; }
+	UFUNCTION(BlueprintPure, Category = "PWR") bool IsOnLadder() const { return bOnLadder; }
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsRagdolling() const { return bRagdoll; }
+	UFUNCTION(BlueprintPure, Category = "PWR") bool IsFlashlightOn() const { return bFlashlightOn; }
+	UFUNCTION(BlueprintCallable, Category = "PWR") void ToggleFlashlight();
+	UFUNCTION(BlueprintCallable, Category = "PWR") void SetFlashlight(bool bEnable, bool bPlaySound = true);
+
+	/** Apply one of the 7 nuclear plant job roles (uniform, gear, clearance, optional teleport to work station). */
+	UFUNCTION(BlueprintCallable, Category = "PWR") void ApplyPlayerRole(EPWRPlayerRole NewRole, bool bTeleportToSpawn = true);
+	UFUNCTION(BlueprintPure, Category = "PWR") EPWRPlayerRole GetPlayerRole() const { return CurrentRole; }
+
 	/** Knock the player into a physics ragdoll for DurationSec, then recover standing. */
 	UFUNCTION(BlueprintCallable, Category = "PWR") void PWRRagdoll(FVector Impulse, float DurationSec = 6.f);
-	/** Called when a hostile NPC / Security Officer punches the player. */
 	void ReceiveNPCMeleeHit(AActor* Attacker, const FVector& Impulse);
-	/** Called when a vehicle strikes the player (real speed-proportional health damage!). */
 	void ReceiveVehicleHit(float ImpactSpeedCms, const FVector& Impulse, float RagdollDur, bool bShoveOnly);
 
 	/** Bitmask of EPWRItem flags currently carried/equipped by player (toggle with keys 1-6). */
 	uint32 GetEquippedItemMask() const { return EquippedItemMask; }
+	int32 GetActiveItemSlot() const { return ActiveItemSlot; }
+	void SelectOrToggleSlot(int32 Slot1To6);
 	void ToggleItem(uint32 ItemBit);
 	float GetPlayerHealth() const { return PlayerHealth; }
 
-	// ---- console commands (open with ` in -game)
-	/** Teleport using Blender plant coordinates in metres (x east, y north, z up). */
+	// ---- console commands
 	UFUNCTION(Exec) void PWRTp(float X, float Y, float Z);
-	/** Teleport to a named place: gate, control, cont1, cont2, turb1, turb2, fuel1, fuel2, switchyard, beach, aerial. */
 	UFUNCTION(Exec) void PWRGo(const FString& Place);
-	/** Teleport + set camera heading: yaw (0 = east, -90 = north in plant coords), pitch. */
 	UFUNCTION(Exec) void PWRTpv(float X, float Y, float Z, float Yaw, float Pitch);
 	UFUNCTION(Exec) void PWRLook(float Yaw, float Pitch);
-	/** 1 = first person, 0 = third person */
 	UFUNCTION(Exec) void PWRCam(int32 First);
-	/** Set the clock, e.g. PWRTime 17.5 */
 	UFUNCTION(Exec) void PWRTime(float Hours);
-	/** Game minutes per real second (0 freezes the clock) */
 	UFUNCTION(Exec) void PWRTimeSpeed(float MinutesPerSecond);
-	/** Presets: clear, cloudy, rain, storm, fog */
 	UFUNCTION(Exec) void PWRWeather(const FString& Preset);
-	/** Like PWRWeather but jumps instantly (no blend) */
 	UFUNCTION(Exec) void PWRWeatherNow(const FString& Preset);
-	/** PWRExp <minDay> <minNight> <max>: auto-exposure EV100 limits (debug) */
 	UFUNCTION(Exec) void PWRExp(float MinDay, float MinNight, float Max);
 	UFUNCTION(Exec) void PWRFly();
 	UFUNCTION(Exec) void PWRPos();
-	/** Spawn a fresh drivable car in front of you: sedan, hatch, suv, pickup, van */
 	UFUNCTION(Exec) void PWRCar(const FString& Kind = TEXT("sedan"));
-	/** Repair the nearest car */
 	UFUNCTION(Exec) void PWRRepair();
-	/** Test crash on nearest car (launches it into a wall/car at speed) */
 	UFUNCTION(Exec) void PWRCrashTest(float SpeedCms = 3200.f);
+	UFUNCTION(Exec) void PWRFlashlight();
+	UFUNCTION(Exec) void PWRRole(const FString& RoleName);
+	UFUNCTION(Exec) void PWRMenu();
+	UFUNCTION(Exec) void PWRCloseMenu();
 
-	/** Prompt shown on HUD when near any enterable/hijackable car or talkable NPC. */
+	/** Prompt shown on HUD when near any ladder, enterable/hijackable car, or talkable NPC. */
 	FString GetInteractPrompt() const;
 
 protected:
@@ -100,6 +146,8 @@ protected:
 	void OnSprintOff() { bSprintHeld = false; }
 	void OnCrouchPressed();
 	void OnToggleCamera();
+	void OnToggleFlashlight();
+	void OnTogglePause();
 	void OnInteract();
 	void OnAntagonize();
 	void OnMelee();
@@ -109,15 +157,38 @@ protected:
 	void TickMantle(float Dt);
 	void EndMantle();
 
+	// Ladder climbing
+	APWRLadder* FindReachableLadder() const;
+	void StartLadderClimb(APWRLadder* Ladder);
+	void TickLadderClimb(float Dt);
+	void ExitLadder(bool bTopExit);
+
+	// Realistic procedural movement & footstep audio
+	void TickProceduralBodyMotion(float Dt);
+	void TickFirstPersonViewModel(float Dt);
+	void PlayFootstepSound(bool bMetalRung = false);
+	void PlayFlashlightClick();
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<USpringArmComponent> Boom;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UCameraComponent> Cam;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<USpotLightComponent> Flashlight;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> Hat;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> Hair;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> Vest;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> ChestBadge;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> HandProp;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> HandPropL;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> FPHandPropR;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> FPHandPropL;
 
 	void ApplyPlayerLook();
 	void UpdateHandPropVisual();
+	void DismissMenusForTeleport();
+
+	EPWRPlayerRole CurrentRole = EPWRPlayerRole::FieldOperator;
 	uint32 EquippedItemMask = 0;
+	int32 ActiveItemSlot = 2; // 1..6, 0=none
+	bool bFlashlightOn = false;
 	float PlayerHealth = 100.f;
 	float HealthRegenDelay = 0.f;
 
@@ -131,6 +202,8 @@ protected:
 	UPROPERTY() TObjectPtr<UInputAction> IA_Interact;
 	UPROPERTY() TObjectPtr<UInputAction> IA_Antagonize;
 	UPROPERTY() TObjectPtr<UInputAction> IA_Melee;
+	UPROPERTY() TObjectPtr<UInputAction> IA_Flashlight;
+	UPROPERTY() TObjectPtr<UInputAction> IA_Pause;
 	float MeleeCooldown = 0.f;
 
 	bool bFirstPerson = false;
@@ -138,13 +211,35 @@ protected:
 	bool bJumpHeld = false;
 	bool bFlying = false;
 
-	// mantle state
+	// Mantle state
 	bool bMantling = false;
 	float MantleT = 0.f, MantleDur = 0.6f;
 	FVector MantleStart, MantleEnd;
 	float MantleCooldown = 0.f;
 	FRotator MantleFace;
 	float TargetFov = 90.f;
+
+	// Ladder state
+	bool bOnLadder = false;
+	TWeakObjectPtr<APWRLadder> ActiveLadder;
+	float LadderClimbZ = 0.f;
+	float LadderInputVert = 0.f;
+	float LadderRungAccum = 0.f;
+	float LadderCooldown = 0.f;
+
+	// Procedural body & view-model realism state
+	float SmoothedLeanRoll = 0.f;
+	float SmoothedAccelPitch = 0.f;
+	float PrevForwardSpeed = 0.f;
+	float PrevActorYaw = 0.f;
+	float FootstepAccum = 0.f;
+	float WalkBobPhase = 0.f;
+	float EquipRaiseAlpha = 1.f;
+	float LookSwayX = 0.f;
+	float LookSwayY = 0.f;
+	FVector BaseFPRLoc = FVector(42.f, 22.f, -18.f);
+	FRotator BaseFPRRot = FRotator(6.f, -14.f, 0.f);
+	FVector BaseFPRScale = FVector(1.f);
 
 	bool bRagdoll = false;
 	float RagdollLeft = 0.f;

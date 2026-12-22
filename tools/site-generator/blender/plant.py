@@ -7,40 +7,93 @@ from kit2 import *
 Z = 10.0
 
 
-def straight_stairs(mb, x0, y0, z0, z1, w, ang_, mat='concrete'):
-    n = int(round((z1 - z0) / 0.18))
-    run = 0.28
-    stairs(mb, x0, y0, z0, z1, w, ang_, mat, rise=(z1 - z0) / n, run=run, solid=True, rail=True)
-    return n * run
+def _entry_canopy(mb, x, y, z, w, depth, yaw_deg, label=None):
+    """Architectural steel-and-glass exterior building entrance canopy + propped-open steel double doors."""
+    loc = MB('ecan')
+    # Local +X = outward from building wall
+    box(loc, depth * 0.5, 0.0, 3.35, depth, w + 1.0, 0.22, 'steel_dark')
+    box(loc, depth * 0.5, 0.0, 3.57, depth + 0.16, w + 1.16, 0.08, 'steel_galv')
+    for sy in (-w * 0.5 - 0.35, w * 0.5 + 0.35):
+        box(loc, depth - 0.25, sy, 0.0, 0.18, 0.18, 3.35, 'steel_dark')
+        box(loc, depth - 0.25, sy, 0.0, 0.34, 0.34, 0.18, 'concrete')
+    # Concrete threshold landing pad
+    box(loc, depth * 0.55, 0.0, 0.0, depth + 0.8, w + 1.4, 0.04, 'concrete_new')
+    # Heavy steel door jambs + propped-open double industrial doors (completely unobstructed walkthrough!)
+    box(loc, 0.05, -w * 0.5, 0.0, 0.28, 0.12, 3.15, 'steel_dark')
+    box(loc, 0.05,  w * 0.5, 0.0, 0.28, 0.12, 3.15, 'steel_dark')
+    box(loc, 0.05,  0.0,    3.08, 0.28, w + 0.18, 0.14, 'steel_dark')
+    dw = min(1.25, w * 0.44)
+    box(loc, dw * 0.45, -w * 0.5 + 0.18, 0.04, dw, 0.07, 2.95, 'steel', rot=math.radians(-78.0))
+    box(loc, dw * 0.45,  w * 0.5 - 0.18, 0.04, dw, 0.07, 2.95, 'steel', rot=math.radians(78.0))
+    # Under-canopy LED downlight bar
+    box(loc, depth * 0.5, 0.0, 3.31, 0.30, w * 0.75, 0.04, 'lamp')
+    if label:
+        sign(loc, label, depth + 0.06, 0.0, 3.46, w + 0.6, 0.42, 0.0, bg='paint_black', fg='paint_yellow', border='paint_white')
+    mb.merge(loc, x, y, z, math.radians(yaw_deg))
+    ang = math.radians(yaw_deg)
+    light(x + math.cos(ang) * depth * 0.5, y + math.sin(ang) * depth * 0.5, z + 3.05, 1400.0, 950.0, (1.0, 0.96, 0.90), night=True)
 
 
 def build_aux(mb, cx, cy, rng, mirror=1, name='AUX'):
-    """Auxiliary building: 3 storeys, corridor + equipment rooms, stairs, outside doors. Returns bounds."""
-    x0, x1 = cx + 24.9, cx + 23.4 + 46.0
+    """Auxiliary building: 3 storeys, clean switchback stairwell shaft, unblocked architectural entrances,
+    corridor + equipment rooms, 3D fire cabinets, balanced non-blowout lighting."""
+    x0, x1 = cx + 26.5, cx + 26.5 + 44.0
     y0, y1 = cy - 26.0, cy + 26.0
     H = 27.0
     sx, sy = x1 - x0, y1 - y0
     mx, my = (x0 + x1) / 2, (y0 + y1) / 2
-    xs = x0 + 1.0
-    holes = []
-    for zr in (9.0, 18.0):
-        holes.append((zr, (xs + 3.6 - mx, -1.25 - 0 + 0.0, xs + 14.0 - mx, 1.25)))
-    ops = [O('E', 0, 4.0, 4.2), O('S', -14, 3.0, 3.2), O('N', -14, 3.0, 3.2), O('S', 12, 4.0, 4.2), O('N', 12, 4.0, 4.2)]
+
+    # Clean dedicated switchback stairwell shaft at west end of central corridor:
+    # x in [x0 + 2.8, x0 + 12.6], y in [cy - 2.35, cy + 2.35] (exact floor cut-outs on L1 & L2!)
+    st_x0 = x0 + 2.8
+    st_len = 9.8
+    st_w = 2.05
+    hole_local = (st_x0 - mx - 0.08, -(st_w + 0.22), st_x0 + st_len - mx + 0.08, (st_w + 0.22))
+    holes = [(9.0, hole_local), (18.0, hole_local)]
+
+    # Prominent, unblocked architectural entrances on South, North, and East (zero hidden alley doors!)
+    ops = [
+        O('E',   0.0, 4.2, 4.0),
+        O('S',   4.0, 3.4, 3.2),
+        O('N',   4.0, 3.4, 3.2),
+        O('S',  15.0, 3.8, 3.8),
+        O('N',  15.0, 3.8, 3.8),
+    ]
     for k in range(5):
-        ops.append(O('S', -8 + k * 5, 1.4, 0.6, sill=7.0 + 9 * (k % 3)))
-        ops.append(O('N', -8 + k * 5, 1.4, 0.6, sill=7.0 + 9 * (k % 3)))
+        ops.append(O('S', -10 + k * 6, 1.8, 0.9, sill=6.5 + 9 * (k % 3), glass=True, mull=1))
+        ops.append(O('N', -10 + k * 6, 1.8, 0.9, sill=6.5 + 9 * (k % 3), glass=True, mull=1))
+
     shell(mb, mx, my, sx, sy, Z, H, 0.6, 'concrete', 0.0, ops=ops, floors=holes, parapet=1.2, floor_mat='concrete_worn')
+
     uname = 'UNIT 3' if mirror > 0 else 'UNIT 2'
-    sign(mb, "AUXILIARY BUILDING", mx, y0 - 0.05, Z + 5.5, 16.0, 1.0, -90.0, bg='steel_dark', fg='paint_white')
-    sign(mb, uname, mx, y0 - 0.05, Z + 4.3, 6.0, 0.7, -90.0, bg='steel_dark', fg='paint_yellow')
-    # parapet cap & roof equipment
+    sign(mb, "AUXILIARY BUILDING", mx, y0 - 0.08, Z + 5.8, 16.0, 1.0, -90.0, bg='steel_dark', fg='paint_white', border='paint_yellow')
+    sign(mb, uname, mx, y0 - 0.08, Z + 4.6, 6.0, 0.68, -90.0, bg='paint_black', fg='paint_yellow')
+    sign(mb, "AUXILIARY BUILDING — " + uname, mx, y1 + 0.08, Z + 5.6, 18.0, 0.95, 90.0, bg='steel_dark', fg='paint_white', border='paint_yellow')
+
+    # Architectural entrance canopies + open doors on South, North, and East
+    _entry_canopy(mb, mx + 4.0, y0, Z, 3.4, 2.8, -90.0, "AUXILIARY BLDG ENTRY — " + uname)
+    _entry_canopy(mb, mx + 4.0, y1, Z, 3.4, 2.8,  90.0, "AUXILIARY BLDG ENTRY — " + uname)
+    _entry_canopy(mb, x1,       cy, Z, 4.2, 2.8,   0.0, "AUX EQUIPMENT ACCESS")
+
+    # Enclosed elevated pipeway connector between Containment east wall and Aux west wall (no dark empty crack!)
+    box2(mb, cx + 23.6, cy - 6.0, x0 + 0.2, cy + 6.0, Z + 10.5, Z + 16.5, 'concrete')
+    box2(mb, cx + 23.6, cy - 6.2, x0 + 0.2, cy + 6.2, Z + 16.5, Z + 16.9, 'steel_dark')
+
+    # Roof HVAC & filter units
     for i in range(5):
-        box(mb, x0 + 8 + i * 8, cy + (6 if i % 2 else -6), Z + H, 3.0, 2.0, 1.8, 'steel_paint_blue')
-        cyl(mb, x0 + 8 + i * 8, cy + (-6 if i % 2 else 6), Z + H, 0.9, 1.4, 12, 'steel_dark')
-    # stairs
+        box(mb, x0 + 7 + i * 8, cy + (6 if i % 2 else -6), Z + H, 3.2, 2.2, 1.9, 'steel_paint_blue')
+        cyl(mb, x0 + 7 + i * 8, cy + (-6 if i % 2 else 6), Z + H, 0.9, 1.5, 12, 'steel_dark')
+
+    # Clean switchback stairwells (L0 -> L1 -> L2) inside the exact open shaft + top safety guardrails!
     for zr in (0.0, 9.0):
-        straight_stairs(mb, xs, cy, Z + zr, Z + zr + 9.0, 2.0, 0.0)
-    # rooms per storey
+        hx0, hy0, hx1, hy1 = switchback_stairs(mb, st_x0, cy, Z + zr, Z + zr + 9.0, shaft_len=st_len, lane_w=st_w, mat='concrete', rmat='paint_yellow')
+        z_top = Z + zr + 9.0
+        # Guardrail along the 3 closed edges of the floor opening above (west entry edge stays open!)
+        rail_line(mb, [(hx0, hy0), (hx1, hy0), (hx1, hy1), (hx0, hy1)], z_top, mat='paint_yellow', h=1.05)
+        light(st_x0 + st_len * 0.5, cy, Z + zr + 4.8, 1200.0, 850.0, (1.0, 0.96, 0.90))
+        light(st_x0 + st_len * 0.5, cy, Z + zr + 8.4, 1300.0, 900.0, (1.0, 0.96, 0.90))
+
+    # Rooms per storey (cleanly clear of exterior doorway lobbies!)
     kinds = [
         ['pumps', 'pumps', 'hx', 'tanks', 'pumps', 'valves'],
         ['elec', 'hvac', 'battery', 'elec', 'valves', 'storage'],
@@ -50,110 +103,179 @@ def build_aux(mb, cx, cy, rng, mirror=1, name='AUX'):
         'pumps': 'PUMP ROOM', 'hx': 'HEAT EXCHANGERS', 'tanks': 'TANKS', 'valves': 'VALVE GALLERY',
         'elec': 'ELECTRICAL', 'hvac': 'HVAC', 'battery': 'BATTERY', 'storage': 'STORAGE',
     }
-    bx0 = xs + 15.0
-    bw = (x1 - 0.8 - bx0) / 3.0
+    bx0 = st_x0 + st_len + 2.6   # wide 2.6 m landing east of stairwell!
+    bw = (x1 - 1.0 - bx0) / 3.0
     for st in range(3):
         zf = Z + 9.0 * st
-        # corridor walls with doors
+        # Central corridor walls (wider 4.4 m corridor!) with wide framed doorways
         for side in (-1, 1):
-            yw = cy + side * 1.75
-            doors = [((i + 0.5) * bw, 1.4, 2.2) for i in range(3)]
-            partition(mb, bx0, yw, x1 - 0.6, yw, zf, 9.0 - 0.35, 0.25, 'plaster_white', [(off, w, h) for off, w, h in doors])
-        # cross walls
+            yw = cy + side * 2.2
+            doors = [((i + 0.5) * bw, 1.8, 2.5) for i in range(3)]
+            partition(mb, bx0, yw, x1 - 0.6, yw, zf, 9.0 - 0.35, 0.25, 'plaster_white', doors)
+            # Yellow floor walkway edge stripe along corridor
+            box(mb, (bx0 + x1 - 0.8) * 0.5, cy + side * 1.85, zf + 0.015, x1 - 0.8 - bx0, 0.09, 0.008, 'paint_yellow')
+        # Cross walls separating rooms
         for i in range(1, 3):
             for side in (-1, 1):
-                ya, yb = (cy + side * 1.75, cy + side * (sy / 2 - 0.6))
+                ya, yb = (cy + side * 2.2, cy + side * (sy / 2 - 0.6))
                 partition(mb, bx0 + i * bw, ya, bx0 + i * bw, yb, zf, 9.0 - 0.35, 0.25, 'plaster_white')
-        # fill rooms
+        # Fill rooms — inset 3.2 m from exterior doorways on Level 0 so every entrance opens into a clean lobby!
         for i in range(3):
             for k, side in enumerate((-1, 1)):
                 kind = kinds[st][i * 2 + k]
-                xa, xb = bx0 + i * bw + 0.2, bx0 + (i + 1) * bw - 0.2
+                xa, xb = bx0 + i * bw + 0.35, bx0 + (i + 1) * bw - 0.35
+                inset_ext = 3.6 if (st == 0 and i in (1, 2)) else 0.9
                 if side < 0:
-                    ya, yb = cy - sy / 2 + 0.7, cy - 1.95
+                    ya, yb = cy - sy / 2 + inset_ext, cy - 2.5
                 else:
-                    ya, yb = cy + 1.95, cy + sy / 2 - 0.7
+                    ya, yb = cy + 2.5, cy + sy / 2 - inset_ext
                 fill_room(mb, kind, xa, ya, xb, yb, zf, 9.0, rng)
-                # plaque on the corridor side of each room
-                room_label(mb, LABELS.get(kind, kind.upper()), (xa + xb) / 2, cy + side * 1.85, zf + 2.1, 90.0 if side < 0 else -90.0, "L%d" % st, w=min(2.8, xb - xa - 0.4))
-        # west equipment room (between stair and containment): penetration room
-        fill_room(mb, 'valves', x0 + 0.9, cy + 2.5, xs + 14.0, y1 - 0.8, zf, 9.0, rng)
-        fill_room(mb, 'elec', x0 + 0.9, y0 + 0.8, xs + 14.0, cy - 2.5, zf, 9.0, rng)
-        room_label(mb, "PENETRATION / VALVES", (x0 + 0.9 + xs + 14.0) / 2, cy + 2.4, zf + 2.1, -90.0, "L%d" % st, w=4.0)
-        room_label(mb, "MCC / ELECTRICAL", (x0 + 0.9 + xs + 14.0) / 2, cy - 2.4, zf + 2.1, 90.0, "L%d" % st, w=4.0)
-        # corridor furniture
+                room_label(mb, LABELS.get(kind, kind.upper()), (xa + xb) / 2, cy + side * 2.34, zf + 2.4, 90.0 if side < 0 else -90.0, "L%d" % st, w=min(2.8, xb - xa - 0.4))
+        # West rooms (flanking the stairwell shaft, well clear of stair entries!)
+        fill_room(mb, 'valves', x0 + 1.0, cy + 3.4, st_x0 + st_len, y1 - 1.0, zf, 9.0, rng)
+        fill_room(mb, 'elec',   x0 + 1.0, y0 + 1.0, st_x0 + st_len, cy - 3.4, zf, 9.0, rng)
+        room_label(mb, "PENETRATION / VALVES", (x0 + 1.0 + st_x0 + st_len) / 2, cy + 3.3, zf + 2.3, -90.0, "L%d" % st, w=4.0)
+        room_label(mb, "MCC / ELECTRICAL",     (x0 + 1.0 + st_x0 + st_len) / 2, cy - 3.3, zf + 2.3,  90.0, "L%d" % st, w=4.0)
+        # Corridor overhead pipe rack, 3D fire cabinet, and balanced non-blowout lighting
+        fire_cabinet(mb, bx0 - 0.14, cy - 2.6, zf + 1.05, yaw_deg=180.0)
         pipe_rack_run(mb, bx0, cy, x1 - 1.0, cy, zf + 7.4, 3)
-        ceiling_lights(mb, bx0, cy - 0.5, x1 - 1.0, cy + 0.5, zf + 8.6, 6, 1, i=1800.0, r=900.0, every=2)
-        ceiling_lights(mb, xs, cy - 0.5, xs + 13.0, cy + 0.5, zf + 8.6, 3, 1, lm=True, i=1600.0, r=800.0, every=1)
+        ceiling_lights(mb, bx0, cy - 0.6, x1 - 1.0, cy + 0.6, zf + 8.6, 5, 1, i=1250.0, r=850.0, every=2)
     return (x0, y0, x1, y1)
 
 
 def build_fuel(mb, wmb, cx, cy, rng):
-    """Fuel handling building with spent fuel pool (translucent water in wmb)."""
+    """High-detail Fuel Handling Building: deep stainless Spent Fuel Pool, fuel assemblies, multi-tier
+    refuel bridge crane, dry cask loading pit & rail dolly, decon pit, clean switchback stairwell & roof trusses."""
     sx, sy, H = 46.0, 32.0, 30.0
     x0, x1, y0, y1 = cx - sx / 2, cx + sx / 2, cy - sy / 2, cy + sy / 2
-    ops = [O('S', -14, 6.0, 6.0), O('W', 0, 3.0, 3.2), O('E', 0, 3.0, 3.2), O('N', 10, 3.0, 3.2)]
+    ops = [O('S', -14, 6.0, 6.0), O('W', 0, 3.4, 3.4), O('E', 0, 3.4, 3.4), O('N', 10, 3.4, 3.4)]
     for k in range(6):
-        ops.append(O('S', -18 + k * 7, 1.6, 0.7, sill=22.0))
-        ops.append(O('N', -18 + k * 7, 1.6, 0.7, sill=22.0))
-    holes = [(14.0, [(-sx / 2 + 7.4, -sy / 2 + 1.1, -sx / 2 + 25.8, -sy / 2 + 3.1), (-6.0, -4.5, 8.0, 4.5)])]
+        ops.append(O('S', -18 + k * 7, 2.2, 1.0, sill=22.0, glass=True, mull=1))
+        ops.append(O('N', -18 + k * 7, 2.2, 1.0, sill=22.0, glass=True, mull=1))
+
+    # Clean switchback stairwell at SW corner (Z -> Z+7 -> Z+14 operating deck) + exact pool cavity opening!
+    st_x0 = x0 + 2.2
+    st_cy = y0 + 4.0
+    st_len = 9.2
+    st_w = 1.9
+    st_hole = (st_x0 - cx - 0.1, st_cy - cy - (st_w + 0.22), st_x0 + st_len - cx + 0.1, st_cy - cy + (st_w + 0.22))
+    # Pool cavity cut-out + Cask Loading Pit cut-out in operating floor Z+14
+    holes = [(14.0, [st_hole, (-7.0, -5.0, 7.0, 5.0), (9.0, -3.5, 14.5, 3.5)])]
     shell(mb, cx, cy, sx, sy, Z, H, 0.9, 'concrete', 0.0, ops=ops, floors=holes, parapet=1.5)
-    sign(mb, "FUEL HANDLING BUILDING", cx, y0 - 0.05, Z + 6.0, 14.0, 1.0, -90.0, bg='steel_dark', fg='paint_white')
-    sign(mb, "SPENT FUEL POOL", cx, y0 - 0.05, Z + 4.8, 8.0, 0.7, -90.0, bg='steel_dark', fg='paint_yellow')
-    # ground floor equipment: pool cooling pumps + HX in the south half
-    fill_room(mb, 'pumps', x0 + 1.0, y0 + 1.0, cx - 2, cy - 3, Z, 14.0, rng)
-    fill_room(mb, 'hx', cx + 1.0, y0 + 1.0, x1 - 1, cy - 3, Z, 14.0, rng)
-    fill_room(mb, 'valves', x0 + 1.0, cy + 3.0, cx - 2, y1 - 1.0, Z, 14.0, rng)
-    room_label(mb, "POOL COOLING PUMPS", (x0 + 1.0 + cx - 2) / 2, cy - 3.1, Z + 2.2, -90.0)
-    room_label(mb, "POOL HEAT EXCHANGERS", (cx + 1.0 + x1 - 1) / 2, cy - 3.1, Z + 2.2, -90.0)
-    room_label(mb, "FUEL TRANSFER VALVES", (x0 + 1.0 + cx - 2) / 2, cy + 2.9, Z + 2.2, 90.0)
-    # stairs (ground -> operating floor 14 m)
-    straight_stairs(mb, x0 + 4.0, y0 + 2.1, Z, Z + 14.0, 2.0, 0.0)
-    # operating floor Z+14: pool structure
-    ox = cx + 1.0
-    # pool walls (2 m concrete box) from Z to Z+14.5 with 12 m deep cavity
-    px0, px1, py0, py1 = cx - 6.0, cx + 8.0, cy - 4.5, cy + 4.5
-    # pool: 2 m concrete walls all round, floor slab below; inner depth ~3.3 m below the operating floor (stylised)
-    box2(mb, px0 - 2.0, py0 - 2.0, px1 + 2.0, py1 + 2.0, Z + 0.0, Z + 11.0, 'concrete')
-    box2(mb, px0, py0, px1, py1, Z + 11.0, Z + 11.2, 'tile_blue')
-    box2(mb, px0 - 2.0, py0 - 2.0, px1 + 2.0, py0, Z + 11.0, Z + 14.7, 'concrete')
-    box2(mb, px0 - 2.0, py1, px1 + 2.0, py1 + 2.0, Z + 11.0, Z + 14.7, 'concrete')
-    box2(mb, px0 - 2.0, py0, px0, py1, Z + 11.0, Z + 14.7, 'concrete')
-    box2(mb, px1, py0, px1 + 2.0, py1, Z + 11.0, Z + 14.7, 'concrete')
-    box2(wmb, px0, py0, px1, py1, Z + 14.28, Z + 14.3, 'pool_water')
-    # liner lines
-    for k in range(7):
-        box(mb, px0 + 1.0 + k * 2.0, (py0 + py1) / 2, Z + 11.2, 0.05, py1 - py0, 0.02, 'steel')
-    # fuel racks: grid of storage racks on pool floor, some with assemblies (glow tops)
-    for i in range(6):
+
+    sign(mb, "FUEL HANDLING BUILDING", cx, y0 - 0.08, Z + 6.4, 15.0, 1.0, -90.0, bg='steel_dark', fg='paint_white', border='paint_yellow')
+    sign(mb, "SPENT FUEL POOL  —  RADIATION CONTROLLED AREA", cx, y0 - 0.08, Z + 5.1, 14.0, 0.65, -90.0, bg='paint_yellow', fg='paint_black')
+    _entry_canopy(mb, x0, cy, Z, 3.4, 2.6, 180.0, "FUEL HANDLING ENTRY")
+    _entry_canopy(mb, x1, cy, Z, 3.4, 2.6,   0.0, "FUEL BLDG EAST")
+
+    # ---- Ground floor (Z): Pool Cooling Pumps, HX, Demineralizer Skids (inset clear of doors & stairs!)
+    fill_room(mb, 'pumps',  x0 + 13.0, y0 + 1.4, cx - 1.5, cy - 3.5, Z, 14.0, rng)
+    fill_room(mb, 'hx',     cx + 1.5,  y0 + 1.4, x1 - 1.4, cy - 3.5, Z, 14.0, rng)
+    fill_room(mb, 'valves', x0 + 2.0,  cy + 3.5, cx - 1.5, y1 - 1.4, Z, 14.0, rng)
+    fill_room(mb, 'hvac',   cx + 1.5,  cy + 3.5, x1 - 1.4, y1 - 1.4, Z, 14.0, rng)
+    room_label(mb, "SFP COOLING PUMPS",     (x0 + 13.0 + cx - 1.5) / 2, cy - 3.6, Z + 2.3, -90.0)
+    room_label(mb, "SFP HEAT EXCHANGERS",   (cx + 1.5 + x1 - 1.4) / 2,  cy - 3.6, Z + 2.3, -90.0)
+    room_label(mb, "FUEL TRANSFER VALVES",  (x0 + 2.0 + cx - 1.5) / 2,  cy + 3.4, Z + 2.3,  90.0)
+    room_label(mb, "FUEL BLDG HEPA / HVAC", (cx + 1.5 + x1 - 1.4) / 2,  cy + 3.4, Z + 2.3,  90.0)
+
+    # Clean 2-stage switchback stairwell (Z -> Z+7 -> Z+14 operating deck)
+    hx0, hy0, hx1, hy1 = switchback_stairs(mb, st_x0, st_cy, Z, Z + 7.0, shaft_len=st_len, lane_w=st_w)
+    switchback_stairs(mb, st_x0, st_cy, Z + 7.0, Z + 14.0, shaft_len=st_len, lane_w=st_w)
+    rail_line(mb, [(hx0, hy0), (hx1, hy0), (hx1, hy1), (hx0, hy1)], Z + 14.0, mat='paint_yellow', h=1.05)
+
+    # ---- Operating Floor (Z+14): Deep Stainless-Steel-Lined Spent Fuel Pool!
+    px0, px1, py0, py1 = cx - 7.0, cx + 7.0, cy - 5.0, cy + 5.0
+    # Heavy 1.8 m thick reinforced concrete pool basin walls down to Z+5.5 (deep 8.5 m pool!)
+    box2(mb, px0 - 1.8, py0 - 1.8, px1 + 1.8, py1 + 1.8, Z + 0.0, Z + 5.5, 'concrete')
+    box2(mb, px0, py0, px1, py1, Z + 5.5, Z + 5.65, 'steel_galv')  # stainless steel pool floor liner!
+    for (ax, ay, bx, by) in (
+        (px0 - 1.8, py0 - 1.8, px1 + 1.8, py0),
+        (px0 - 1.8, py1,       px1 + 1.8, py1 + 1.8),
+        (px0 - 1.8, py0,       px0,       py1),
+        (px1,       py0,       px1 + 1.8, py1),
+    ):
+        box2(mb, ax, ay, bx, by, Z + 5.5, Z + 14.35, 'concrete')
+    # Stainless steel pool wall liner cladding + raised curb & safety yellow stripe around pool rim
+    box2(mb, px0, py0, px1, py0 + 0.08, Z + 5.65, Z + 14.35, 'steel_galv')
+    box2(mb, px0, py1 - 0.08, px1, py1, Z + 5.65, Z + 14.35, 'steel_galv')
+    box2(mb, px0, py0, px0 + 0.08, py1, Z + 5.65, Z + 14.35, 'steel_galv')
+    box2(mb, px1 - 0.08, py0, px1, py1, Z + 5.65, Z + 14.35, 'steel_galv')
+    box2(mb, px0 - 0.35, py0 - 0.35, px1 + 0.35, py0, Z + 14.0, Z + 14.38, 'steel')
+    box2(mb, px0 - 0.35, py1, px1 + 0.35, py1 + 0.35, Z + 14.0, Z + 14.38, 'steel')
+    box2(mb, px0 - 0.35, py0, px0, py1, Z + 14.0, Z + 14.38, 'steel')
+    box2(mb, px1, py0, px1 + 0.35, py1, Z + 14.0, Z + 14.38, 'steel')
+    # Crystal-clear translucent borated pool water at Z+14.05
+    box2(wmb, px0 + 0.08, py0 + 0.08, px1 - 0.08, py1 - 0.08, Z + 14.00, Z + 14.05, 'pool_water')
+
+    # High-density stainless steel Spent Fuel Storage Racks (4.2 m tall) + individual zirconium fuel assemblies!
+    for i in range(5):
         for j in range(2):
-            rx, ry = px0 + 1.2 + i * 2.2, py0 + 1.2 + j * 4.0
-            box(mb, rx + 0.9, ry + 1.6, Z + 11.2, 1.8, 3.2, 3.0, 'steel_dark')
-            for a in range(7):
-                for b in range(12):
-                    if rng.random() < 0.8:
-                        box(mb, rx + 0.15 + a * 0.26, ry + 0.15 + b * 0.26, Z + 14.15, 0.2, 0.2, 0.05, 'led_blue')
-    # fuel handling machine bridge over the pool
-    bx = cx + 0.5
-    box2(mb, bx - 0.5, py0 - 1.5, bx + 0.5, py1 + 1.5, Z + 18.0, Z + 18.8, 'paint_yellow')
-    box2(mb, px0 - 3.0, py0 - 1.5, px1 + 3.0, py0 - 0.9, Z + 17.0, Z + 18.0, 'steel_dark')
-    box2(mb, px0 - 3.0, py1 + 0.9, px1 + 3.0, py1 + 1.5, Z + 17.0, Z + 18.0, 'steel_dark')
-    box(mb, bx, cy, Z + 18.8, 2.0, 1.6, 1.2, 'steel_paint_blue')
-    strut(mb, (bx, cy, Z + 18.8), (bx, cy, Z + 12.5), 0.12, 'steel')
-    # fuel transfer canal (to containment) + cask pit + new fuel vault
-    box2(mb, px0 - 2.0 - 8.0, cy - 1.0, px0 - 2.0, cy + 1.0, Z + 12.0, Z + 14.5, 'concrete')
-    cyl(mb, px1 + 5.5, cy, Z + 13.9, 2.2, 0.8, 24, 'concrete')
-    cyl(mb, px1 + 5.5, cy, Z + 14.7, 2.0, 0.15, 24, 'steel_dark')
-    # overhead crane 125 t
-    crane_bridge(mb, x0 + 1.5, x1 - 1.5, y0 + 3.0, y1 - 3.0, Z + 24.0, hook=True)
-    # operating floor lighting & railings
-    rail_line(mb, [(px0 - 3.0, py0 - 3.2), (px1 + 3.0, py0 - 3.2), (px1 + 3.0, py1 + 3.2), (px0 - 3.0, py1 + 3.2)], Z + 14.0, closed=True)
-    ceiling_lights(mb, x0 + 1.5, y0 + 1.5, x1 - 1.5, y1 - 1.5, Z + 28.0, 6, 4, i=6000.0, r=2000.0, every=3)
-    light(cx, cy, Z + 16.0, 6000.0, 1800.0, (0.85, 0.95, 1.0))
-    light(cx, cy, Z + 6.0, 2500.0, 900.0)
-    # new-fuel storage racks on the operating floor
+            rx = px0 + 1.0 + i * 2.45
+            ry = py0 + 0.9 + j * 4.3
+            # Stainless rack frame + seismic baseplate
+            box(mb, rx + 1.0, ry + 1.9, Z + 5.65, 2.05, 3.85, 0.20, 'steel_dark')
+            box(mb, rx + 1.0, ry + 1.9, Z + 5.85, 1.96, 3.76, 4.15, 'steel')
+            # Grid of square fuel assembly top nozzles (metallic + subtle Cherenkov blue glow on freshly offloaded cells!)
+            for a in range(6):
+                for b in range(11):
+                    if rng.random() < 0.82:
+                        fx = rx + 0.20 + a * 0.31
+                        fy = ry + 0.22 + b * 0.32
+                        box(mb, fx, fy, Z + 10.0, 0.22, 0.22, 0.14, 'steel_galv')
+                        if rng.random() < 0.35:
+                            box(mb, fx, fy, Z + 10.14, 0.14, 0.14, 0.04, 'mcr_led_blue')
+
+    # ---- Detailed Fuel Handling Bridge Machine spanning the Spent Fuel Pool!
+    bx = cx - 0.5
+    # Elevated bridge rails along North & South pool curbs
+    for ry in (py0 - 1.15, py1 + 1.15):
+        box2(mb, px0 - 2.5, ry - 0.22, px1 + 8.5, ry + 0.22, Z + 14.0, Z + 14.35, 'steel_dark')
+        box2(mb, px0 - 2.5, ry - 0.07, px1 + 8.5, ry + 0.07, Z + 14.35, Z + 14.48, 'steel')
+    # Twin safety-yellow box-girder bridge deck + operator walkway + railings + control console + telescoping mast
+    for ox in (-0.85, 0.85):
+        box2(mb, bx + ox - 0.22, py0 - 1.35, bx + ox + 0.22, py1 + 1.35, Z + 15.2, Z + 16.0, 'paint_yellow')
+        for ry in (py0 - 1.15, py1 + 1.15):
+            box(mb, bx + ox, ry, Z + 14.48, 0.55, 0.55, 0.72, 'steel_dark')  # bogie wheel truck
+    box2(mb, bx - 0.65, py0 - 1.2, bx + 0.65, py1 + 1.2, Z + 15.95, Z + 16.05, 'metal_plate')  # grated walkway
+    rail_line(mb, [(bx - 0.9, py0 - 1.1), (bx - 0.9, py1 + 1.1)], Z + 16.0, mat='paint_yellow', h=1.05)
+    rail_line(mb, [(bx + 0.9, py0 - 1.1), (bx + 0.9, py1 + 1.1)], Z + 16.0, mat='paint_yellow', h=1.05)
+    # Trolley hoist carriage + operator control desk + vertical telescoping grapple mast into pool
+    box(mb, bx, cy + 0.5, Z + 16.05, 1.5, 2.2, 1.35, 'steel_paint_blue')
+    box(mb, bx - 0.4, cy - 1.4, Z + 16.05, 0.65, 1.10, 1.15, 'mcr_bench_dark')
+    box(mb, bx - 0.4, cy - 1.4, Z + 17.20, 0.55, 0.85, 0.35, 'mcr_crt_cyan')
+    cyl(mb, bx, cy + 0.5, Z + 10.6, 0.16, 8.8, 12, 'steel_galv', cap_top=True)
+    cyl(mb, bx, cy + 0.5, Z + 10.2, 0.24, 0.5, 12, 'paint_yellow', cap_top=True)
+
+    # ---- Dry Cask Loading Pit (East of SFP) + Heavy Spent Fuel Transfer Cask on Rail Dolly!
+    cx_pit = cx + 11.75
+    box2(mb, cx + 9.0, cy - 3.5, cx + 14.5, cy + 3.5, Z + 9.0, Z + 9.2, 'steel_galv')
+    box2(mb, cx + 9.0, cy - 3.5, cx + 14.5, cy - 3.3, Z + 9.0, Z + 14.2, 'concrete')
+    box2(mb, cx + 9.0, cy + 3.3, cx + 14.5, cy + 3.5, Z + 9.0, Z + 14.2, 'concrete')
+    box2(mb, cx + 14.3, cy - 3.5, cx + 14.5, cy + 3.5, Z + 9.0, Z + 14.2, 'concrete')
+    box2(mb, cx + 7.0, cy - 1.2, cx + 9.0, cy + 1.2, Z + 9.0, Z + 14.0, 'steel_galv')  # transfer slot gate
+    # Massive cylindrical stainless transfer cask sitting in loading pit
+    cyl(mb, cx_pit, cy, Z + 9.2, 1.35, 5.2, 24, 'steel', cap_top=True)
+    cyl(mb, cx_pit, cy, Z + 14.4, 1.48, 0.28, 24, 'steel_dark', cap_top=True)  # bolted cask lid
+    rail_line(mb, [(cx + 8.6, cy - 3.9), (cx + 14.9, cy - 3.9), (cx + 14.9, cy + 3.9), (cx + 8.6, cy + 3.9)], Z + 14.0, closed=True)
+
+    # Fuel Transfer Canal (west toward containment) + New Fuel Storage Vault + Radiation Monitors
+    box2(mb, px0 - 1.8 - 6.5, cy - 1.1, px0 - 1.8, cy + 1.1, Z + 12.2, Z + 14.35, 'concrete')
     for k in range(5):
-        box(mb, x1 - 5.5, y0 + 3.0 + k * 1.4, Z + 14.0, 3.5, 0.6, 1.5, 'steel_paint_green')
+        box(mb, x1 - 4.2, y0 + 2.8 + k * 1.45, Z + 14.0, 3.2, 0.65, 1.6, 'steel_paint_green')
+    sign(mb, "SPENT FUEL POOL — DEPTH 12m", cx, py1 + 2.2, Z + 16.5, 8.0, 0.55, -90.0, bg='paint_yellow', fg='paint_black', border='paint_black')
+
+    # Overhead 125-ton Fuel Cask Crane + Steel Roof Trusses + Climbable Crane Access Ladder!
+    crane_bridge(mb, x0 + 1.5, x1 - 1.5, y0 + 3.0, y1 - 3.0, Z + 24.5, hook=True)
+    for k in range(7):
+        tx = x0 + 4.0 + k * 6.3
+        box(mb, tx, cy, Z + H - 0.85, 0.30, sy - 2.0, 0.65, 'steel_dark')
+    register_ladder(mb, x1 - 1.2, y1 - 3.2, Z + 14.0, Z + 24.5, yaw_deg=0.0, cage=True)
+
+    # Pool perimeter guardrails & crisp balanced lighting (including subtle underwater Cherenkov blue glow!)
+    rail_line(mb, [(px0 - 2.4, py0 - 2.4), (px1 + 2.4, py0 - 2.4), (px1 + 2.4, py1 + 2.4), (px0 - 2.4, py1 + 2.4)], Z + 14.0, closed=True)
+    ceiling_lights(mb, x0 + 2.5, y0 + 2.5, x1 - 2.5, y1 - 2.5, Z + 28.8, 5, 3, i=2800.0, r=2000.0, every=2)
+    light(cx, cy, Z + 13.4, 1800.0, 1200.0, (0.35, 0.72, 1.0))   # authentic underwater Cherenkov blue glow!
+    light(cx, cy, Z + 6.5,  1400.0, 1000.0, (1.0, 0.96, 0.90))
     return (x0, y0, x1, y1)
 
 
@@ -165,172 +287,313 @@ def room_label(mb, title, x, y, z, facing_yaw, sub=None, w=3.6):
 
 
 def build_control(mb, cx, cy, rng):
-    """Control building with a full main control room on level 2 (SONGS-style shared Unit 2/3)."""
+    """Control building with wide-open west storefront double doors, clean switchback stairwell
+    straight up to Level 2 Main Control Room vestibule, reception desk & stainless elevator bank."""
     sx, sy = 56.0, 36.0
     z0 = Z
     x0, x1, y0, y1 = cx - sx / 2, cx + sx / 2, cy - sy / 2, cy + sy / 2
     H = 17.0
-    ops = [O('W', 0, 3.2, 3.2, glass='glass_blue', mull=3), O('S', -8, 2.4, 2.4), O('N', -8, 2.4, 2.4), O('E', 0, 3.0, 3.0)]
+    # IMPORTANT: West entrance ('W', 0, 3.6, 3.2) has NO blocking glass pane — completely open walkable doorway!
+    ops = [
+        O('W',  0.0, 3.6, 3.2),
+        O('W', -6.0, 3.2, 2.2, sill=0.9, glass='glass_blue', mull=2),
+        O('W',  6.0, 3.2, 2.2, sill=0.9, glass='glass_blue', mull=2),
+        O('S', -8.0, 3.2, 3.0),
+        O('N', -8.0, 3.2, 3.0),
+        O('E',  0.0, 3.2, 3.0),
+    ]
     for k in range(7):
-        ops.append(O('S', -22 + k * 7.5, 1.5, 1.2, sill=11.5, glass=True, mull=1))
-        ops.append(O('N', -22 + k * 7.5, 1.5, 1.2, sill=11.5, glass=True, mull=1))
-    holes = [(5.5, (-sx / 2 + 1.5 + 3.4, -1.2, -sx / 2 + 1.5 + 8.6, 1.2)), (11.0, (-sx / 2 + 1.5 + 3.4, -1.2, -sx / 2 + 1.5 + 8.6, 1.2))]
+        ops.append(O('S', -22 + k * 7.5, 1.8, 1.3, sill=11.5, glass=True, mull=1))
+        ops.append(O('N', -22 + k * 7.5, 1.8, 1.3, sill=11.5, glass=True, mull=1))
+
+    # Clean switchback stairwell shaft (x0 + 3.0 .. x0 + 11.2, y = cy - 2.35 .. cy + 2.35)
+    # Leaves a huge 4.8 m open landing at x0 + 11.2 .. x0 + 16.0 straight into Level 2 MCR double doors!
+    st_x0 = x0 + 3.0
+    st_len = 8.2
+    st_w = 1.95
+    st_hole = (st_x0 - cx - 0.10, -(st_w + 0.22), st_x0 + st_len - cx + 0.10, (st_w + 0.22))
+    holes = [(5.5, st_hole), (11.0, st_hole)]
+
     shell(mb, cx, cy, sx, sy, z0, H, 0.7, 'concrete', 0.0, ops=ops, floors=holes, parapet=1.0)
-    # exterior building ID + clear wayfinding to Level 2 Main Control Room
-    sign(mb, "CONTROL BUILDING", cx - sx / 2 - 0.05, cy, z0 + 4.6, 15.0, 1.15, 180.0, bg='steel_dark', fg='paint_white', border='paint_yellow')
-    sign(mb, "MAIN CONTROL ROOM  (LEVEL 2)", cx - sx / 2 - 0.05, cy, z0 + 3.3, 13.0, 0.72, 180.0, bg='paint_black', fg='paint_yellow')
-    sign(mb, "CONTROL BUILDING  —  MAIN CONTROL ROOM (LEVEL 2)", cx - 8.0, y0 - 0.06, z0 + 4.2, 18.0, 0.95, -90.0, bg='paint_black', fg='paint_yellow', border='paint_white')
-    xs = x0 + 1.5
+
+    # Architectural entrance canopies on West (Main), North, and South doors (West depth 1.8 m clears PA fence at x=-66!)
+    _entry_canopy(mb, x0,      cy, z0, 3.6, 1.8, 180.0, "CONTROL BUILDING — MAIN ENTRANCE")
+    _entry_canopy(mb, cx - 8., y0, z0, 3.6, 2.6, -90.0, "CONTROL BUILDING — MAIN CONTROL ROOM (L2)")
+    _entry_canopy(mb, cx - 8., y1, z0, 3.6, 2.6,  90.0, "CONTROL BUILDING — SOUTH ENTRY")
+
+    # Exterior building ID + clear wayfinding to Level 2 Main Control Room
+    sign(mb, "CONTROL BUILDING", x0 - 0.08, cy, z0 + 5.2, 15.0, 1.15, 180.0, bg='steel_dark', fg='paint_white', border='paint_yellow')
+    sign(mb, "MAIN CONTROL ROOM  (LEVEL 2)", x0 - 0.08, cy, z0 + 3.9, 13.0, 0.72, 180.0, bg='paint_black', fg='paint_yellow')
+    sign(mb, "CONTROL BUILDING  —  MAIN CONTROL ROOM (LEVEL 2)", cx - 8.0, y0 - 0.08, z0 + 4.8, 18.0, 0.95, -90.0, bg='paint_black', fg='paint_yellow', border='paint_white')
+
+    # Clean switchback stairwells (L0 -> L1 -> L2) with upper-floor guardrails around shaft
     for zr in (0.0, 5.5):
-        straight_stairs(mb, xs, cy, z0 + zr, z0 + zr + 5.5, 2.0, 0.0)
-    # lobby plaque + corridor stripe + clear stairwell wayfinding signs + reception desk & elevator doors
-    box2(mb, x0 + 0.8, cy - 3.6, x0 + 16.5, cy + 3.6, z0, z0 + 0.04, 'tile_floor')
-    box2(mb, x0 + 0.8, cy - 3.6, x0 + 16.5, cy + 3.6, z0 + 4.85, z0 + 4.98, 'mcr_ceil_tile', bottom=True)
-    for lx in (x0 + 3.5, x0 + 8.0, x0 + 12.5, x0 + 15.2):
+        hx0, hy0, hx1, hy1 = switchback_stairs(mb, st_x0, cy, z0 + zr, z0 + zr + 5.5, shaft_len=st_len, lane_w=st_w)
+        rail_line(mb, [(hx0, hy0), (hx1, hy0), (hx1, hy1), (hx0, hy1)], z0 + zr + 5.5, mat='paint_yellow', h=1.05)
+
+    # Level 0 Lobby architectural finishes (tile floor, acoustic ceiling WITH exact stairwell shaft cut-out!)
+    st_cut = (st_x0 - 0.12, cy - (st_w + 0.24), st_x0 + st_len + 0.12, cy + (st_w + 0.24))
+    box2(mb, x0 + 0.8, cy - 6.0, x0 + 16.5, cy + 6.0, z0, z0 + 0.04, 'tile_floor')
+    slab(mb, x0 + 0.8, cy - 6.0, x0 + 16.5, cy + 6.0, z0 + 4.98, 0.13, 'mcr_ceil_tile', hole=st_cut)
+    for lx in (x0 + 2.2, x0 + 12.6, x0 + 15.0):
         box(mb, lx, cy, z0 + 4.80, 1.5, 0.55, 0.04, 'mcr_bench_dark')
         box(mb, lx, cy, z0 + 4.78, 1.38, 0.44, 0.02, 'lamp')
-    light(x0 + 3.5, cy - 1.5, z0 + 4.2, 2400.0, 1100.0, (1.0, 0.97, 0.92))
-    light(x0 + 8.0, cy + 1.8, z0 + 4.2, 2400.0, 1100.0, (1.0, 0.97, 0.92))
-    light(x0 + 13.5, cy, z0 + 4.2, 2400.0, 1100.0, (1.0, 0.97, 0.92))
-    # Level 0 Lobby Security Check-in Counter & Plant Directory
-    box(mb, x0 + 5.0, cy + 2.5, z0 + 0.04, 3.6, 1.1, 0.96, 'mcr_bench_dark')
-    box(mb, x0 + 5.0, cy + 2.5, z0 + 1.00, 3.7, 1.2, 0.06, 'mcr_desk_walnut')
-    box(mb, x0 + 4.4, cy + 2.5, z0 + 1.06, 0.52, 0.05, 0.34, 'paint_black')
-    box(mb, x0 + 4.4, cy + 2.47, z0 + 1.06, 0.46, 0.015, 0.28, 'mcr_crt_cyan')
-    # Stainless Elevator Doors (Level 0, 1, 2) on North side of stairwell vestibule
+    light(x0 + 2.2,  cy,       z0 + 4.2, 1600.0, 1000.0, (1.0, 0.97, 0.92))
+    light(x0 + 13.5, cy - 1.5, z0 + 4.2, 1600.0, 1000.0, (1.0, 0.97, 0.92))
+    light(x0 + 13.5, cy + 1.5, z0 + 4.2, 1600.0, 1000.0, (1.0, 0.97, 0.92))
+
+    # Level 0 Lobby Security Check-in Counter positioned cleanly to the south side (y = cy + 4.8, zero obstruction!)
+    box(mb, x0 + 6.5, cy + 4.8, z0 + 0.04, 3.6, 1.1, 0.96, 'mcr_bench_dark')
+    box(mb, x0 + 6.5, cy + 4.8, z0 + 1.00, 3.7, 1.2, 0.06, 'mcr_desk_walnut')
+    box(mb, x0 + 5.9, cy + 4.8, z0 + 1.06, 0.52, 0.05, 0.34, 'paint_black')
+    box(mb, x0 + 5.9, cy + 4.77, z0 + 1.06, 0.46, 0.015, 0.28, 'mcr_crt_cyan')
+
+    # Stainless Elevator Doors (Level 0, 1, 2) on South side of stairwell vestibule (y = cy + 5.8)
     for lv_i, zr_e in enumerate((0.0, 5.5, 11.0)):
         ze = z0 + zr_e
-        box(mb, x0 + 13.0, cy + 3.55, ze + 0.04, 2.2, 0.16, 2.45, 'mcr_bench_dark')
-        box(mb, x0 + 12.48, cy + 3.52, ze + 0.04, 0.96, 0.08, 2.30, 'steel_galv')
-        box(mb, x0 + 13.52, cy + 3.52, ze + 0.04, 0.96, 0.08, 2.30, 'steel_galv')
-        box(mb, x0 + 13.0, cy + 3.50, ze + 2.55, 0.72, 0.06, 0.22, 'paint_black')
-        box(mb, x0 + 13.0, cy + 3.47, ze + 2.58, 0.18, 0.02, 0.12, 'mcr_led_green')
-        sign(mb, "LEVEL %d" % lv_i + (" — MAIN CONTROL ROOM" if lv_i == 2 else ""), x0 + 13.0, cy + 3.45, ze + 3.05, 4.2, 0.36, 90.0, bg='paint_black', fg='paint_yellow', border='paint_white')
-    # Fire extinguisher wall cabinets on each stairwell landing
-    for zr_e in (0.0, 5.5, 11.0):
-        box(mb, x0 + 1.0, cy - 2.8, z0 + zr_e + 1.15, 0.22, 0.42, 0.78, 'paint_red')
-    sign(mb, "STAIRS TO MAIN CONTROL ROOM (LEVEL 2) ->", x0 + 8.0, cy - 2.2, z0 + 2.6, 7.6, 0.52, -90.0, bg='paint_black', fg='paint_yellow', border='paint_white')
-    sign(mb, "L0: SWITCHGEAR & BATTERY  |  L1: RELAY  |  L2: MAIN CONTROL ROOM", x0 + 8.0, cy - 2.2, z0 + 2.02, 7.6, 0.34, -90.0, bg='paint_black', fg='paint_white')
-    sign(mb, "LEVEL 1  —  UPSTAIRS TO MAIN CONTROL ROOM ->", x0 + 12.0, cy - 2.2, z0 + 8.0, 7.6, 0.46, -90.0, bg='paint_black', fg='paint_yellow')
-    # level 0: lobby / switchgear / battery
-    fill_room(mb, 'elec', x0 + 1.0, y0 + 1.0, cx - 2.0, cy - 3.5, z0, 5.5, rng)
-    room_label(mb, "480V SWITCHGEAR", cx - 2.2, (y0 + 1.0 + cy - 3.5) / 2, z0 + 2.0, 0.0, "LEVEL 0")
-    fill_room(mb, 'battery', cx + 1.0, y0 + 1.0, x1 - 1.0, cy - 3.5, z0, 5.5, rng)
-    room_label(mb, "BATTERY ROOM", (cx + 1.0 + x1 - 1.0) / 2, cy - 3.6, z0 + 2.0, -90.0, "125 VDC")
-    fill_room(mb, 'elec', x0 + 17.0, cy + 3.0, x1 - 1.0, y1 - 1.0, z0, 5.5, rng)
-    room_label(mb, "4.16 kV SWITCHGEAR", (x0 + 17.0 + x1 - 1.0) / 2, cy + 2.9, z0 + 2.0, 90.0, "LEVEL 0")
-    # level 1: cable spreading + relay/computer rooms
-    fill_room(mb, 'elec', x0 + 17.0, y0 + 1.0, x1 - 1.0, cy - 3.0, z0 + 5.5, 5.5, rng)
-    room_label(mb, "RELAY / COMPUTER", (x0 + 17.0 + x1 - 1.0) / 2, cy - 3.1, z0 + 7.5, -90.0, "LEVEL 1")
-    fill_room(mb, 'elec', x0 + 17.0, cy + 3.0, x1 - 1.0, y1 - 1.0, z0 + 5.5, 5.5, rng)
-    room_label(mb, "CABLE SPREADING", (x0 + 17.0 + x1 - 1.0) / 2, cy + 2.9, z0 + 7.5, 90.0, "LEVEL 1")
+        box(mb, x0 + 13.4, cy + 5.8, ze + 0.04, 2.2, 0.16, 2.45, 'mcr_bench_dark')
+        box(mb, x0 + 12.88, cy + 5.76, ze + 0.04, 0.96, 0.08, 2.30, 'steel_galv')
+        box(mb, x0 + 13.92, cy + 5.76, ze + 0.04, 0.96, 0.08, 2.30, 'steel_galv')
+        box(mb, x0 + 13.4, cy + 5.74, ze + 2.55, 0.72, 0.06, 0.22, 'paint_black')
+        box(mb, x0 + 13.4, cy + 5.71, ze + 2.58, 0.18, 0.02, 0.12, 'mcr_led_green')
+        sign(mb, "LEVEL %d" % lv_i + (" — MAIN CONTROL ROOM" if lv_i == 2 else ""), x0 + 13.4, cy + 5.68, ze + 3.05, 4.4, 0.36, 90.0, bg='paint_black', fg='paint_yellow', border='paint_white')
+        fire_cabinet(mb, x0 + 0.85, cy - 3.2, ze + 1.05, yaw_deg=0.0)
+
+    sign(mb, "STAIRS TO MAIN CONTROL ROOM (LEVEL 2) ->", x0 + 7.2, cy - 4.2, z0 + 2.7, 7.6, 0.52, -90.0, bg='paint_black', fg='paint_yellow', border='paint_white')
+    sign(mb, "L0: SWITCHGEAR & BATTERY  |  L1: RELAY  |  L2: MAIN CONTROL ROOM", x0 + 7.2, cy - 4.2, z0 + 2.12, 7.6, 0.34, -90.0, bg='paint_black', fg='paint_white')
+    sign(mb, "LEVEL 1  —  UPSTAIRS TO MAIN CONTROL ROOM ->", x0 + 12.2, cy - 4.2, z0 + 8.1, 7.6, 0.46, -90.0, bg='paint_black', fg='paint_yellow')
+
+    # Level 0 & Level 1 equipment rooms (cleanly clear of lobby & north/south doors)
+    fill_room(mb, 'elec',    x0 + 1.0,  y0 + 1.0, cx - 12.0, cy - 6.2, z0, 5.5, rng)
+    room_label(mb, "480V SWITCHGEAR", (x0 + 1.0 + cx - 12.0) / 2, cy - 6.3, z0 + 2.0, -90.0, "LEVEL 0")
+    fill_room(mb, 'battery', cx + 1.0,  y0 + 1.0, x1 - 1.0,  cy - 4.5, z0, 5.5, rng)
+    room_label(mb, "BATTERY ROOM", (cx + 1.0 + x1 - 1.0) / 2, cy - 4.6, z0 + 2.0, -90.0, "125 VDC")
+    fill_room(mb, 'elec',    x0 + 17.5, cy + 4.5, x1 - 1.0,  y1 - 1.0, z0, 5.5, rng)
+    room_label(mb, "4.16 kV SWITCHGEAR", (x0 + 17.5 + x1 - 1.0) / 2, cy + 4.4, z0 + 2.0, 90.0, "LEVEL 0")
+
+    fill_room(mb, 'elec',    x0 + 17.5, y0 + 1.0, x1 - 1.0, cy - 3.5, z0 + 5.5, 5.5, rng)
+    room_label(mb, "RELAY / COMPUTER", (x0 + 17.5 + x1 - 1.0) / 2, cy - 3.6, z0 + 7.5, -90.0, "LEVEL 1")
+    fill_room(mb, 'elec',    x0 + 17.5, cy + 3.5, x1 - 1.0, y1 - 1.0, z0 + 5.5, 5.5, rng)
+    room_label(mb, "CABLE SPREADING", (x0 + 17.5 + x1 - 1.0) / 2, cy + 3.4, z0 + 7.5, 90.0, "LEVEL 1")
     for k in range(10):
         cable_tray(mb, x0 + 18.0 + k * 3.6, y0 + 1.0, x0 + 18.0 + k * 3.6, y1 - 1.0, z0 + 10.3, 0.6)
-    # level 2 (z0+11 .. z0+17): stairwell landing vestibule light; detailed Main Control Room interior is built by mcr.py into PlantMCR
+
+    # Level 2 stairwell vestibule (opens straight into PlantMCR double doors at x0 + 16.0 — exact stairwell shaft cut-out!)
     zc = z0 + 11.0
-    box2(mb, x0 + 1.0, cy - 3.5, x0 + 16.0, cy + 3.5, zc, zc + 0.04, 'tile_floor')
-    light(x0 + 10.5, cy, zc + 3.6, 1800.0, 1100.0, (1.0, 0.97, 0.92))
+    slab(mb, x0 + 0.8, cy - 6.0, x0 + 16.0, cy + 6.0, zc + 0.04, 0.04, 'tile_floor', hole=st_cut)
+    light(x0 + 13.5, cy, zc + 3.6, 1500.0, 1000.0, (1.0, 0.97, 0.92))
+    light(x0 + 13.5, cy, z0 + 5.5 + 3.6, 1400.0, 950.0, (1.0, 0.97, 0.92))
     return (x0, y0, x1, y1)
 
 
 def turbine_set(mb, x, cy, zc, rng, mirror=1):
-    """Turbine-generator at deck level. zc = machine centreline."""
+    """High-detail Tandem-Compound 1100 MWe Turbine-Generator set on operating deck (HP + 3 LP + Generator + Exciter)."""
     xs0 = x
-    # HP turbine
-    tube(mb, [(xs0, cy, zc), (xs0 + 8.0, cy, zc)], 1.45, 20, 'steel_insulation')
-    for i in range(5):
-        cyl(mb, xs0 + 0.5 + i * 1.8, cy, zc - 1.5, 1.65, 0.0, 6, 'steel') if False else None
-    xx = xs0 + 8.0 + 2.0
-    # 3 LP turbines: big cylindrical casings with lower exhaust hoods
+    # ---- High-Pressure (HP) Turbine Casing with bolted horizontal split flange & main steam stop/control valve chests
+    tube(mb, [(xs0, cy, zc), (xs0 + 8.4, cy, zc)], 1.55, 24, 'steel_paint_blue')
+    box(mb, xs0 + 4.2, cy, zc - 0.14, 8.6, 3.6, 0.28, 'steel_dark')  # bolted horizontal split flange
+    for sgn in (-1, 1):
+        # Twin steam throttle/governor valve chests flanking HP turbine
+        box(mb, xs0 + 3.5, cy + sgn * 3.2, zc - 1.5, 4.2, 1.35, 2.2, 'steel_insulation')
+        for k in range(4):
+            cyl(mb, xs0 + 2.0 + k * 1.0, cy + sgn * 3.2, zc + 0.7, 0.28, 0.65, 12, 'steel_dark', cap_top=True)
+            tube(mb, [(xs0 + 2.0 + k * 1.0, cy + sgn * 3.0, zc + 0.4), (xs0 + 2.0 + k * 1.0, cy + sgn * 1.4, zc + 1.1)], 0.24, 10, 'steel_insulation')
+    # Bearing pedestal between HP and LP1
+    box(mb, xs0 + 9.4, cy, zc - 1.5, 1.6, 2.1, 2.5, 'steel_dark')
+    tube(mb, [(xs0 + 8.4, cy, zc), (xs0 + 10.4, cy, zc)], 0.58, 16, 'steel')
+    xx = xs0 + 10.4
+
+    # ---- 3 Massive Double-Flow Low-Pressure (LP) Turbine Casings with ribbed exhaust hoods & bearing pedestals
     lp = []
     for i in range(3):
-        tube(mb, [(xx, cy, zc), (xx + 8.2, cy, zc)], 2.9, 28, 'steel_insulation')
-        box2(mb, xx - 0.2, cy - 3.6, xx + 8.4, cy + 3.6, zc - 3.6, zc - 1.0, 'steel_insulation')      # exhaust hood
-        lp.append(xx + 4.1)
-        # bearing pedestals & couplings
-        tube(mb, [(xx + 8.2, cy, zc), (xx + 10.5, cy, zc)], 0.55, 12, 'steel')
-        xx += 10.5
-    # generator — industrial grey steel body (not toy blue)
-    tube(mb, [(xx, cy, zc), (xx + 13.0, cy, zc)], 2.35, 28, 'steel')
-    for k in range(5):
-        tube(mb, [(xx + 1.2 + k * 2.6, cy, zc), (xx + 1.4 + k * 2.6, cy, zc)], 2.5, 24, 'steel_dark')
-    box(mb, xx + 6.5, cy, zc + 2.3, 11.0, 2.4, 0.8, 'steel_dark')   # terminal box
-    # exciter
-    tube(mb, [(xx + 13.0, cy, zc), (xx + 17.0, cy, zc)], 1.3, 18, 'steel_dark')
-    return lp, xx + 17.0
+        tube(mb, [(xx, cy, zc), (xx + 8.4, cy, zc)], 2.95, 28, 'steel_paint_blue')
+        box(mb, xx + 4.2, cy, zc - 0.18, 8.8, 6.4, 0.34, 'steel_dark')  # bolted LP split flange
+        for r_k in range(5):
+            cyl(mb, xx + 0.8 + r_k * 1.7, cy, zc - 3.6, 0.14, 0.14, 8, 'steel_dark') if False else None
+            box(mb, xx + 0.8 + r_k * 1.7, cy, zc - 3.6, 0.28, 7.6, 3.6, 'steel_dark')  # vertical exhaust hood stiffener ribs
+        box2(mb, xx - 0.1, cy - 3.65, xx + 8.5, cy + 3.65, zc - 3.6, zc - 0.2, 'steel_paint_blue')
+        # Top rupture-disc blowout diaphragms on LP hood
+        for sgn in (-1, 1):
+            cyl(mb, xx + 4.2, cy + sgn * 1.4, zc + 2.75, 0.52, 0.35, 14, 'steel', cap_top=True)
+        lp.append(xx + 4.2)
+        # Coupling & bearing pedestal
+        box(mb, xx + 9.5, cy, zc - 1.5, 1.5, 2.2, 2.5, 'steel_dark')
+        tube(mb, [(xx + 8.4, cy, zc), (xx + 10.6, cy, zc)], 0.62, 16, 'steel')
+        xx += 10.6
+
+    # ---- Hydrogen-Cooled Main Generator (1150 MVA) + Cooler Bays + Terminal Box + Brushless Exciter
+    tube(mb, [(xx, cy, zc), (xx + 13.6, cy, zc)], 2.48, 32, 'steel_paint_blue')
+    # Heavy stator clamping rings & side H2 cooler housings
+    for k in range(6):
+        tube(mb, [(xx + 1.0 + k * 2.3, cy, zc), (xx + 1.35 + k * 2.3, cy, zc)], 2.66, 28, 'steel_dark')
+    for sgn in (-1, 1):
+        box(mb, xx + 6.8, cy + sgn * 2.45, zc - 1.2, 10.4, 0.85, 2.8, 'steel')
+    box(mb, xx + 6.8, cy, zc + 2.4, 10.8, 2.6, 0.95, 'steel_dark')  # upper bus/cooler enclosure
+    # Brushless Exciter + acoustic hood
+    box(mb, xx + 15.6, cy, zc - 1.35, 4.2, 2.8, 2.9, 'steel')
+    tube(mb, [(xx + 13.6, cy, zc), (xx + 17.8, cy, zc)], 1.25, 20, 'steel_dark')
+    return lp, xx + 17.8
 
 
 def build_turbine(mb, cx, cy, rng, mirror=1, steam=True):
-    """Turbine hall 120 x 44, deck at +13, machine on table, condensers below."""
+    """Turbine Hall (122 x 44 m): REAL double-sided structural pitched roof + deep Warren trusses + skylights,
+    operating deck at +13 m, realistic HP/LP turbine-generator train, condensers, MSRs, bridge crane & switchback stairs."""
     sx, sy = 122.0, 44.0
     x0, x1, y0, y1 = cx - sx / 2, cx + sx / 2, cy - sy / 2, cy + sy / 2
     H = 30.0
-    ops = [O('E', 0, 9.0, 8.5), O('W', 0, 4.0, 4.0), O('S', -50, 3.0, 3.2), O('N', -50, 3.0, 3.2), O('S', 30, 3.0, 3.2), O('N', 30, 3.0, 3.2)]
+    ops = [
+        O('E',   0, 9.0, 8.5),
+        O('W',   0, 4.0, 4.0),
+        O('S', -50, 3.4, 3.4),
+        O('N', -50, 3.4, 3.4),
+        O('S',  30, 3.4, 3.4),
+        O('N',  30, 3.4, 3.4),
+    ]
     for k in range(11):
-        ops.append(O('S', -50 + k * 10, 4.0, 1.6, sill=22.0, glass=True, mull=3))
-        ops.append(O('N', -50 + k * 10, 4.0, 1.6, sill=22.0, glass=True, mull=3))
-    shell(mb, cx, cy, sx, sy, Z, H, 0.5, 'concrete', 0.0, ops=ops, roof=False, floor_mat='concrete_worn', split=(12.0, 'corrugated'))
-    # roof: barrel vault + skylights
-    barrel(mb, cx, cy, Z + H, sx, sy, 7.0, 'corrugated', seg=12, end_mat='corrugated')
-    # trusses
+        ops.append(O('S', -50 + k * 10, 4.4, 1.8, sill=22.5, glass=True, mull=3))
+        ops.append(O('N', -50 + k * 10, 4.4, 1.8, sill=22.5, glass=True, mull=3))
+
+    shell(mb, cx, cy, sx, sy, Z, H, 0.55, 'concrete', 0.0, ops=ops, roof=False, floor_mat='concrete_worn', split=(12.0, 'corrugated'))
+
+    # ---- REAL DOUBLE-SIDED STRUCTURAL PITCHED INDUSTRIAL ROOF (solid from BOTH inside and outside!)
+    rise = 5.2
+    half_y = sy * 0.5 + 0.9   # overhanging eaves!
+    slope_len = math.hypot(half_y, rise)
+    roof_thick = 0.42
+    # Sloped solid roof deck panels on South (-Y) and North (+Y) sides (each is a solid 6-face prism!)
+    for sg in (-1.0, 1.0):
+        # Build exact closed solid pitched slab along X
+        ya_in,  za_in  = cy,                   Z + H + rise
+        ya_out, za_out = cy + sg * half_y,     Z + H - 0.15
+        # Top surface (exterior standing-seam corrugated metal) & bottom surface (interior light acoustic deck)
+        p_t0 = (x0 - 0.7, ya_in,  za_in  + roof_thick)
+        p_t1 = (x1 + 0.7, ya_in,  za_in  + roof_thick)
+        p_t2 = (x1 + 0.7, ya_out, za_out + roof_thick)
+        p_t3 = (x0 - 0.7, ya_out, za_out + roof_thick)
+        p_b0 = (x0 - 0.7, ya_in,  za_in)
+        p_b1 = (x1 + 0.7, ya_in,  za_in)
+        p_b2 = (x1 + 0.7, ya_out, za_out)
+        p_b3 = (x0 - 0.7, ya_out, za_out)
+        if sg > 0:
+            mb.face([p_t0, p_t1, p_t2, p_t3], 'corrugated')
+            mb.face([p_b3, p_b2, p_b1, p_b0], 'plaster_grey')
+            mb.face([p_b3, p_t3, p_t2, p_b2], 'steel_dark')  # fascia eave
+            mb.face([p_b0, p_b3, p_t3, p_t0], 'steel_dark')  # west rake edge
+            mb.face([p_b1, p_t1, p_t2, p_b2], 'steel_dark')  # east rake edge
+        else:
+            mb.face([p_t3, p_t2, p_t1, p_t0], 'corrugated')
+            mb.face([p_b0, p_b1, p_b2, p_b3], 'plaster_grey')
+            mb.face([p_b2, p_t2, p_t3, p_b3], 'steel_dark')
+            mb.face([p_b3, p_b0, p_t0, p_t3], 'steel_dark')
+            mb.face([p_b2, p_t2, p_t1, p_b1], 'steel_dark')
+
+    # Solid double-sided gable end-wall triangles at West (x0) and East (x1) walls (no gaps under roof!)
+    for (gx, out_sgn) in ((x0 + 0.25, -1.0), (x1 - 0.25, 1.0)):
+        t_ext = [(gx + out_sgn * 0.26, y0, Z + H), (gx + out_sgn * 0.26, y1, Z + H), (gx + out_sgn * 0.26, cy, Z + H + rise)]
+        t_int = [(gx - out_sgn * 0.26, y1, Z + H), (gx - out_sgn * 0.26, y0, Z + H), (gx - out_sgn * 0.26, cy, Z + H + rise)]
+        if out_sgn > 0:
+            mb.face(t_ext, 'corrugated')
+            mb.face(t_int, 'plaster_grey')
+        else:
+            mb.face(t_ext[::-1], 'corrugated')
+            mb.face(t_int[::-1], 'plaster_grey')
+
+    # Ridge ventilation monitor + rooftop turbine hall exhaust fans (real nuclear turbine building silhouette!)
+    box(mb, cx, cy, Z + H + rise + 0.35, sx - 6.0, 3.6, 1.35, 'steel_dark')
+    box(mb, cx, cy, Z + H + rise + 1.70, sx - 5.2, 4.4, 0.24, 'corrugated')
+    for k in range(8):
+        fx = x0 + 12.0 + k * 14.0
+        cyl(mb, fx, cy - 8.5, Z + H + rise * 0.58, 1.1, 1.6, 12, 'steel_galv', cap_top=True)
+        cyl(mb, fx, cy + 8.5, Z + H + rise * 0.58, 1.1, 1.6, 12, 'steel_galv', cap_top=True)
+
+    # 13 Deep Structural Steel Warren Roof Trusses + Longitudinal Steel Purlins + Crane Runway Girders!
     for k in range(13):
-        xx = x0 + 3.0 + k * 9.5
-        pts = []
-        for i in range(13):
-            t = i / 12
-            pts.append((xx, y0 + sy * t, Z + H + 7.0 * math.sin(math.pi * t) - 0.25))
-        tube(mb, pts, 0.18, 6, 'steel_dark', caps=False)
-        for i in range(0, 12, 2):
-            strut(mb, (xx, y0 + sy * i / 12, Z + H - 0.3), (xx, y0 + sy * (i + 1) / 12, Z + H + 7.0 * math.sin(math.pi * (i + 1) / 12) - 0.25), 0.1, 'steel_dark')
-    # columns & wall pilasters (exterior)
-    for k in range(13):
-        xx = x0 + 3.0 + k * 9.5
-        box(mb, xx, y0 - 0.3, Z, 1.2, 0.8, 22.0, 'concrete')
-        box(mb, xx, y1 + 0.3, Z, 1.2, 0.8, 22.0, 'concrete')
-    # deck level 13 with hole for machine table
+        xx = x0 + 3.5 + k * 9.5
+        # Bottom tie chord at Z + H - 0.8 + pitched top chords + Warren web diagonals
+        box(mb, xx, cy, Z + H - 0.9, 0.28, sy - 1.2, 0.34, 'steel_dark')
+        for sg in (-1.0, 1.0):
+            strut(mb, (xx, cy, Z + H + rise - 0.15), (xx, cy + sg * (sy * 0.5 - 0.6), Z + H - 0.05), 0.18, 'steel_dark')
+            for j in range(1, 5):
+                f = j / 5.0
+                yy = cy + sg * (sy * 0.5 - 0.6) * f
+                zt = Z + H + rise * (1.0 - f) - 0.15
+                strut(mb, (xx, yy, Z + H - 0.75), (xx, yy, zt), 0.11, 'steel_dark')
+                y_prev = cy + sg * (sy * 0.5 - 0.6) * ((j - 1) / 5.0)
+                strut(mb, (xx, y_prev, Z + H - 0.75), (xx, yy, zt), 0.09, 'steel_dark')
+        # Exterior & interior heavy concrete structural wall pilasters
+        box(mb, xx, y0 - 0.3, Z, 1.2, 0.8, 29.0, 'concrete')
+        box(mb, xx, y1 + 0.3, Z, 1.2, 0.8, 29.0, 'concrete')
+        box(mb, xx, y0 + 0.9, Z, 0.85, 0.85, 25.0, 'steel_dark')
+        box(mb, xx, y1 - 0.9, Z, 0.85, 0.85, 25.0, 'steel_dark')
+    # Longitudinal crane runway girders along both long walls at Z + 24.5
+    box(mb, cx, y0 + 1.35, Z + 24.2, sx - 2.0, 0.75, 1.15, 'steel_dark')
+    box(mb, cx, y1 - 1.35, Z + 24.2, sx - 2.0, 0.75, 1.15, 'steel_dark')
+    # Longitudinal roof purlins
+    for sg in (-1.0, 1.0):
+        for f in (0.25, 0.50, 0.75):
+            py = cy + sg * (sy * 0.5 - 0.6) * f
+            pz = Z + H + rise * (1.0 - f) - 0.10
+            box(mb, cx, py, pz, sx - 1.2, 0.18, 0.24, 'steel_galv')
+
+    # ---- Operating Deck (+13 m) with machine pit + two clean switchback stairwell openings!
     dz = 13.0
     zc = Z + dz + 2.0
-    hole = (-sx / 2 + 12.0, -6.0, sx / 2 - 8.0, 6.0)
-    # ground slab is in shell; deck slab built here with hole
+    hole = (-sx / 2 + 12.0, -6.2, sx / 2 - 8.0, 6.2)
+    st1_x0, st1_cy = x0 + 2.5, y0 + 4.4
+    st2_x0, st2_cy = x1 - 12.5, y1 - 4.4
+    st_len, st_w = 9.4, 1.9
     slab(mb, x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5, Z + dz, 0.6, 'concrete_worn',
          hole=[(cx + hole[0], cy + hole[1], cx + hole[2], cy + hole[3]),
-               (x0 + 3.0 + 3.4, y0 + 2.0, x0 + 3.0 + 20.2, y0 + 4.0),
-               (x1 - 25.0 - 20.2, y1 - 4.0, x1 - 25.0 - 3.4, y1 - 2.0)])
-    # machine table: columns + top slab
+               (st1_x0 - 0.1, st1_cy - (st_w + 0.22), st1_x0 + st_len + 0.1, st1_cy + (st_w + 0.22)),
+               (st2_x0 - 0.1, st2_cy - (st_w + 0.22), st2_x0 + st_len + 0.1, st2_cy + (st_w + 0.22))])
+
+    # Crisp safety-yellow pedestrian walkway borders around operating deck
+    for yy_s in (y0 + 2.6, y1 - 2.6):
+        box(mb, cx, yy_s, Z + dz + 0.015, sx - 6.0, 0.14, 0.008, 'paint_yellow')
+
+    # Reinforced concrete turbine-generator pedestal table & massive columns
     mx0, mx1 = cx + hole[0] + 1.0, cx + hole[2] - 1.0
-    box2(mb, mx0, cy - 5.0, mx1, cy + 5.0, Z + dz - 1.0, Z + dz + 1.2, 'concrete')
+    box2(mb, mx0, cy - 5.2, mx1, cy + 5.2, Z + dz - 1.1, Z + dz + 1.2, 'concrete')
     ncol = int((mx1 - mx0) / 7.5) + 1
     for i in range(ncol + 1):
         xx = mx0 + 0.8 + i * (mx1 - mx0 - 1.6) / ncol
-        for yy in (cy - 4.0, cy + 4.0):
-            box(mb, xx, yy, Z, 1.5, 1.5, dz - 1.0, 'concrete')
-    # machine
-    tx = mx0 + 3.0
-    lp, xend = turbine_set(mb, tx, cy, zc + 0.5, rng, mirror)
-    # condensers under LP turbines
+        for yy in (cy - 4.1, cy + 4.1):
+            box(mb, xx, yy, Z, 1.6, 1.6, dz - 1.1, 'concrete')
+
+    # ---- High-detail Tandem-Compound Turbine-Generator Train
+    tx = mx0 + 2.5
+    lp, xend = turbine_set(mb, tx, cy, zc + 0.6, rng, mirror)
+
+    # ---- Ground Floor: Twin Surface Condensers + Circulating Water Pipes + Feedwater & Condensate Pumps
     for lx in lp:
-        box2(mb, lx - 6.0, cy - 5.2, lx + 6.0, cy + 5.2, Z + 1.0, Z + 8.0, 'steel')
-        for k in range(8):
-            tube(mb, [(lx - 6.0, cy - 4.2 + k * 1.2, Z + 3.0), (lx - 8.0, cy - 4.2 + k * 1.2, Z + 3.0)], 0.9, 12, 'steel_dark') if False else None
-        # CW pipes (big) — shop steel, not toy paint
-        tube(mb, [(lx - 5.0, cy - 5.2, Z + 2.5), (lx - 5.0, cy - 12.0, Z + 2.5), (lx - 5.0, cy - 17.0, Z + 1.8)], 1.1, 16, 'steel_dark')
-        tube(mb, [(lx + 5.0, cy + 5.2, Z + 2.5), (lx + 5.0, cy + 12.0, Z + 2.5), (lx + 5.0, cy + 17.0, Z + 1.8)], 1.1, 16, 'steel_dark')
-        # water boxes
-        box2(mb, lx - 6.5, cy - 5.2, lx - 6.0, cy + 5.2, Z + 1.0, Z + 8.0, 'steel_dark')
-        box2(mb, lx + 6.0, cy - 5.2, lx + 6.5, cy + 5.2, Z + 1.0, Z + 8.0, 'steel_dark')
-    # moisture separator reheaters (2 horizontal on deck, both sides)
-    for sy_ in (-9.5, 9.5):
-        tube(mb, [(mx0 + 14.0, cy + sy_, zc + 0.5), (mx0 + 44.0, cy + sy_, zc + 0.5)], 2.1, 22, 'steel_insulation')
-        for k in range(4):
-            box(mb, mx0 + 17.0 + k * 8.5, cy + sy_, Z + dz, 1.4, 3.4, 2.5, 'steel_dark')
+        box2(mb, lx - 5.6, cy - 5.2, lx + 5.6, cy + 5.2, Z + 1.0, Z + 8.4, 'steel')
+        # Ribbed condenser shell & bolted waterboxes
+        box2(mb, lx - 6.2, cy - 5.2, lx - 5.6, cy + 5.2, Z + 1.0, Z + 8.4, 'steel_dark')
+        box2(mb, lx + 5.6, cy - 5.2, lx + 6.2, cy + 5.2, Z + 1.0, Z + 8.4, 'steel_dark')
+        tube(mb, [(lx - 4.8, cy - 5.2, Z + 2.6), (lx - 4.8, cy - 12.0, Z + 2.6), (lx - 4.8, cy - 17.5, Z + 1.8)], 1.15, 16, 'steel_dark')
+        tube(mb, [(lx + 4.8, cy + 5.2, Z + 2.6), (lx + 4.8, cy + 12.0, Z + 2.6), (lx + 4.8, cy + 17.5, Z + 1.8)], 1.15, 16, 'steel_dark')
+
+    # ---- Moisture Separator Reheaters (MSRs) + Crossover Steam Pipes + Inspection Catwalks + Climbable Ladders!
+    for sy_ in (-10.2, 10.2):
+        tube(mb, [(mx0 + 13.0, cy + sy_, zc + 0.6), (mx0 + 45.0, cy + sy_, zc + 0.6)], 2.15, 24, 'steel_insulation')
+        for k in range(5):
+            box(mb, mx0 + 15.5 + k * 7.0, cy + sy_, Z + dz, 1.4, 3.6, 2.5, 'steel_dark')
+            cyl(mb, mx0 + 16.5 + k * 6.5, cy + sy_, zc + 2.75, 0.22, 0.75, 10, 'steel', cap_top=True)  # safety relief valves
         for lx in lp:
-            tube(mb, [(lx, cy + sy_ * 0.95, zc + 2.4), (lx, cy + 2.0 * (1 if sy_ > 0 else -1), zc + 3.2), (lx, cy + 1.5 * (1 if sy_ > 0 else -1), zc + 1.5)], 0.7, 12, 'steel_insulation')
-    # feedwater heaters, deaerator + storage tank on the south deck
+            tube(mb, [(lx, cy + sy_ * 0.92, zc + 2.5), (lx, cy + 2.2 * (1 if sy_ > 0 else -1), zc + 3.6), (lx, cy + 1.6 * (1 if sy_ > 0 else -1), zc + 1.8)], 0.72, 14, 'steel_insulation')
+    register_ladder(mb, mx0 + 14.0, cy - 12.6, Z + dz, zc + 2.4, yaw_deg=90.0)
+    register_ladder(mb, mx0 + 14.0, cy + 12.6, Z + dz, zc + 2.4, yaw_deg=-90.0)
+
+    # Feedwater Heaters + Deaerator + Turbine Local Control Console on Deck
     for k in range(4):
-        tank_h(mb, x1 - 18.0 - k * 9.0, y0 + 7.0, Z + dz, 1.1, 8.0, 0.0, 'steel')
-        tank_h(mb, x1 - 18.0 - k * 9.0, y1 - 7.0, Z + dz, 1.1, 8.0, 0.0, 'steel')
-    tank_h(mb, mx0 + 8.0, y0 + 5.0, Z + dz + 0.2, 1.8, 18.0, 0.0, 'steel')
-    # feed pumps (turbine driven x2) + condensate pumps on ground
+        tank_h(mb, x1 - 18.0 - k * 9.0, y0 + 7.2, Z + dz, 1.15, 8.0, 0.0, 'steel')
+        tank_h(mb, x1 - 18.0 - k * 9.0, y1 - 7.2, Z + dz, 1.15, 8.0, 0.0, 'steel')
+    tank_h(mb, mx0 + 8.0, y0 + 5.2, Z + dz + 0.2, 1.85, 18.0, 0.0, 'steel')
+    # Turbine Local Control Panel
+    box(mb, x0 + 18.0, cy - 16.5, Z + dz, 4.2, 1.1, 2.1, 'mcr_panel_sage')
+    box(mb, x0 + 18.0, cy - 15.9, Z + dz + 1.1, 3.6, 0.05, 0.7, 'mcr_crt_cyan')
+
+    # Ground-floor Main Feedwater Pumps + Vertical Condensate Pumps
     for k in range(2):
         yy = cy + (-1 if k == 0 else 1) * 14.0
         tube(mb, [(x0 + 22.0, yy, Z + 1.3), (x0 + 28.0, yy, Z + 1.3)], 1.1, 16, 'steel_insulation')
@@ -338,22 +601,24 @@ def build_turbine(mb, cx, cy, rng, mirror=1, steam=True):
     for k in range(3):
         cyl(mb, x1 - 12.0, cy + (k - 1) * 6.0, Z, 0.9, 5.0, 12, 'steel')
         cyl(mb, x1 - 12.0, cy + (k - 1) * 6.0, Z + 5.0, 0.5, 1.0, 10, 'steel_dark')
-    # main steam piping from west wall to HP turbine (4 lines @ deck) + valves
-    for k in range(4 if steam else 0):
-        yy = cy + (k - 1.5) * 1.4
-        tube(mb, catmull([(x0 - 1.0, yy, Z + 16.0), (x0 + 6.0, yy, Z + 16.2), (x0 + 12.0, yy * 0.6 + cy * 0.4, zc + 2.2), (tx + 4.0, cy + (yy - cy) * 0.15, zc + 1.8)], 3), 0.42, 12, 'steel_insulation')
-        box(mb, x0 + 7.0, yy, Z + 14.0, 1.5, 1.2, 2.6, 'steel_dark')
-    # stairs ground->deck (two cores) and handrails around the deck hole
-    straight_stairs(mb, x0 + 3.0, y0 + 3.0, Z, Z + dz, 2.0, 0.0)
-    straight_stairs(mb, x1 - 25.0, y1 - 3.0, Z, Z + dz, 2.0, math.pi)
+
+    # Clean switchback stairwells (Ground -> Z+6.5 -> Deck Z+13) at BOTH ends + guardrails!
+    for (sx_s, sy_s) in ((st1_x0, st1_cy), (st2_x0, st2_cy)):
+        hx0, hy0, hx1, hy1 = switchback_stairs(mb, sx_s, sy_s, Z, Z + 6.5, shaft_len=st_len, lane_w=st_w)
+        switchback_stairs(mb, sx_s, sy_s, Z + 6.5, Z + dz, shaft_len=st_len, lane_w=st_w)
+        rail_line(mb, [(hx0, hy0), (hx1, hy0), (hx1, hy1), (hx0, hy1)], Z + dz, mat='paint_yellow', h=1.05)
+
+    # Handrails around turbine pit
     hx0, hx1, hy0, hy1 = cx + hole[0], cx + hole[2], cy + hole[1], cy + hole[3]
     rail_line(mb, [(hx0, hy0), (hx1, hy0), (hx1, hy1), (hx0, hy1)], Z + dz, closed=True)
-    # bridge crane (250t) at +26 — muted industrial yellow, not toy
-    crane_bridge(mb, x0 + 1.5, x1 - 1.5, y0 + 2.0, y1 - 2.0, Z + 25.0, span_mat='steel_galv')
-    # lighting
-    ceiling_lights(mb, x0 + 4.0, y0 + 4.0, x1 - 4.0, y1 - 4.0, Z + dz + 11.0, 12, 4, strip=False, i=9000.0, r=2400.0, every=2)
-    ceiling_lights(mb, x0 + 4.0, y0 + 4.0, x1 - 4.0, y1 - 4.0, Z + 11.5, 10, 4, strip=True, i=2500.0, r=1100.0, every=3)
-    # ground floor stuff: catwalks, pipe runs, cable trays
+
+    # 250-ton Safety-Yellow Overhead Bridge Crane (matches Images #9 & #11!) + Climbable Access Ladder
+    crane_bridge(mb, x0 + 2.0, x1 - 2.0, y0 + 2.0, y1 - 2.0, Z + 25.0, span_mat='paint_yellow')
+    register_ladder(mb, x0 + 3.0, y0 + 2.1, Z + dz, Z + 25.0, yaw_deg=-90.0, cage=True)
+
+    # Balanced high-bay industrial lighting (clean, bright, zero white blowout!)
+    ceiling_lights(mb, x0 + 6.0, y0 + 5.0, x1 - 6.0, y1 - 5.0, Z + H - 1.2, 10, 3, strip=False, i=4200.0, r=2600.0, every=3)
+    ceiling_lights(mb, x0 + 6.0, y0 + 5.0, x1 - 6.0, y1 - 5.0, Z + 11.8, 8, 3, strip=True, i=1500.0, r=1200.0, every=3)
     pipe_rack_run(mb, x0 + 2.0, y0 + 2.0, x1 - 2.0, y0 + 2.0, Z + 6.0, 3, 0.8, 0.28)
     pipe_rack_run(mb, x0 + 2.0, y1 - 2.0, x1 - 2.0, y1 - 2.0, Z + 6.0, 3, 0.8, 0.28)
     return (x0, y0, x1, y1)
@@ -372,40 +637,34 @@ def build_diesel(mb, cx, cy, rng):
         tube(mb, [(xx + 1.0, cy, Z + 2.0), (xx + 3.4, cy, Z + 2.0)], 1.35, 20, 'steel_dark')
         for q in range(4):
             tube(mb, [(xx - 2.0 + q * 0.7, cy + 1.0, Z + 3.4), (xx - 2.0 + q * 0.7, cy + 1.0, Z + 5.0), (xx - 2.0 + q * 0.7, cy + 4.0, Z + 5.0)], 0.12, 6, 'steel')
-        tube(mb, [(xx + 0.5, cy - 1.2, Z + 3.0), (xx + 0.5, cy - 4.5, Z + 3.0), (xx + 0.5, cy - 4.5, Z + H + 4.5)], 0.45, 12, 'steel_dark')   # exhaust stack through roof
-    # day tanks, air start, switchgear
+        tube(mb, [(xx + 0.5, cy - 1.2, Z + 3.0), (xx + 0.5, cy - 4.5, Z + 3.0), (xx + 0.5, cy - 4.5, Z + H + 4.5)], 0.45, 12, 'steel_dark')
     tank_v(mb, cx + 10.5, cy + 3.5, Z, 0.8, 2.5, 'steel', base=False, ladder=False)
     cabinet_row(mb, cx + 9.0, cy - 5.5, Z, 4, 0.0, 0.9, 0.8, 2.2)
-    ceiling_lights(mb, cx - 13.0, cy - 5.0, cx + 13.0, cy + 5.0, Z + H - 0.1, 5, 2, i=2500.0, r=1000.0, every=2)
+    fire_cabinet(mb, cx - 14.3, cy - 4.0, Z + 1.05, yaw_deg=0.0)
+    ceiling_lights(mb, cx - 13.0, cy - 5.0, cx + 13.0, cy + 5.0, Z + H - 0.1, 4, 2, i=1600.0, r=1000.0, every=2)
 
 
 def build_intake(mb, cx_pump=252.0, cy_c=116.0, dx=0.0):
-    """Circulating-water intake pump house over the forebay basin (walkable top deck + screens).  dx shifts it in x."""
+    """Circulating-water intake pump house over the forebay basin (walkable top deck + screens)."""
     px0, px1, py0, py1 = 226.0 + dx, 262.0 + dx, cy_c - 18.0, cy_c + 18.0
-    # basin walls (concrete) on both sides of the channel, from sea floor to deck
     for (yw0, yw1) in ((cy_c - 16.5, cy_c - 16.0), (cy_c + 16.0, cy_c + 16.5)):
-        box2(mb, px0 - 6.0, yw0, px1 + 22.0, yw1 + 0.0, -5.0, Z + 1.0, 'concrete')
-    # pump house deck bridging the channel
-    slab(mb, px0, cy_c - 18.0, px1, cy_c + 18.0, Z + 0.0 + 0.2, 0.8, 'concrete_worn')
+        box2(mb, px0 - 6.0, yw0, px1 + 22.0, yw1, -5.0, Z + 1.0, 'concrete')
+    slab(mb, px0, cy_c - 18.0, px1, cy_c + 18.0, Z + 0.2, 0.8, 'concrete_worn')
     shell(mb, (px0 + px1) / 2, cy_c, px1 - px0, 20.0, Z + 0.2, 9.0, 0.5, 'concrete', 0.0,
           ops=[O('S', 0, 5.0, 5.0), O('N', 0, 5.0, 5.0), O('W', 0, 4.0, 4.0)], floor_mat='concrete_worn', parapet=0.6)
-    # intake trash racks & traveling screens (vertical bar screens)
     for k in range(10):
         box(mb, px1 + 0.2, cy_c - 14.0 + k * 3.1, -4.5, 0.25, 2.9, 10.0, 'steel_dark')
         for b in range(8):
             box(mb, px1 + 0.45, cy_c - 14.0 + k * 3.1 + b * 0.36, -4.5, 0.04, 0.04, 9.5, 'steel')
-    # pump motors (vertical) inside house
     for k in range(4):
         xx = px0 + 5.0 + k * 7.5
         cyl(mb, xx, cy_c, Z + 0.2, 1.1, 3.4, 16, 'steel', cap_top=True)
         cyl(mb, xx, cy_c, Z + 3.6, 0.7, 1.4, 12, 'steel_dark', cap_top=True)
         cyl(mb, xx, cy_c, Z + 2.0, 1.5, 0.3, 16, 'steel_dark')
-        tube(mb, [(xx, cy_c, Z + 0.2), (xx, cy_c - 7.0, Z + 0.2), (xx, cy_c - 7.0, Z - 4.0)], 0.7, 12, 'steel_dark') if False else None
-    # gantry crane over screens + railings
     rail_line(mb, [(px1 + 0.5, cy_c - 17.5), (px1 + 0.5, cy_c + 17.5)], Z + 0.2)
-    ceiling_lights(mb, px0 + 1, cy_c - 8.0, px1 - 1, cy_c + 8.0, Z + 8.9, 4, 2, i=2500.0, r=1000.0, every=3)
+    ceiling_lights(mb, px0 + 1, cy_c - 8.0, px1 - 1, cy_c + 8.0, Z + 8.9, 4, 2, i=1600.0, r=1000.0, every=3)
     for k in range(3):
-        light(px1 + 1.0, cy_c - 10.0 + k * 10.0, Z + 6.0, 4000.0, 1500.0, (1.0, 0.9, 0.7))
+        light(px1 + 1.0, cy_c - 10.0 + k * 10.0, Z + 6.0, 3200.0, 1600.0, (1.0, 0.88, 0.65), night=True)
 
 
 def build_stack(mb, x, y, h=100.0):
@@ -415,10 +674,7 @@ def build_stack(mb, x, y, h=100.0):
         mat = 'paint_red' if k % 2 == 0 else 'paint_white'
         z0_ = Z + 8.0 + k * (h - 8.0) / nb
         cyl(mb, x, y, z0_, 2.8 - 0.9 * (k / nb), (h - 8.0) / nb, 24, mat, r_top=2.8 - 0.9 * ((k + 1) / nb), cap_top=(k == nb - 1))
-    for k in range(3):
-        box(mb, x, y, Z + 40.0 + k * 25, 7.0, 0.3, 0.2, 'steel_dark') if False else None
     for zz in (Z + 30.0, Z + 60.0, Z + 90.0):
         cyl(mb, x, y, zz, 3.4 - 0.8 * ((zz - Z) / h), 0.25, 24, 'steel_dark', cap_top=True)
     cyl(mb, x, y, Z + h, 0.2, 3.0, 6, 'steel')
     cyl(mb, x, y, Z + h + 3.0, 0.45, 0.45, 8, 'led_red_big')
-

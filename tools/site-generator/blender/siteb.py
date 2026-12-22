@@ -18,45 +18,52 @@ def desk(mb, x, y, z, rot=0.0, mat='wood'):
 
 
 def office_building(mb, cx, cy, sx, sy, floors=2, fh=4.0, wall='plaster_white', rot=0.0, kind='office', rng=None, glass_front=True, name=''):
-    """Enterable office-type building with corridor, rooms, stairs, furniture."""
+    """Enterable office-type building with open architectural storefront doors, corridor, rooms, switchback stairs, furniture."""
     rng = rng or random.Random(5)
     H = floors * fh
-    ops = [O('S', 0, 3.0, 2.6, glass='glass_blue', mull=1), O('N', sx * 0.3, 2.0, 2.4)]
+    # Wide-open architectural double doors on S & N (NO blocking glass in doorway!)
+    ops = [O('S', 0, 3.2, 2.7), O('N', sx * 0.3, 2.4, 2.5)]
     nwin = max(2, int(sx // 4.0))
     for f in range(floors):
         for k in range(nwin):
             c = -sx / 2 + (k + 0.5) * sx / nwin
-            if f == 0 and abs(c) < 2.4:
+            if f == 0 and abs(c) < 2.6:
                 continue
             for sd in 'SN':
-                if sd == 'N' and f == 0 and abs(c - sx * 0.3) < 2:
+                if sd == 'N' and f == 0 and abs(c - sx * 0.3) < 2.2:
                     continue
                 ops.append(O(sd, c, 2.2, 1.6, sill=f * fh + 1.0, glass=True, mull=1))
-    holes = []
-    stx = -sx / 2 + 1.6
-    for f in range(1, floors):
-        holes.append((f * fh, (stx + 3.2, -1.0, stx + (fh / 0.18) * 0.28 + 0.0, 1.0)))
-    shell(mb, cx, cy, sx, sy, Z, H, 0.35, wall, rot, ops=ops, floors=holes, parapet=0.9, floor_mat='carpet' if kind == 'office' else 'tile_floor', roof_mat='concrete')
-    # interior (world coords via rotation helper)
-    Tw = lambda x, y: toL(cx, cy, rot, x, y)
+    # Build switchback stairwell first into loc so exact slab cut-outs match!
     loc = MB('loc')
+    stx0 = -sx / 2 + 1.6
+    holes = []
+    for f in range(floors - 1):
+        zf = Z + f * fh
+        hx0, hy0, hx1, hy1 = switchback_stairs(loc, stx0, -2.0, zf, zf + fh, shaft_len=7.2, lane_w=1.45)
+        holes.append(((f + 1) * fh, (hx0, hy0, hx1, hy1)))
+    shell(mb, cx, cy, sx, sy, Z, H, 0.35, wall, rot, ops=ops, floors=holes, parapet=0.9, floor_mat='carpet' if kind == 'office' else 'tile_floor', roof_mat='concrete')
+    # Exterior architectural canopy & propped-open glass double doors on South entry
+    box(loc, 0.0, -sy / 2 - 1.1, Z + 3.05, 4.4, 2.2, 0.18, 'mcr_bench_dark')
+    for px in (-1.9, 1.9):
+        box(loc, px, -sy / 2 - 2.0, Z, 0.14, 0.14, 3.05, 'steel_dark')
+    for px in (-1.45, 1.45):
+        box(loc, px, -sy / 2 + 0.45, Z + 0.02, 0.06, 1.05, 2.45, 'mcr_trim_alum')
+        box(loc, px, -sy / 2 + 0.45, Z + 0.25, 0.03, 0.85, 1.95, 'glass')
+    Tw = lambda x, y: toL(cx, cy, rot, x, y)
     for f in range(floors):
         zf = Z + f * fh
-        if f < floors - 1:
-            straight = (stx, 0.0)
-            stairs(loc, stx, 0.0, zf, zf + fh, 1.8, 0.0, 'concrete', rise=fh / int(round(fh / 0.18)), run=0.28, solid=True)
         # corridor partitions
         xa, xb = -sx / 2 + 0.5, sx / 2 - 0.5
-        ncell = max(2, int((xb - xa - 8) // 4.5))
-        x_start = xa + 8.0
+        ncell = max(2, int((xb - xa - 8.5) // 4.5))
+        x_start = xa + 8.5
         for side in (-1, 1):
-            yw = side * 1.3
-            doors = [((i + 0.5) * (xb - x_start) / ncell, 1.0, 2.1) for i in range(ncell)]
+            yw = side * 1.4
+            doors = [((i + 0.5) * (xb - x_start) / ncell, 1.1, 2.15) for i in range(ncell)]
             partition(loc, x_start, yw, xb, yw, zf, fh - 0.3, 0.12, 'plaster_white', doors)
         for i in range(1, ncell):
             xx = x_start + i * (xb - x_start) / ncell
-            partition(loc, xx, 1.3, xx, sy / 2 - 0.4, zf, fh - 0.3, 0.12, 'plaster_white')
-            partition(loc, xx, -1.3, xx, -sy / 2 + 0.4, zf, fh - 0.3, 0.12, 'plaster_white')
+            partition(loc, xx, 1.4, xx, sy / 2 - 0.4, zf, fh - 0.3, 0.12, 'plaster_white')
+            partition(loc, xx, -1.4, xx, -sy / 2 + 0.4, zf, fh - 0.3, 0.12, 'plaster_white')
         # office furniture
         for i in range(ncell):
             xx = x_start + (i + 0.5) * (xb - x_start) / ncell
@@ -68,10 +75,6 @@ def office_building(mb, cx, cy, sx, sy, floors=2, fh=4.0, wall='plaster_white', 
                 else:
                     desk(loc, xx, yy, zf, math.pi / 2 if side < 0 else -math.pi / 2)
                     box(loc, xx + 1.5, side * (sy / 2 - 0.7), zf, 0.5, 0.9, 1.8, 'steel_paint_green') if rng.random() < 0.5 else None
-        # open lobby / bullpen in west part
-        for k in range(4):
-            desk(loc, xa + 3.0 + (k % 2) * 3.0, -3.0 + (k // 2) * 6.0, zf, math.pi / 2 * (1 if k % 2 else -1))
-        # ceiling lights
         for ix in range(max(2, int(sx // 6))):
             for iy in (-1, 0, 1):
                 lx = -sx / 2 + 3.0 + ix * 6.0
@@ -81,12 +84,13 @@ def office_building(mb, cx, cy, sx, sy, floors=2, fh=4.0, wall='plaster_white', 
         for ix in range(0, max(2, int(sx // 6)), 2):
             lx = -sx / 2 + 3.0 + ix * 6.0
             wx, wy = Tw(lx, 0)
-            light(wx, wy, zf + fh - 0.6, 2200.0, 800.0, (1.0, 0.96, 0.9))
+            light(wx, wy, zf + fh - 0.6, 1500.0, 800.0, (1.0, 0.96, 0.9))
     if kind == 'training':
-        # full-scope simulator mock-up: control board + reactor mimic
         for k in range(6):
             box(loc, sx / 2 - 6.0, -3.0 + k * 1.1, Z, 0.9, 1.0, 2.3, 'steel_paint_green')
             box(loc, sx / 2 - 6.5, -3.0 + k * 1.1, Z + 1.3, 0.05, 0.8, 0.4, 'screen')
+        sign(loc, "NUCLEAR TRAINING CENTER  &  SIMULATOR", 0.0, -sy / 2 - 2.22, Z + 3.12, 7.6, 0.46, -90.0,
+             bg='paint_black', fg='paint_white', border='paint_yellow')
     mb.merge(loc, cx, cy, 0, rot)
 
 
@@ -244,7 +248,12 @@ def guard_tower(mb, x, y, rot=0.0):
     for ox in (tx1 - 1.06, tx1 - 0.06):
         strut(mb, (ox, y + 1.4, Z + 5.0), (ox, y - 1.4, Z + 9.0), 0.04, 'paint_yellow')
         strut(mb, (ox, y + 1.4, Z + 4.0), (ox, y - 1.4, Z + 8.0), 0.06, 'steel_dark')
-    light(x, y, Z + 12.5, 2200.0, 1000.0)
+    # Interior security guard desk & CCTV console inside elevated tower cab (Z+8.0)
+    box(mb, x + 0.9, y, Z + 8.18, 0.85, 2.2, 0.82, 'mcr_bench_dark')
+    box(mb, x + 1.05, y, Z + 9.02, 0.06, 0.65, 0.36, 'mcr_crt_cyan')
+    # Exterior climbable emergency ladder on East tower face (Z -> Z+8.0 roof deck)
+    register_ladder(mb, x + 1.98, y, Z, Z + 8.05, 0.0, cage=True)
+    light(x, y, Z + 12.5, 2400.0, 1400.0, (1.0, 0.90, 0.72), night=True)
 
 
 def saf(mb, cx, cy, rng):
@@ -646,9 +655,9 @@ def tank_farm(mb, cx, cy, rng):
     box2(mb, cx - 33.5, cy - 17.5, cx + 33.5, cy + 17.5, Z + 0.1, Z + 0.1001, 'concrete')
     for k, r in enumerate((11.0, 11.0, 7.0)):
         xx = cx - 20 + k * 21
-        tank_v(mb, xx, cy, Z + 0.9, r, 13.0 if k < 2 else 11.0, 'steel_paint_blue' if k == 0 else 'paint_white', dome_top=(k == 2), seg=28, ladder=True)
-        # spiral stair
-        helical_stairs(mb, xx, cy, r + 0.9, 0.9, 0.0, math.pi * 2.2, Z + 1.2, Z + 14.0, 0.2, 'metal_plate', 'paint_yellow', inner_rail=False) if False else None
+        th = 13.0 if k < 2 else 11.0
+        tank_v(mb, xx, cy, Z + 0.9, r, th, 'steel_paint_blue' if k == 0 else 'paint_white', dome_top=(k == 2), seg=28, ladder=False)
+        register_ladder(mb, xx, cy - r - 0.14, Z + 0.9, Z + 0.9 + th, -90.0, cage=True)
     for k in range(10):
         cyl(mb, cx + 22 + (k % 5) * 1.0, cy + 10 + (k // 5) * 1.0, Z + 0.9, 0.3, 1.9, 8, 'steel_paint_green')
 

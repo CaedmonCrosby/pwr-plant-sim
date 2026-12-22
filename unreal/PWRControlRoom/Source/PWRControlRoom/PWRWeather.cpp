@@ -172,23 +172,30 @@ void APWRWeather::ApplySun()
 			C->SetIntensity(FMath::Max(SunIntensityNoon * Daylight * Clear * Air, 0.35f * Twi * Twi * Clear));
 		}
 	}
+	const float TwiFactor = FMath::Clamp(1.f - FMath::Abs(Elev + 2.5f) / 10.f, 0.f, 1.f);
 	if (ADirectionalLight* M = Moon.Get())
 	{
 		if (UDirectionalLightComponent* C = Cast<UDirectionalLightComponent>(M->GetLightComponent()))
 		{
-			// full-ish moon opposite the sun (artistic: brighter than reality so the plant is readable)
-			const float MoonElev = FMath::Clamp(-Elev, 8.f, 58.f);
+			// Crisp cool-blue moonlight opposite the sun so site silhouettes & domes read cleanly against indigo night sky
+			const float MoonElev = FMath::Clamp(-Elev, 12.f, 58.f);
 			C->SetWorldRotation(FRotator(-MoonElev, LightYaw + 180.f, 0.f));
-			C->SetLightColor(FLinearColor(0.55f, 0.68f, 1.f));
-			C->SetIntensity(0.5f * Night * (1.f - 0.8f * OC));
+			C->SetLightColor(FLinearColor(0.52f, 0.66f, 1.0f));
+			C->SetIntensity(0.42f * Night * (1.f - 0.72f * OC));
 		}
 	}
 	if (ASkyLight* K = Sky.Get())
 	{
 		if (USkyLightComponent* C = K->GetLightComponent())
 		{
-			C->SetIntensity(FMath::Lerp(0.05f, 1.f, Daylight) * FMath::Lerp(1.f, 0.7f, OC));
-			C->SetLightColor(FLinearColor::LerpUsingHSV(FLinearColor(1.f, 1.f, 1.f), FLinearColor(0.35f, 0.48f, 0.9f), Night));
+			// Keep deep indigo-violet twilight ambient (Image #8 bar!) and readable blue-slate moonlight ambient at night
+			const float SkyInt = FMath::Lerp(0.18f, 1.0f, Daylight) + 0.14f * TwiFactor;
+			C->SetIntensity(SkyInt * FMath::Lerp(1.0f, 0.72f, OC));
+			const FLinearColor DaySky(1.0f, 1.0f, 1.0f);
+			const FLinearColor TwiSky(0.56f, 0.44f, 0.86f);
+			const FLinearColor NightSky(0.24f, 0.34f, 0.68f);
+			const FLinearColor BaseSky = FLinearColor::LerpUsingHSV(DaySky, NightSky, Night);
+			C->SetLightColor(FLinearColor::LerpUsingHSV(BaseSky, TwiSky, TwiFactor * 0.75f));
 		}
 	}
 	if (!PPV.IsValid())
@@ -198,34 +205,39 @@ void APWRWeather::ApplySun()
 	if (APostProcessVolume* P = PPV.Get())
 	{
 		P->Settings.bOverride_AutoExposureBias = true;
-		P->Settings.AutoExposureBias = 0.4f - 1.4f * OC * Daylight - 0.6f * SmoothRain;
-		// EV100 limits (extended range): keep night/interior from running away to white
+		P->Settings.AutoExposureBias = FMath::Lerp(0.35f, -0.35f, Night) - 1.2f * OC * Daylight - 0.5f * SmoothRain;
 		P->Settings.bOverride_AutoExposureMinBrightness = true;
 		P->Settings.bOverride_AutoExposureMaxBrightness = true;
-		// the eye is most sensitive at dusk/dawn: let the exposure go lower (brighter image) around elevation -3 degrees
-		const float TwiBoost = FMath::Clamp(1.f - FMath::Abs(Elev + 3.f) / 9.f, 0.f, 1.f) * 2.5f;
-		P->Settings.AutoExposureMinBrightness = FMath::Lerp(ExpMinDay, ExpMinNight, Night) - TwiBoost;
+		// Balanced EV100 floor so sodium floodlights & domes glow richly against deep violet-indigo sky with ZERO white pavement clipping!
+		P->Settings.AutoExposureMinBrightness = FMath::Lerp(ExpMinDay, ExpMinNight, Night);
 		P->Settings.AutoExposureMaxBrightness = ExpMax;
+		// Subtle cinematic sodium-vapor bloom lift at dusk/night (matches dusk nuclear plant reference!)
+		P->Settings.bOverride_BloomIntensity = true;
+		P->Settings.BloomIntensity = FMath::Lerp(0.20f, 0.42f, FMath::Max(Night, TwiFactor * 0.85f));
 	}
 	if (AExponentialHeightFog* F = HFog.Get())
 	{
 		if (UExponentialHeightFogComponent* C = F->GetComponent())
 		{
 			C->SetFogDensity(BaseFogDensity * (1.f + 14.f * SmoothFog * SmoothFog + 2.f * SmoothRain + 2.5f * Mar));
-			const FLinearColor Day(0.45f, 0.62f, 0.9f);
-			const FLinearColor Grey(0.55f, 0.58f, 0.62f);
-			C->SetFogInscatteringColor(FMath::Lerp(Day, Grey, FMath::Clamp(FMath::Max(OC, SmoothFog), 0.f, 1.f)) * FMath::Lerp(0.03f, 1.f, Daylight));
+			const FLinearColor DayFog(0.45f, 0.62f, 0.90f);
+			const FLinearColor GreyFog(0.55f, 0.58f, 0.62f);
+			const FLinearColor TwiFog(0.46f, 0.30f, 0.56f);    // warm-violet twilight horizon glow (Image #8)
+			const FLinearColor NightFog(0.055f, 0.075f, 0.15f); // deep Pacific midnight indigo (never muddy black!)
+			FLinearColor DayMix = FMath::Lerp(DayFog, GreyFog, FMath::Clamp(FMath::Max(OC, SmoothFog), 0.f, 1.f));
+			FLinearColor FinalFog = FMath::Lerp(NightFog, DayMix, Daylight);
+			FinalFog = FMath::Lerp(FinalFog, TwiFog, TwiFactor * 0.72f * (1.f - 0.5f * OC));
+			C->SetFogInscatteringColor(FinalFog);
 		}
 	}
 	// night sky dome: visible once the sun is well below the horizon; spins about the celestial pole (tilted by latitude)
 	if (AActor* SD = StarDome.Get())
 	{
-		const float StarVis = FMath::Clamp((-Elev - 4.f) / 8.f, 0.f, 1.f) * (1.f - OC);
+		const float StarVis = FMath::Clamp((-Elev - 6.f) / 10.f, 0.f, 1.f) * (1.f - OC);
 		SD->SetActorHiddenInGame(StarVis <= 0.005f);
 		if (StarMID)
 		{
-			static int StarLog = 0; if (StarLog++ < 3) { float GV = -1.f; StarMID->GetScalarParameterValue(TEXT("Gain"), GV); UE_LOG(LogTemp, Warning, TEXT("PWRW starvis=%.3f oc=%.3f elev=%.1f gainparam=%.1f parent=%s"), StarVis, OC, Elev, GV, StarMID->Parent ? *StarMID->Parent->GetName() : TEXT("none")); }
-			StarMID->SetScalarParameterValue(TEXT("Gain"), 900.f * StarVis);
+			StarMID->SetScalarParameterValue(TEXT("Gain"), 340.f * StarVis);
 		}
 		const float NorthYaw = FMath::DegreesToRadians(-SeaBearing);
 		const float Lat = FMath::DegreesToRadians(Latitude);
@@ -234,14 +246,14 @@ void APWRWeather::ApplySun()
 		const FQuat Spin(FVector::UpVector, FMath::DegreesToRadians(-15.f * TimeOfDay));
 		SD->SetActorRotation(Tilt * Spin);
 	}
-	// yard lights, floodlights, aviation lights: on when the sun is below ~4 degrees
-	const float Lamp = 1.f - FMath::Clamp((Elev - 1.f) / 6.f, 0.f, 1.f);
+	// yard floodlights, dome uplights, street lamps & aviation lights: ramp up smoothly through dusk (elev < 6 deg)
+	const float Lamp = 1.f - FMath::Clamp((Elev - 0.f) / 7.f, 0.f, 1.f);
 	for (int32 i = 0; i < NightComps.Num(); ++i)
 	{
 		if (ULightComponent* L = NightComps[i].Get())
 		{
 			L->SetVisibility(Lamp > 0.01f);
-			L->SetIntensity(NightBase[i] * Lamp);
+			L->SetIntensity(NightBase[i] * FMath::Lerp(0.0f, 0.68f, Lamp));
 		}
 	}
 }

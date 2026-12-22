@@ -82,21 +82,30 @@ for sg in (1, -1):
         for yy in (sg * DY - 17.0, sg * DY + 17.0):
             zg = hf.h1(xx, yy)
             cyl(CM, xx, yy, zg - 1.0, 0.9, Z + 0.2 - zg + 1.0, 12, 'concrete')
-# steam (4 per unit) and feedwater (2 per unit) from the auxiliary building into the turbine hall
+# Main Steam Isolation Valve (MSIV) concrete enclosures + steam (4 per unit) and feedwater (2 per unit) pipe bridges into Turbine Halls
 for sg in (1, -1):
     cy = sg * DY
     yend = cy - sg * 38.5
+    # Concrete MSIV valve house bridging Aux east wall (x=48) toward Turbine Hall (matching PWR plant structure reference!)
+    msiv_y = cy - sg * 16.0
+    shell(CM, 53.5, msiv_y, 9.0, 14.0, Z, 18.5, 0.55, 'concrete', 0.0,
+          ops=[O('S' if sg > 0 else 'N', 0, 2.4, 2.6)], parapet=0.8, floor_mat='concrete_worn')
+    sign(CM, "UNIT %d MSIV & FEEDWATER VAULT" % (3 if sg > 0 else 2),
+         53.5, msiv_y - sg * 7.06, Z + 14.0, 7.2, 0.48, -90.0 if sg > 0 else 90.0,
+         bg='paint_black', fg='paint_yellow', border='paint_yellow')
     for k in range(4):
         ys = cy - sg * 18.0 + (k - 1.5) * 1.4
-        tube(CM, catmull([(49.0, ys, Z + 16.0), (55.0, ys, Z + 16.2), (62.0, (ys + yend) / 2.0, Z + 17.0), (HX + (k - 1.5) * 0.5, yend, Z + 17.6)], 3), 0.42, 12, 'steel_insulation')
-        box(CM, 54.0, ys, Z + 14.0, 1.4, 1.2, 2.6, 'steel_dark')
+        tube(CM, catmull([(49.0, ys, Z + 16.0), (55.0, ys, Z + 16.2), (62.0, (ys + yend) / 2.0, Z + 17.0), (HX + (k - 1.5) * 0.5, yend, Z + 17.6)], 3), 0.44, 14, 'steel_insulation')
+        # Structural steel pipe-bridge bents supporting steam headers
+        box(CM, 60.0, (ys + yend) * 0.5, Z, 0.45, 0.45, 16.8, 'steel_dark')
     for k in range(2):
         ys = cy - sg * 8.0 + (k - 0.5) * 3.0
-        tube(CM, [(49.0, ys, Z + 12.0), (62.0, ys, Z + 12.0), (66.0, ys, Z + 5.0)], 0.3, 10, 'steel')
-# condensate / demin tanks (the large raw-water tanks come from OSM)
+        tube(CM, [(49.0, ys, Z + 12.0), (62.0, ys, Z + 12.0), (66.0, ys, Z + 5.0)], 0.32, 12, 'steel')
+# condensate / demin tanks with climbable caged ladders
 for (x, y, r, h, m) in ((22.0, 28.0, 7.0, 13.0, 'steel'), (22.0, -28.0, 7.0, 13.0, 'steel')):
-    tank_v(CM, x, y, Z, r, h, m, dome_top=True, seg=28)
-    light(x + r + 3, y, Z + 5, 3000.0, 1200.0)
+    tank_v(CM, x, y, Z, r, h, m, dome_top=True, seg=28, ladder=False)
+    register_ladder(CM, x - r - 0.14, y, Z, Z + h, 180.0, cage=True)
+    light(x + r + 3, y, Z + 5, 2200.0, 1200.0, (1.0, 0.88, 0.68), night=True)
 # radwaste + hot machine shop (walkable), between the units
 rw = (24.0, 0.0)
 shell(CM, rw[0], rw[1], 44.0, 30.0, Z, 18.0, 0.7, 'concrete', 0.0, ops=[O('W', 0, 4.0, 4.5), O('S', 8, 3.0, 3.2), O('N', -8, 3.0, 3.2)], parapet=1.0)
@@ -190,10 +199,10 @@ log("protected area yard", len(SB.F))
 world.DRIVABLE = True
 world.parking_lot(ASP, MRK, -68.0, -201.0, -30.0, -183.0, rng, z=Z, fill=0.45, lights=False)
 world.parking_lot(ASP, MRK, 2.0, -201.0, 26.0, -183.0, rng, z=Z, fill=0.35, lights=False)
-# Parked cars cleanly in north curbside pull-out bays (y=-174.2, completely clear of AI lanes AND completely clear of SAF!)
+# Parked cars cleanly in dedicated off-road north pull-out bays (y=-176.5, 100% clear of road lanes & bulbs!)
 for (cx_, cy_, ca_) in (
-    (-34.0, -174.5, 0.0), (-24.0, -174.5, 0.0), (-14.0, -174.5, 0.0),
-    (  4.0, -174.5, 180.0), (16.0, -174.5, 180.0), (26.0, -174.5, 180.0),
+    (-34.0, -176.5, 0.0), (-24.0, -176.5, 0.0), (-14.0, -176.5, 0.0),
+    (  6.0, -176.5, 180.0), (16.0, -176.5, 180.0), (26.0, -176.5, 180.0),
 ):
     world.place_car(cx_, cy_, Z + 0.05, ca_, rng)
 world.DRIVABLE = False
@@ -203,23 +212,23 @@ def proad(pts, w=9.0, kind='plant', flat=Z, sidewalk=False):
     world.road(ASP, MRK, pts, w, kind, 6.0, 0.04, flat=flat, sidewalk=sidewalk)
 
 
-# graded access road from the mesa service road down to the plant (follows the hf.CUTS corridor)
-world.road(ASP, MRK, [(-162.0, -250.0), (-120.0, -238.0), (-100.0, -215.0), (-88.0, -190.0), (-84.0, -168.0)], 8.0, 'plant', 3.0, 0.16, flat=None, sidewalk=False, swin=1)
-proad([(-84.0, -168.0), (-60.0, -168.0), (-40.0, -168.0), (40.0, -168.0), (104.0, -168.0)], 9.0)
+# graded access road from the mesa service road down to the plant (follows the widened hf.CUTS corridor)
+world.road(ASP, MRK, [(-162.0, -250.0), (-120.0, -238.0), (-100.0, -215.0), (-88.0, -190.0), (-84.0, -168.0)], 8.2, 'plant', 3.0, 0.18, flat=None, sidewalk=False, swin=1)
+proad([(-84.0, -168.0), (-60.0, -168.0), (-40.0, -168.0), (40.0, -168.0), (104.0, -168.0)], 9.6)
 # Pedestrian crosswalk across main access road right into SAF North entrance plaza!
-yard._crosswalk(MRK, -10.0, -168.0, w=3.6, span=8.4, rot=math.pi / 2, z=Z + 0.065)
-# turn-around bulbs + closed plant AI loop (eastbound y=-170.25, westbound y=-165.75 — 100% north of SAF!)
-BULB_W, BULB_E = (-64.0, -168.0), (100.0, -168.0)
+yard._crosswalk(MRK, -10.0, -168.0, w=3.6, span=8.8, rot=math.pi / 2, z=Z + 0.065)
+# Wide smooth turn-around bulbs (R=11.5 m, AI turn radius 8.2 m so cars NEVER reverse or crash!)
+BULB_W, BULB_E = (-66.0, -168.0), (102.0, -168.0)
 for (bx_, by_) in (BULB_W, BULB_E):
-    cyl(ASP, bx_, by_, Z + 0.0, 8.5, 0.05, 40, 'asphalt', top_mat='asphalt')
-    for k_ in range(24):
-        a_ = 2 * math.pi * k_ / 24
-        box(MRK, bx_ + 8.2 * math.cos(a_), by_ + 8.2 * math.sin(a_), Z + 0.05, 0.9, 0.14, 0.01, 'road_line_white', rot=a_ + math.pi / 2)
-_xs = list(np_.arange(BULB_W[0] + 2.0, BULB_E[0] - 1.0, 4.0))
-_east = [(x, -168.0 - 2.25) for x in _xs]
-_west = [(x, -168.0 + 2.25) for x in reversed(_xs)]
-_e_bulb = [(BULB_E[0] + 5.6 * math.cos(a), BULB_E[1] + 5.6 * math.sin(a)) for a in np_.linspace(-math.pi / 2, math.pi / 2, 10)]
-_w_bulb = [(BULB_W[0] + 5.6 * math.cos(a), BULB_W[1] + 5.6 * math.sin(a)) for a in np_.linspace(math.pi / 2, 3 * math.pi / 2, 10)]
+    cyl(ASP, bx_, by_, Z + 0.0, 11.5, 0.05, 44, 'asphalt', top_mat='asphalt')
+    for k_ in range(28):
+        a_ = 2 * math.pi * k_ / 28
+        box(MRK, bx_ + 11.1 * math.cos(a_), by_ + 11.1 * math.sin(a_), Z + 0.05, 0.9, 0.14, 0.01, 'road_line_white', rot=a_ + math.pi / 2)
+_xs = list(np_.arange(BULB_W[0] + 4.0, BULB_E[0] - 3.0, 5.0))
+_east = [(x, -168.0 - 2.4) for x in _xs]
+_west = [(x, -168.0 + 2.4) for x in reversed(_xs)]
+_e_bulb = [(BULB_E[0] + 8.2 * math.cos(a), BULB_E[1] + 8.2 * math.sin(a)) for a in np_.linspace(-math.pi / 2, math.pi / 2, 12)]
+_w_bulb = [(BULB_W[0] + 8.2 * math.cos(a), BULB_W[1] + 8.2 * math.sin(a)) for a in np_.linspace(math.pi / 2, 3 * math.pi / 2, 12)]
 PLANT_LOOP = [(round(x, 2), round(y, 2), Z + 0.05) for (x, y) in (_east + _e_bulb + _west + _w_bulb)]
 # on-site rail spur along the inland side of the plant (real: x = -77..-68, y = -100..160)
 log("roads")
@@ -337,7 +346,10 @@ if water:
     export_fbx(water, "pwr_water")
 # props
 pobjs = []
-used = set(INST.keys()) | {k for k in PROPS if k.startswith(('car_', 'carb_', 'cardoor_', 'wheel_', 'hardhat_', 'hair_', 'boots_'))}
+used = set(INST.keys()) | {k for k in PROPS if k.startswith((
+    'car_', 'carb_', 'cardoor_', 'wheel_', 'steerwheel_',
+    'hardhat_', 'hair_', 'boots_', 'cap_', 'vest_', 'prop_',
+))}
 for name, mbp in PROPS.items():
     if name not in used:
         continue
@@ -353,6 +365,8 @@ for o in bpy.data.objects:
 manifest['materials'] = sorted(mats)
 manifest['instances'] = {k: v for k, v in INST.items()}
 manifest['lights'] = LIGHTS
+manifest['ladders'] = kit.LADDERS
+manifest['cart_spawns'] = yard.CART_SPAWNS
 manifest['traffic'] = [dict(pts=[[round(p[0], 2), round(p[1], 2), round(p[2], 2)] for p in tr['pts']], v=round(tr['v'], 2), gap=round(tr['gap'], 1)) for tr in geo_world.TRAFFIC]
 manifest['car_meshes'] = sorted(k for k in PROPS if k.startswith('car_') and 'carb_' not in k and not k.startswith('wheel_'))
 manifest['vehicles'] = [dict(x=round(v['x'], 2), y=round(v['y'], 2), z=round(v['z'], 2), rot=round(v['rot'], 1), color=v['color'], kind=v['kind']) for v in world.VEHICLES]

@@ -1,4 +1,16 @@
-"""Westinghouse-style 4-loop PWR reactor containment (outside + fully walkable inside)."""
+"""PWR Reactor Containment Building (Unit 2 & Unit 3 — outside + fully walkable high-realism inside).
+
+Matches real PWR cutaway architecture:
+  - Reinforced concrete shield building exterior with post-tensioning tendon buttresses & ring girder
+  - Industrial steel-blue painted inner steel containment liner (`cont_liner_blue`) with welded
+    circumferential stiffener rings and vertical liner seams (matching nuclear cutaway references)
+  - Heavy cylindrical bolted Personnel Airlock with pressure bulkhead framing & handwheels
+  - Concrete secondary shield (crane wall) with clear labeled entries, stainless-steel lined refueling
+    canal opening straight down onto the bolted RPV head + visible CRDM rods + lower reactor vessel
+  - Refueling Manipulator Bridge Crane on canal rails + 450-ton yellow Polar Crane with access ladder
+  - Clearly labeled NSSS components (RPV, Steam Generators A/B, RCPs, Pressurizer, SITs) & catwalks
+  - Climbable industrial ladders (registered via `register_ladder`) & balanced non-clipping lighting
+"""
 import math, random
 from lib import *
 from kit import *
@@ -22,74 +34,112 @@ def ang(deg):
 
 def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
     """ext = exterior mesh builder; inn = interior (equipment, floors) builder."""
-    rng = random.Random(7 if mirror > 0 else 11)
-    # ---- foundation / basemat
+    unit_name = "UNIT 3" if mirror > 0 else "UNIT 2"
+    # ---- Foundation / Basemat
     cyl(ext, cx, cy, Z - 4.0, RO + 1.8, 4.0, 56, 'concrete', cap_top=False)
     cyl(inn, cx, cy, Z - 0.35, RI + 0.2, 0.35, 56, 'concrete_worn', cap_top=True)
-    # ---- cylindrical wall with personnel airlock opening (west, 180deg) and equipment hatch plug (225)
-    door_seg = {SEG // 2}          # segment index centred ~ 180+3.75
+
+    # ---- Cylindrical outer concrete shield wall + industrial blue-steel inner containment liner!
+    door_seg = {SEG // 2}          # segment centred at ~183.75 deg (West Personnel Airlock)
     for i in range(SEG):
         a0 = 2 * math.pi * i / SEG
         a1 = 2 * math.pi * (i + 1) / SEG
         if i in door_seg:
-            ring_seg(ext, cx, cy, Z + 3.2, RI, RO, SPRING - 3.2, a0, a1, 'concrete', cap_bot=True, in_mat='plaster_grey')
+            ring_seg(ext, cx, cy, Z + 3.4, RI, RO, SPRING - 3.4, a0, a1, 'concrete', cap_bot=True, in_mat='cont_liner_blue')
         else:
-            ring_seg(ext, cx, cy, Z, RI, RO, SPRING, a0, a1, 'concrete', in_mat='plaster_grey',
+            ring_seg(ext, cx, cy, Z, RI, RO, SPRING, a0, a1, 'concrete', in_mat='cont_liner_blue',
                      cap0=((i - 1) % SEG) in door_seg, cap1=((i + 1) % SEG) in door_seg)
-    # (the door_seg low piece above is a solid stub removed by overwriting: rebuild jambs)
-    # horizontal lift lines & ring girder
+
+    # Exterior horizontal concrete pour lift lines & ring girder
     for k in range(1, 8):
         cyl(ext, cx, cy, Z + k * 5.6, RO + 0.035, 0.18, 56, 'concrete_worn', cap_top=False)
     cyl(ext, cx, cy, Z + SPRING - 1.6, RO + 0.5, 1.6, 56, 'concrete', cap_top=True)
-    # buttresses (3 tendon buttresses at 60, 180?, 300)
+    # 3 Post-tensioning tendon buttresses (70, 190, 310 deg)
     for a in (ang(70), ang(190), ang(310)):
-        bx, by = cx + (RO + 0.0) * math.cos(a), cy + (RO + 0.0) * math.sin(a)
+        bx, by = cx + RO * math.cos(a), cy + RO * math.sin(a)
         box(ext, bx, by, Z, 3.4, 1.8, SPRING + 3.0, 'concrete', rot=a + math.pi / 2)
-    # exterior dome
+
+    # Interior welded horizontal stiffener rings & vertical liner seams on the blue steel liner!
+    for z_ring in (Z + 5.5, Z + MEZ + 0.2, Z + 16.5, Z + DECK + 0.3, Z + 28.0, Z + 34.0, Z + 39.5):
+        pts_r = [(cx + (RI - 0.10) * math.cos(ang(a)), cy + (RI - 0.10) * math.sin(ang(a)), z_ring)
+                 for a in range(0, 361, 10)]
+        tube(inn, pts_r, 0.11, 6, 'steel_dark', caps=False)
+    for a_deg in range(0, 360, 24):
+        if abs(a_deg - 180) < 12:
+            continue
+        ar = ang(a_deg)
+        box(inn, cx + (RI - 0.08) * math.cos(ar), cy + (RI - 0.08) * math.sin(ar),
+            Z + 0.2, 0.14, 0.14, SPRING - 1.6, 'steel_dark', rot=ar)
+
+    # Exterior Concrete Dome + Interior Steel-Blue Liner Dome
     dome(ext, cx, cy, Z + SPRING, RO, SEG, 12, 'concrete', squash=0.55)
-    dome(inn, cx, cy, Z + SPRING, RI, SEG, 12, 'plaster_grey', squash=0.55, inward=True)
+    dome(inn, cx, cy, Z + SPRING, RI, SEG, 12, 'cont_liner_blue', squash=0.55, inward=True)
     top = Z + SPRING + RO * 0.55
-    # lightning rods + dome vent + aviation light
+    # Lightning rods + dome vent + aviation obstruction beacon
     for dx, dy in ((0, 0), (3, 2), (-3, 2), (0, -4)):
         strut(ext, (cx + dx, cy + dy, top - 0.4), (cx + dx, cy + dy, top + 4.5), 0.06, 'steel')
     cyl(ext, cx, cy, top - 0.6, 0.8, 1.0, 12, 'steel_dark')
-    # ---- personnel airlock (west)  walkable steel tunnel through the wall
-    ax = cx - (RO + 3.6)
-    airlock = MB('al')
-    shell(ext, cx - RI - 1.0 - 1.9, cy - 1.47, 8.8, 3.6, Z, 3.4, 0.18, 'steel_paint_green', 0.0,
-          ops=[O('E', 0, 2.2, 2.4), O('W', 0, 2.2, 2.4)], roof=True, floor_mat='metal_plate')
-    ceiling_lights(inn, cx - RI - 5.0, cy - 0.6, cx - RI + 1.5, cy + 0.6, Z + 3.3, 2, 1, lm=False)
-    # lintel & jambs over door seg already in wall: add stub wall under lintel region as jambs
-    # equipment hatch (outside, 225deg): barrel + bolted cover
+    cyl(ext, cx, cy, top + 4.5, 0.18, 0.24, 10, 'paint_red', cap_top=True)
+
+    # ---- Heavy Cylindrical Steel Personnel Airlock (West, 180 deg) — walkable bulkhead tunnel!
+    al_x0 = cx - RO - 3.6
+    al_x1 = cx - RI + 1.2
+    al_xm = 0.5 * (al_x0 + al_x1)
+    al_len = al_x1 - al_x0
+    al_y = cy - 1.47
+    # Outer cylindrical steel pressure lock barrel around the walkable floor/walls
+    shell(ext, al_xm, al_y, al_len, 3.6, Z, 3.3, 0.22, 'steel_dark', 0.0,
+          ops=[O('E', 0, 2.4, 2.5), O('W', 0, 2.4, 2.5)], roof=True, floor_mat='metal_plate')
+    # Heavy bolted steel pressure bulkhead collars at both ends + open swing doors pinned to side!
+    for ex_c, sgn_c in ((al_x0, -1.0), (al_x1, 1.0)):
+        box(ext, ex_c, al_y, Z, 0.36, 4.1, 0.22, 'paint_yellow')        # yellow safety threshold sill
+        box(ext, ex_c, al_y - 1.85, Z, 0.36, 0.35, 3.35, 'steel_galv')  # heavy left jamb
+        box(ext, ex_c, al_y + 1.85, Z, 0.36, 0.35, 3.35, 'steel_galv')  # heavy right jamb
+        box(ext, ex_c, al_y, Z + 2.55, 0.38, 4.05, 0.82, 'steel_galv')  # header bulkhead
+        # Open round-cornered steel airlock door leaf pinned flat along south inner jamb + latching handwheel
+        box(ext, ex_c - sgn_c * 0.85, al_y - 1.50, Z + 0.08, 1.55, 0.14, 2.38, 'steel_paint_blue')
+        cyl(ext, ex_c - sgn_c * 0.85, al_y - 1.38, Z + 1.25, 0.24, 0.06, 12, 'paint_yellow', cap_top=True)
+    # Airlock interior steel ceiling lamps + pressure equalization gauge
+    box(inn, al_xm, al_y, Z + 3.16, 2.6, 0.35, 0.06, 'lamp')
+    light(al_xm, al_y, Z + 2.85, 1150.0, 650.0, (1.0, 0.96, 0.90))
+    sign(ext, "%s CONTAINMENT  —  PERSONNEL AIRLOCK" % unit_name, al_x0 - 0.22, al_y, Z + 3.05, 3.8, 0.38,
+         180.0, bg='paint_yellow', fg='paint_black', border='paint_black')
+
+    # Equipment Hatch (outside, 225 deg): thick bolted pressure barrel
     ah = ang(225)
-    hx, hy = cx + (RO + 0.0) * math.cos(ah), cy + (RO + 0.0) * math.sin(ah)
-    tube(ext, [(hx, hy, Z + 8.0), (hx + 1.4 * math.cos(ah), hy + 1.4 * math.sin(ah), Z + 8.0)], 3.2, 24, 'steel_paint_green')
-    tube(ext, [(hx + 1.4 * math.cos(ah), hy + 1.4 * math.sin(ah), Z + 8.0), (hx + 1.6 * math.cos(ah), hy + 1.6 * math.sin(ah), Z + 8.0)], 2.7, 24, 'steel_dark')
-    # ======================================================================= INTERIOR
-    # crane wall (secondary shield), doors at 0,90,180,270 deg
+    hx, hy = cx + RO * math.cos(ah), cy + RO * math.sin(ah)
+    tube(ext, [(hx, hy, Z + 8.0), (hx + 1.6 * math.cos(ah), hy + 1.6 * math.sin(ah), Z + 8.0)], 3.25, 24, 'steel_dark')
+    tube(ext, [(hx + 1.6 * math.cos(ah), hy + 1.6 * math.sin(ah), Z + 8.0),
+               (hx + 1.85 * math.cos(ah), hy + 1.85 * math.sin(ah), Z + 8.0)], 2.85, 24, 'steel_galv')
+
+    # ======================================================================= INTERIOR ARCHITECTURE
+    # Secondary Shield (Crane Wall): 1.2 m reinforced concrete cylinder with 4 wide arched/framed entries
     CR_IN, CR_OUT = 15.5, 16.7
     n = 64
     for i in range(n):
         a0 = 2 * math.pi * i / n
         a1 = 2 * math.pi * (i + 1) / n
         am = (a0 + a1) / 2
-        door = any(abs(((math.degrees(am) - d + 180) % 360) - 180) < 5.2 for d in DOORS)
+        door = any(abs(((math.degrees(am) - d + 180) % 360) - 180) < 5.5 for d in DOORS)
         if door:
-            ring_seg(inn, cx, cy, Z + 3.0, CR_IN, CR_OUT, DECK - 3.0, a0, a1, 'concrete', cap_bot=True, in_mat='concrete')
+            ring_seg(inn, cx, cy, Z + 3.2, CR_IN, CR_OUT, DECK - 3.2, a0, a1, 'concrete', cap_bot=True, in_mat='concrete')
         else:
             ring_seg(inn, cx, cy, Z, CR_IN, CR_OUT, DECK, a0, a1, 'concrete', in_mat='concrete')
     for d in DOORS:
         for sgn in (-1, 1):
-            a = ang(d + sgn * 5.5)
+            a = ang(d + sgn * 5.6)
             ring_seg(inn, cx, cy, Z, CR_IN, CR_OUT, 3.2, a, a + 1e-4, 'concrete', cap0=True, cap1=True, cap_top=False)
-    # operating deck with holes
+        # Yellow safety header strip over every crane-wall entry + directional placard
+        ad = ang(d)
+        px_d, py_d = cx + (CR_OUT + 0.08) * math.cos(ad), cy + (CR_OUT + 0.08) * math.sin(ad)
+        sign(inn, "%s PRIMARY SHIELD — NSSS LOOP AREA" % unit_name, px_d, py_d, Z + 3.55, 3.2, 0.36,
+             d, bg='paint_yellow', fg='paint_black', border='paint_black')
+
+    # ---- Operating Deck (Z + DECK = 32.0 m) with clear cut-outs for Refueling Canal, SG-A & SG-B, and Helical Stairs
     loops = [90, 270]
-    S = []
-    for d in loops:
-        u = (math.cos(ang(d)), math.sin(ang(d)))
-        S.append((cx + SGR * u[0], cy + SGR * u[1]))
-    PZR = (cx - 8.0 * 1.0 if mirror > 0 else cx + 8.0, cy)   # pressurizer location
+    S = [(cx + SGR * math.cos(ang(d)), cy + SGR * math.sin(ang(d))) for d in loops]
     stair_a0, stair_a1 = 248.0, 352.0
+
     def excl(x, y):
         if abs(x - cx) < 5.2 and abs(y - cy) < 4.6:
             return True
@@ -101,8 +151,10 @@ def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
         if r > 17.2 and stair_a0 - 2 <= a <= stair_a1 + 1:
             return True
         return False
+
     disc_slab(inn, cx, cy, RI, Z + DECK, 0.7, 'concrete_worn', excl)
-    # mezzanine ring in annulus (grating-look steel), skipping stair sector & door arcs
+
+    # ---- Annulus Mezzanine Ring (Z + MEZ = 21.0 m) — checkered steel grating + columns + yellow guardrails
     def excl_m(x, y):
         r = math.hypot(x - cx, y - cy)
         if r < 16.7 or r > RI:
@@ -111,62 +163,103 @@ def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
         if stair_a0 - 4 <= a <= stair_a1 + 4:
             return True
         return False
+
     disc_slab(inn, cx, cy, RI, Z + MEZ, 0.2, 'metal_plate', excl_m, cell=1.0)
     for a in range(0, 360, 30):
         if stair_a0 - 8 <= a <= stair_a1 + 8:
             continue
         x_, y_ = cx + 19.3 * math.cos(ang(a)), cy + 19.3 * math.sin(ang(a))
         cyl(inn, x_, y_, Z, 0.35, MEZ - 0.2, 10, 'steel_dark', cap_top=True)
-    # handrails on mezzanine inner edge
-    pts = [(cx + 16.9 * math.cos(ang(a)), cy + 16.9 * math.sin(ang(a))) for a in range(0, 361, 6) if not (stair_a0 - 6 <= a <= stair_a1 + 6)]
-    rail_line(inn, [p for p in pts if True], Z + MEZ, 'paint_yellow', post=3.0)
-    # curved concrete stairs ground -> deck along the annulus (250->350 deg)
+
+    # Handrails on mezzanine inner edge (split cleanly around stair opening so no bar shoots across gap)
+    pts_m1 = [(cx + 16.9 * math.cos(ang(a)), cy + 16.9 * math.sin(ang(a))) for a in range(0, int(stair_a0) - 5, 6)]
+    pts_m2 = [(cx + 16.9 * math.cos(ang(a)), cy + 16.9 * math.sin(ang(a))) for a in range(int(stair_a1) + 6, 361, 6)]
+    if len(pts_m1) > 1:
+        rail_line(inn, pts_m1, Z + MEZ, 'paint_yellow', post=3.0)
+    if len(pts_m2) > 1:
+        rail_line(inn, pts_m2, Z + MEZ, 'paint_yellow', post=3.0)
+
+    # ---- Curved Annulus Stairs (Ground Z -> Mezzanine -> Operating Deck Z + DECK)
     helical_stairs(inn, cx, cy, 19.6, 1.9, ang(stair_a0), ang(stair_a1), Z, Z + DECK, 0.18)
-    # deck rails around holes (SG holes / cavity)
+
+    # Operating Deck Yellow Safety Guardrails around Refueling Canal, SG Wells & Stairwell
     rail_line(inn, [(cx - 5.2, cy - 4.6), (cx + 5.2, cy - 4.6), (cx + 5.2, cy + 4.6), (cx - 5.2, cy + 4.6)], Z + DECK, closed=True)
     for (sx_, sy_) in S:
         rail_line(inn, [(sx_ - SGH, sy_ - SGH), (sx_ + SGH, sy_ - SGH), (sx_ + SGH, sy_ + SGH), (sx_ - SGH, sy_ + SGH)], Z + DECK, closed=True)
-    # stair-side deck guard
     arc = [(cx + 17.2 * math.cos(ang(a)), cy + 17.2 * math.sin(ang(a))) for a in range(int(stair_a0) - 2, int(stair_a1) + 3, 4)]
     rail_line(inn, arc, Z + DECK, post=2.5)
-    # ---- reactor cavity concrete (primary shield) + refuel cavity + shield plugs
-    ring_seg(inn, cx, cy, Z, 3.15, 5.3, 12.8, 0, 2 * math.pi, 'concrete') if False else None
+
+    # ---- Stainless-Steel Lined Primary Shield Wall & Open Refueling Cavity (lets you see RPV + CRDMs clearly!)
     for i in range(32):
         a0 = 2 * math.pi * i / 32
         a1 = 2 * math.pi * (i + 1) / 32
-        ring_seg(inn, cx, cy, Z, 3.15, 5.3, 13.0, a0, a1, 'concrete', in_mat='concrete')
-    box2(inn, cx - 5.2, cy - 4.6, cx - 4.6, cy + 4.6, Z + 13, Z + DECK, 'concrete')
-    box2(inn, cx + 4.6, cy - 4.6, cx + 5.2, cy + 4.6, Z + 13, Z + DECK, 'concrete')
-    box2(inn, cx - 5.2, cy - 4.6, cx + 5.2, cy - 4.0, Z + 13, Z + DECK, 'concrete')
-    box2(inn, cx - 5.2, cy + 4.0, cx + 5.2, cy + 4.6, Z + 13, Z + DECK, 'concrete')
-    box2(inn, cx - 5.2, cy - 4.6, cx + 5.2, cy + 4.6, Z + 12.8, Z + 13.0, 'concrete', bottom=True)
-    # ---- Combustion Engineering 2x4 NSSS (RPV head, 2 SGs, 4 RCPs, pressurizer, SITs)
+        ring_seg(inn, cx, cy, Z, 3.35, 5.30, 12.8, a0, a1, 'concrete', in_mat='steel_galv')
+    # Upper rectangular refueling canal walls (stainless steel inner liner + concrete backing!)
+    box2(inn, cx - 5.2, cy - 4.6, cx - 4.6, cy + 4.6, Z + 12.8, Z + DECK, 'concrete')
+    box2(inn, cx + 4.6, cy - 4.6, cx + 5.2, cy + 4.6, Z + 12.8, Z + DECK, 'concrete')
+    box2(inn, cx - 5.2, cy - 4.6, cx + 5.2, cy - 4.0, Z + 12.8, Z + DECK, 'concrete')
+    box2(inn, cx - 5.2, cy + 4.0, cx + 5.2, cy + 4.6, Z + 12.8, Z + DECK, 'concrete')
+    # Stainless liner cladding inside refueling canal walls
+    box2(inn, cx - 4.60, cy - 4.0, cx - 4.52, cy + 4.0, Z + 12.8, Z + DECK, 'steel_galv')
+    box2(inn, cx + 4.52, cy - 4.0, cx + 4.60, cy + 4.0, Z + 12.8, Z + DECK, 'steel_galv')
+    box2(inn, cx - 4.60, cy - 4.0, cx + 4.60, cy - 3.92, Z + 12.8, Z + DECK, 'steel_galv')
+    box2(inn, cx - 4.60, cy + 3.92, cx + 4.60, cy + 4.0, Z + 12.8, Z + DECK, 'steel_galv')
+    # Canal floor apron AROUND the circular RPV opening (NOT sealing off the RPV cavity!)
+    for (fx0, fy0, fx1, fy1) in (
+        (cx - 4.6, cy - 4.0, cx - 3.2, cy + 4.0),
+        (cx + 3.2, cy - 4.0, cx + 4.6, cy + 4.0),
+        (cx - 3.2, cy - 4.0, cx + 3.2, cy - 3.2),
+        (cx - 3.2, cy + 3.2, cx + 3.2, cy + 4.0),
+    ):
+        box2(inn, fx0, fy0, fx1, fy1, Z + 12.75, Z + 13.0, 'steel_galv', bottom=True)
+
+    # ---- Refueling Manipulator Bridge Crane on rails along the canal edge!
+    for sy_r in (cy - 4.9, cy + 4.9):
+        box(inn, cx, sy_r, Z + DECK + 0.04, 12.4, 0.14, 0.12, 'steel_dark')
+    br_x = cx + 4.2
+    for dx_g in (-0.55, 0.55):
+        box(inn, br_x + dx_g, cy, Z + DECK + 0.45, 0.22, 10.2, 0.45, 'paint_yellow')
+    box(inn, br_x, cy, Z + DECK + 0.90, 1.45, 10.0, 0.08, 'metal_plate')
+    # Operator control pedestal & fuel-mast tube on refueling bridge
+    box(inn, br_x, cy - 1.8, Z + DECK + 0.98, 0.65, 0.85, 1.15, 'steel_paint_blue')
+    box(inn, br_x - 0.34, cy - 1.8, Z + DECK + 1.65, 0.04, 0.55, 0.35, 'mcr_crt_cyan')
+    cyl(inn, br_x, cy + 0.8, Z + DECK - 1.5, 0.18, 4.6, 12, 'steel_galv', cap_top=True)
+
+    # ---- Unmistakable Operating Deck Equipment Identification Signs!
+    sign(inn, "%s  REACTOR PRESSURE VESSEL & CRDM HEAD" % unit_name,
+         cx - 5.25, cy, Z + DECK + 1.55, 5.2, 0.46, 180.0, bg='paint_black', fg='paint_yellow', border='paint_yellow')
+    sign(inn, "%s  REACTOR CAVITY — REFUELLING CANAL" % unit_name,
+         cx + 5.25, cy, Z + DECK + 1.55, 5.2, 0.46,   0.0, bg='paint_black', fg='paint_yellow', border='paint_yellow')
+
+    # ---- Combustion Engineering 2x4 NSSS (RPV + CRDM array + Lower Vessel, 2 SGs, 4 RCPs, Pressurizer, SITs)
     ce_nsss.build(inn, ext, cx, cy, Z, DECK, RI, mirror)
-    # fan coolers & ductwork in annulus
-    for d in (60, 120, 200, 240, 285 if False else 20):
+
+    # ---- Containment Fan Coolers & Ductwork in Annulus Mezzanine
+    for d in (60, 120, 200, 240, 20):
         a = ang(d)
         x_, y_ = cx + 19.5 * math.cos(a), cy + 19.5 * math.sin(a)
         box(inn, x_, y_, Z + MEZ + 0.2, 3.0, 2.2, 2.6, 'steel_paint_blue', rot=a + math.pi / 2)
         cyl(inn, x_, y_, Z + MEZ + 2.8, 0.9, 0.25, 14, 'steel_dark')
-    # containment spray ring in the dome + header
+
+    # ---- Containment Spray Header Rings in the Upper Dome
     hr = Z + SPRING + 6.0
     ring = [(cx + 13.0 * math.cos(ang(a)), cy + 13.0 * math.sin(ang(a)), hr) for a in range(0, 361, 15)]
     tube(inn, ring, 0.2, 8, 'steel', caps=False)
     ring2 = [(cx + 7.0 * math.cos(ang(a)), cy + 7.0 * math.sin(ang(a)), hr + 4.5) for a in range(0, 361, 15)]
     tube(inn, ring2, 0.15, 8, 'steel', caps=False)
     for a in range(0, 360, 30):
-        strut(inn, (cx + 13.0 * math.cos(ang(a)), cy + 13.0 * math.sin(ang(a)), hr), (cx + 7.0 * math.cos(ang(a)), cy + 7.0 * math.sin(ang(a)), hr + 4.5), 0.12, 'steel')
-        for q in range(2):
-            nx_ = cx + (13.0 - q * 0.4) * math.cos(ang(a + 7)); ny_ = cy + 13.0 * math.sin(ang(a + 7))
-            cyl(inn, nx_, ny_, hr - 0.4, 0.05, 0.4, 6, 'steel')
-    # ---- polar crane (runway at springline radius 21 m, two girders + trolley + hook)
+        strut(inn, (cx + 13.0 * math.cos(ang(a)), cy + 13.0 * math.sin(ang(a)), hr),
+              (cx + 7.0 * math.cos(ang(a)), cy + 7.0 * math.sin(ang(a)), hr + 4.5), 0.12, 'steel')
+
+    # ---- 450-Ton Yellow Polar Crane (runway ring at springline radius 21.0 m, double box-girders, trolley, hook, cab)
     zc = Z + SPRING - 1.2
     runway = [(cx + 21.0 * math.cos(ang(a)), cy + 21.0 * math.sin(ang(a)), zc) for a in range(0, 361, 6)]
     tube(inn, runway, 0.35, 6, 'steel_dark', caps=False)
+    # Polar crane perimeter service catwalk ring + brackets
     for a in range(0, 360, 15):
         x_, y_ = cx + 21.5 * math.cos(ang(a)), cy + 21.5 * math.sin(ang(a))
         box(inn, x_, y_, zc - 1.2, 0.6, 0.6, 1.3, 'steel_dark', rot=ang(a))
-    ca = ang(160 if mirror > 0 else 20)  # crane parked orientation
+    ca = ang(160 if mirror > 0 else 20)
     c_, s_ = math.cos(ca), math.sin(ca)
     for off in (-1.6, 1.6):
         a_ = (cx - 21 * c_ - s_ * off, cy - 21 * s_ + c_ * off, zc + 0.35)
@@ -178,23 +271,42 @@ def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
     box(inn, cx + 3 * c_, cy + 3 * s_, zc + 1.2, 4.0, 3.6, 1.8, 'steel_paint_blue', rot=ca)
     strut(inn, (cx + 3 * c_, cy + 3 * s_, zc + 1.2), (cx + 3 * c_, cy + 3 * s_, zc - 9.0), 0.1, 'steel_dark')
     box(inn, cx + 3 * c_, cy + 3 * s_, zc - 10.0, 1.0, 0.7, 1.0, 'paint_yellow')
-    box(inn, cx - 17 * c_ - 1.6 * (-s_), cy - 17 * s_ + 1.6 * c_, zc - 2.5, 3.0, 3.0, 2.4, 'steel_paint_green', rot=ca)   # operator cab
-    # lights
-    for a in range(0, 360, 30):
+    box(inn, cx - 17 * c_ + 1.6 * s_, cy - 17 * s_ + 1.6 * c_, zc - 2.5, 3.0, 3.0, 2.4, 'steel_paint_green', rot=ca)
+    sign(inn, "450 TON POLAR CRANE  —  %s" % unit_name,
+         cx - 2.5 * s_, cy + 2.5 * c_, zc + 0.45, 7.6, 0.65, math.degrees(ca) + 90.0,
+         bg='paint_black', fg='paint_yellow', border='paint_yellow')
+
+    # ---- Climbable Industrial Caged Ladders (Ground -> Mezzanine -> Operating Deck -> Polar Crane Catwalk!)
+    # Ladder 1: West Annulus Ground (Z) -> Mezzanine (Z+MEZ) at 215 deg
+    la1 = ang(215)
+    register_ladder(inn, cx + (CR_OUT + 0.16) * math.cos(la1), cy + (CR_OUT + 0.16) * math.sin(la1),
+                    Z, Z + MEZ, 215.0, cage=True)
+    # Ladder 2: Mezzanine (Z+MEZ) -> Operating Deck (Z+DECK) at 145 deg
+    la2 = ang(145)
+    register_ladder(inn, cx + (CR_OUT + 0.16) * math.cos(la2), cy + (CR_OUT + 0.16) * math.sin(la2),
+                    Z + MEZ, Z + DECK, 145.0, cage=True)
+    # Ladder 3: Operating Deck (Z+DECK) -> Polar Crane Runway (zc) along inner liner wall at 210 deg
+    la3 = ang(210)
+    register_ladder(inn, cx + (RI - 0.25) * math.cos(la3), cy + (RI - 0.25) * math.sin(la3),
+                    Z + DECK, zc, 30.0, cage=True)
+
+    # ---- Balanced Industrial Lighting (high-contrast industrial warmth + cool reactor cavity glow, ZERO blowout!)
+    for a in range(0, 360, 45):
         x_, y_ = cx + 19.5 * math.cos(ang(a)), cy + 19.5 * math.sin(ang(a))
-        box(inn, x_, y_, Z + MEZ - 0.6, 0.6, 0.15, 0.1, 'lamp')
-        box(inn, x_, y_, Z + DECK - 0.5, 0.6, 0.15, 0.1, 'lamp')
-        if a % 60 == 0:
-            light(x_, y_, Z + MEZ - 1.0, 2000.0, 1100.0, (1.0, 0.95, 0.85))
-            light(x_, y_, Z + DECK - 1.0, 2400.0, 1300.0, (1.0, 0.95, 0.85))
-    for a in range(0, 360, 60):
-        x_, y_ = cx + 10.0 * math.cos(ang(a)), cy + 10.0 * math.sin(ang(a))
-        light(x_, y_, Z + 18.0, 5000.0, 1600.0, (1.0, 0.95, 0.88))
-        light(x_, y_, Z + 40.0, 8000.0, 2600.0, (1.0, 0.95, 0.9))
-        box(inn, x_, y_, Z + DECK + 3.0 if False else Z + 38.0, 1.4, 0.25, 0.12, 'lamp')
-    light(cx, cy, Z + DECK + 4.0, 8000.0, 2200.0, (1.0, 0.96, 0.9))
-    light(cx - 19.0, cy, Z + 3.0, 2200.0, 900.0, (1.0, 0.95, 0.85))
-    light(cx - 19.0, cy + 5, Z + 3.0, 2200.0, 900.0, (1.0, 0.95, 0.85))
-    light(cx - 12.0, cy, Z + 6.0, 3000.0, 1400.0, (1.0, 0.95, 0.85))
-    light(cx, cy, Z + 6.0, 3000.0, 1400.0, (1.0, 0.95, 0.85))
+        box(inn, x_, y_, Z + MEZ - 0.55, 0.7, 0.18, 0.10, 'lamp')
+        box(inn, x_, y_, Z + DECK - 0.50, 0.7, 0.18, 0.10, 'lamp')
+        if a % 90 == 0:
+            light(x_, y_, Z + MEZ - 1.1, 1400.0, 1050.0, (1.0, 0.94, 0.84))
+            light(x_, y_, Z + DECK - 1.1, 1600.0, 1150.0, (1.0, 0.95, 0.86))
+    # High-bay Operating Deck & Dome industrial pendants
+    for a in range(0, 360, 90):
+        x_, y_ = cx + 11.5 * math.cos(ang(a + 45)), cy + 11.5 * math.sin(ang(a + 45))
+        box(inn, x_, y_, Z + 38.0, 1.4, 0.30, 0.14, 'lamp')
+        light(x_, y_, Z + 36.5, 4200.0, 2600.0, (1.0, 0.96, 0.90))
+        light(x_, y_, Z + 16.5, 2600.0, 1400.0, (1.0, 0.94, 0.84))
+    # Hero lighting over RPV head & dramatic cool-blue accent down in the lower reactor cavity!
+    light(cx, cy, Z + DECK + 7.5, 4800.0, 2200.0, (1.0, 0.97, 0.92), shadow=True)
+    light(cx, cy, Z + 10.5, 2400.0, 1100.0, (0.35, 0.72, 1.0))   # cool industrial reactor-pit accent
+    light(cx - 19.0, cy - 1.4, Z + 3.2, 1500.0, 850.0, (1.0, 0.95, 0.86))
+    light(cx - 12.0, cy, Z + 6.5, 1900.0, 1200.0, (1.0, 0.94, 0.84))
     return dict(airlock=(cx - RI - 4.0, cy), top=top)

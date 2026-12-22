@@ -153,6 +153,18 @@ APWRNPC::APWRNPC()
 	Hair->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Hair->SetCastShadow(true);
 
+	Vest = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Vest"));
+	Vest->SetupAttachment(GetMesh());
+	Vest->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Vest->SetCastShadow(true);
+	Vest->SetVisibility(false);
+
+	ChestBadge = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ChestBadge"));
+	ChestBadge->SetupAttachment(GetMesh());
+	ChestBadge->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	ChestBadge->SetCastShadow(false);
+	ChestBadge->SetVisibility(false);
+
 	ToolProp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ToolProp"));
 	ToolProp->SetupAttachment(GetMesh());
 	ToolProp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -212,36 +224,34 @@ void APWRNPC::ApplyLook()
 	static const TCHAR* HairByTone[] = {TEXT("hair_short_blonde"), TEXT("hair_short_brown"), TEXT("hair_short_black"), TEXT("hair_short_black")};
 
 	const TCHAR* Cloth = TEXT("MI_cloth_khaki");
+	const TCHAR* Accent = TEXT("MI_cloth_navy");
 	const TCHAR* HatMesh = TEXT("hardhat_white");
 	bool bWearHat = true;
+	bool bWearVest = false;
 	switch (JobRole)
 	{
-	case EPWRRole::ControlRoomOperator: Cloth = TEXT("MI_cloth_navy"); HatMesh = TEXT("hardhat_white"); break;
-	case EPWRRole::ShiftSupervisor:     Cloth = TEXT("MI_cloth_white"); HatMesh = TEXT("hardhat_white"); break;
-	case EPWRRole::FieldOperator:       Cloth = TEXT("MI_cloth_navy"); HatMesh = TEXT("hardhat_yellow"); break;
-	case EPWRRole::SecurityOfficer:     Cloth = TEXT("MI_paint_black"); HatMesh = TEXT("hardhat_navy"); break;
-	case EPWRRole::Maintenance:         Cloth = TEXT("MI_cloth_denim"); HatMesh = TEXT("hardhat_yellow"); break;
-	case EPWRRole::Engineer:            Cloth = TEXT("MI_cloth_khaki"); HatMesh = TEXT("hardhat_white"); break;
-	case EPWRRole::HealthPhysicist:     Cloth = TEXT("MI_cloth_white"); HatMesh = TEXT("hardhat_yellow"); break;
-	case EPWRRole::Firefighter:         Cloth = TEXT("MI_cloth_orange"); HatMesh = TEXT("hardhat_orange"); break;
-	case EPWRRole::Chemist:             Cloth = TEXT("MI_cloth_white"); bWearHat = false; break;
-	case EPWRRole::Visitor:             Cloth = TEXT("MI_cloth_denim"); bWearHat = false; break;
+	case EPWRRole::ControlRoomOperator: Cloth = TEXT("MI_cloth_navy");   Accent = TEXT("MI_cloth_khaki");    bWearHat = false; break;
+	case EPWRRole::ShiftSupervisor:     Cloth = TEXT("MI_cloth_white");  Accent = TEXT("MI_cloth_navy");     HatMesh = TEXT("hardhat_white"); break;
+	case EPWRRole::FieldOperator:       Cloth = TEXT("MI_cloth_khaki");  Accent = TEXT("MI_cloth_navy");     HatMesh = TEXT("hardhat_white"); bWearVest = true; break;
+	case EPWRRole::SecurityOfficer:     Cloth = TEXT("MI_cloth_navy");   Accent = TEXT("MI_anodized_black"); HatMesh = TEXT("cap_security");  break;
+	case EPWRRole::Maintenance:         Cloth = TEXT("MI_cloth_denim");  Accent = TEXT("MI_cloth_navy");     HatMesh = TEXT("hardhat_orange"); bWearVest = true; break;
+	case EPWRRole::Engineer:            Cloth = TEXT("MI_cloth_khaki");  Accent = TEXT("MI_cloth_white");    HatMesh = TEXT("hardhat_white"); bWearVest = true; break;
+	case EPWRRole::HealthPhysicist:     Cloth = TEXT("MI_cloth_white");  Accent = TEXT("MI_cloth_khaki");    HatMesh = TEXT("hardhat_yellow"); bWearVest = true; break;
+	case EPWRRole::Firefighter:         Cloth = TEXT("MI_cloth_orange"); Accent = TEXT("MI_anodized_black"); HatMesh = TEXT("hardhat_orange"); bWearVest = true; break;
+	case EPWRRole::Chemist:             Cloth = TEXT("MI_cloth_white");  Accent = TEXT("MI_cloth_navy");     bWearHat = false; break;
+	case EPWRRole::Visitor:             Cloth = TEXT("MI_cloth_denim");  Accent = TEXT("MI_cloth_white");    HatMesh = TEXT("hardhat_yellow"); break;
 	}
 
 	USkeletalMeshComponent* M = GetMesh();
-	UMaterialInterface* Skin = LoadMI(Skins[FMath::Clamp(SkinTone, 0, 3)]);
 	UMaterialInterface* Uni = LoadMI(Cloth);
-	if (M)
+	UMaterialInterface* Acc = LoadMI(Accent);
+	if (M && Uni)
 	{
+		// Slot 0 on SKM_Manny/Quinn_Simple is the full body suit; slot 1 is trim/joints -> clothed uniforms!
 		const int32 N = M->GetNumMaterials();
 		for (int32 i = 0; i < N; ++i)
 		{
-			M->SetMaterial(i, (i == 0 && Skin) ? Skin : (Uni ? Uni : Skin));
-		}
-		if (N >= 2 && Skin && Uni)
-		{
-			M->SetMaterial(0, Skin);
-			for (int32 i = 1; i < N; ++i) M->SetMaterial(i, Uni);
+			M->SetMaterial(i, (i == 0) ? Uni : (Acc ? Acc : Uni));
 		}
 	}
 
@@ -250,9 +260,7 @@ void APWRNPC::ApplyLook()
 		if (UStaticMesh* HM = LoadMesh(HatMesh))
 		{
 			Hat->SetStaticMesh(HM);
-			Hat->SetRelativeLocation(FVector(-8.f, 0.f, 168.f));
-			Hat->SetRelativeRotation(FRotator(0, 90.f, 0));
-			Hat->SetRelativeScale3D(FVector(1.2f));
+			PWRAttachMeshToRefBone(M, Hat, TEXT("head"), FVector(0.f, 0.5f, 165.f), FRotator(0.f, 90.f, 0.f), FVector(1.08f));
 			Hat->SetVisibility(true);
 		}
 	}
@@ -268,10 +276,34 @@ void APWRNPC::ApplyLook()
 	if (UStaticMesh* Hs = LoadMesh(HairName))
 	{
 		Hair->SetStaticMesh(Hs);
-		Hair->SetRelativeLocation(FVector(-4.f, 0.f, 162.f));
-		Hair->SetRelativeRotation(FRotator(0, 90.f, 0));
-		Hair->SetRelativeScale3D(FVector(bWearHat ? 1.0f : 1.1f));
+		PWRAttachMeshToRefBone(M, Hair, TEXT("head"), FVector(0.f, -0.5f, 161.5f), FRotator(0.f, 90.f, 0.f), FVector(bWearHat ? 0.96f : 1.04f));
 		Hair->SetVisibility(true);
+	}
+
+	if (Vest)
+	{
+		if (bWearVest)
+		{
+			if (UStaticMesh* VM = LoadMesh(TEXT("vest_hivis")))
+			{
+				Vest->SetStaticMesh(VM);
+				PWRAttachMeshToRefBone(M, Vest, TEXT("spine_03"), FVector(0.f, 3.2f, 126.f), FRotator(0.f, 90.f, 0.f), FVector(0.90f, 1.00f, 0.96f));
+				Vest->SetVisibility(true);
+			}
+		}
+		else
+		{
+			Vest->SetVisibility(false);
+		}
+	}
+	if (ChestBadge)
+	{
+		if (UStaticMesh* BM = LoadMesh(TEXT("prop_badge_lanyard")))
+		{
+			ChestBadge->SetStaticMesh(BM);
+			PWRAttachMeshToRefBone(M, ChestBadge, TEXT("spine_03"), FVector(-7.5f, 13.5f, 132.f), FRotator(0.f, 90.f, 0.f), FVector(1.0f));
+			ChestBadge->SetVisibility(JobRole != EPWRRole::Visitor);
+		}
 	}
 	SetupRoleProp();
 }
@@ -279,64 +311,42 @@ void APWRNPC::ApplyLook()
 void APWRNPC::SetupRoleProp()
 {
 	if (!ToolProp || !GetMesh()) return;
-	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
-	UStaticMesh* Cyl  = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
-	if (!Cube || !Cyl) return;
-
 	const FName SocketName = GetMesh()->DoesSocketExist(TEXT("hand_r")) ? FName(TEXT("hand_r")) : NAME_None;
 	if (SocketName != NAME_None)
 	{
 		ToolProp->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, SocketName);
 	}
 
-	UStaticMesh* Chosen = Cube;
-	const TCHAR* MatName = TEXT("MI_steel_dark");
-	FVector Loc(10.f, 4.f, 0.f);
+	const TCHAR* MeshName = nullptr;
+	FVector Loc(9.f, 3.f, 0.f);
 	FRotator Rot(0.f, 0.f, 0.f);
-	FVector Sc(0.18f, 0.06f, 0.24f);
+	FVector Sc(1.f);
 
 	switch (JobRole)
 	{
-	case EPWRRole::Firefighter: // Bright red fire extinguisher canister!
-		Chosen = Cyl; MatName = TEXT("MI_paint_red");
-		Loc = FVector(12.f, 4.f, -8.f); Rot = FRotator(15.f, 0.f, 0.f); Sc = FVector(0.16f, 0.16f, 0.42f);
-		break;
-	case EPWRRole::HealthPhysicist: // Yellow Geiger-Muller survey wand!
-		Chosen = Cube; MatName = TEXT("MI_paint_yellow");
-		Loc = FVector(18.f, 2.f, 2.f); Rot = FRotator(0.f, 0.f, 0.f); Sc = FVector(0.32f, 0.09f, 0.09f);
-		break;
-	case EPWRRole::Maintenance: // Heavy steel wrench!
-		Chosen = Cube; MatName = TEXT("MI_steel_dark");
-		Loc = FVector(16.f, 2.f, 0.f); Rot = FRotator(0.f, 20.f, 0.f); Sc = FVector(0.34f, 0.06f, 0.04f);
-		break;
-	case EPWRRole::SecurityOfficer: // Dark tactical flashlight / patrol radio!
-		Chosen = Cyl; MatName = TEXT("MI_paint_black");
-		Loc = FVector(14.f, 2.f, 0.f); Rot = FRotator(80.f, 0.f, 0.f); Sc = FVector(0.06f, 0.06f, 0.26f);
-		break;
-	case EPWRRole::Engineer: // Blue engineering tablet!
-		Chosen = Cube; MatName = TEXT("MI_car_blue");
-		Loc = FVector(12.f, 4.f, 4.f); Rot = FRotator(25.f, 0.f, 0.f); Sc = FVector(0.24f, 0.18f, 0.025f);
-		break;
-	case EPWRRole::Chemist: // Cyan glass sample flask!
-		Chosen = Cyl; MatName = TEXT("MI_glass_blue");
-		Loc = FVector(10.f, 2.f, 6.f); Rot = FRotator(0.f, 0.f, 0.f); Sc = FVector(0.09f, 0.09f, 0.20f);
-		break;
-	case EPWRRole::Visitor: // Black handheld camera!
-		Chosen = Cube; MatName = TEXT("MI_paint_black");
-		Loc = FVector(11.f, 2.f, 3.f); Rot = FRotator(0.f, 0.f, 0.f); Sc = FVector(0.11f, 0.16f, 0.11f);
-		break;
-	default: // ControlRoomOperator, ShiftSupervisor, FieldOperator: shift log clipboard!
-		Chosen = Cube; MatName = TEXT("MI_plaster_grey");
-		Loc = FVector(12.f, 5.f, 4.f); Rot = FRotator(22.f, 0.f, 0.f); Sc = FVector(0.26f, 0.20f, 0.02f);
-		break;
+	case EPWRRole::Firefighter:     MeshName = TEXT("prop_flashlight");  Loc = FVector(9.f, 2.f, 0.f);  break;
+	case EPWRRole::HealthPhysicist: MeshName = TEXT("prop_geiger");      Loc = FVector(11.f, 3.f, -2.f); Rot = FRotator(-6.f, 8.f, 0.f); break;
+	case EPWRRole::Maintenance:     MeshName = TEXT("prop_pipe_wrench"); Loc = FVector(10.f, 3.f, 0.f);  Rot = FRotator(0.f, 12.f, 0.f); break;
+	case EPWRRole::SecurityOfficer: MeshName = TEXT("prop_radio");       Loc = FVector(8.f, 3.f, -2.f);  Rot = FRotator(8.f, 80.f, 0.f); break;
+	case EPWRRole::FieldOperator:   MeshName = TEXT("prop_radio");       Loc = FVector(8.f, 3.f, -2.f);  Rot = FRotator(8.f, 80.f, 0.f); break;
+	case EPWRRole::ShiftSupervisor: MeshName = TEXT("prop_keycard");     Loc = FVector(9.f, 2.f, 0.f);   break;
+	case EPWRRole::Engineer:        MeshName = TEXT("prop_radio");       Loc = FVector(8.f, 3.f, -2.f);  Rot = FRotator(8.f, 80.f, 0.f); break;
+	case EPWRRole::Visitor:         MeshName = TEXT("prop_badge_lanyard"); Loc = FVector(9.f, 2.f, -2.f); Rot = FRotator(0.f, 90.f, 0.f); break;
+	default:                        MeshName = nullptr; break;
 	}
 
-	ToolProp->SetStaticMesh(Chosen);
-	if (UMaterialInterface* MI = LoadMI(MatName)) ToolProp->SetMaterial(0, MI);
-	ToolProp->SetRelativeLocation(Loc);
-	ToolProp->SetRelativeRotation(Rot);
-	ToolProp->SetRelativeScale3D(Sc);
-	ToolProp->SetVisibility(true);
+	if (UStaticMesh* PM = MeshName ? LoadMesh(MeshName) : nullptr)
+	{
+		ToolProp->SetStaticMesh(PM);
+		ToolProp->SetRelativeLocation(Loc);
+		ToolProp->SetRelativeRotation(Rot);
+		ToolProp->SetRelativeScale3D(Sc);
+		ToolProp->SetVisibility(true);
+	}
+	else
+	{
+		ToolProp->SetVisibility(false);
+	}
 }
 
 void APWRNPC::PlayRoleAnim(const TCHAR* AssetPath, bool bLoop)
@@ -1217,6 +1227,18 @@ void APWRNPC::Tick(float Dt)
 	if (State == EPWRNPCState::SeatedDriver)
 	{
 		return; // Driven by vehicle attachment
+	}
+
+	// Natural procedural turn-lean & subtle breathing sway on standing/walking NPCs (zero stiff robot motion!)
+	if (!bRagdoll && GetMesh())
+	{
+		const float CurY = GetActorRotation().Yaw;
+		const float YawRate = FMath::FindDeltaAngleDegrees(PrevNPCYaw, CurY) / FMath::Max(Dt, 0.001f);
+		PrevNPCYaw = CurY;
+		const float SpdFrac = FMath::Clamp(GetVelocity().Size2D() / 320.f, 0.f, 1.f);
+		SmoothedNPCLean = FMath::FInterpTo(SmoothedNPCLean, FMath::Clamp(-YawRate * 0.018f * SpdFrac, -5.5f, 5.5f), Dt, 7.f);
+		const float IdleBreath = FMath::Sin(GetWorld()->GetTimeSeconds() * 2.0f + float(LineSalt & 15)) * 0.5f;
+		GetMesh()->SetRelativeRotation(FRotator(SmoothedNPCLean, -90.f, -SpdFrac * 2.2f + IdleBreath));
 	}
 
 	BarkCooldown = FMath::Max(0.f, BarkCooldown - Dt);

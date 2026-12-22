@@ -95,6 +95,14 @@ KINDS = {
              (4.14, 2.00), (4.50, 1.56), (4.88, 1.04)],
         roof=(0.55, 4.02), wins=[(3.44, 4.38)],
         doors=(4.48, 3.38, 2.30), mir=4.30, dual_exhaust=False),
+    'cart': dict(
+        L=2.86, W=1.34, R=0.24, tw=0.16, rear_ax=0.62, front_ax=2.26, track=1.14, mass=520.0, cg=0.40,
+        belt=[(0.0, 0.68), (2.86, 0.68)],
+        hw=[(0.0, 0.65), (2.86, 0.65)],
+        bot=[(0.0, 0.24), (2.86, 0.24)],
+        cab=[(0.9, 0.68), (2.1, 1.82)],
+        roof=(0.95, 2.15), wins=[],
+        doors=(2.05, 1.15, 0.90), mir=2.05, is_cart=True),
 }
 
 
@@ -174,10 +182,62 @@ def _add_wheel_wells(mb, K):
                 mb.face(_facing([p0, p1, q1, q0], (0.0, side, 0.25)), 'paint_black', smooth=True)
 
 
-def _add_interior(mb, K):
-    """Build visible cabin interior: dark tub, dashboard, steering wheel (driver +Y), seats & headrests."""
+def steer_pos(kind):
+    """Return (x, y, z) of the steering wheel hub in car local metres (+y = left/driver in Blender)."""
+    K = KINDS[kind]
+    if K.get('is_cart'):
+        return (0.44, 0.30, 1.04)
     L = K['L']
-    fbelt, fhw, fbot = pchip(K['belt']), pchip(K['hw']), pchip(K['bot'])
+    fbelt = pchip(K['belt'])
+    s_front, s_mid = K['doors'][0], K['doors'][1]
+    x_dash = s_front - L / 2.0 + 0.08
+    z_belt = fbelt(s_mid)
+    return (x_dash - 0.25, 0.38, z_belt - 0.01)
+
+
+def driver_eye_pos(kind):
+    """Return (x, y, z) of the 1st-person driver eye point in car local metres (+y = left/driver in Blender)."""
+    K = KINDS[kind]
+    if K.get('is_cart'):
+        return (-0.06, 0.30, 1.44)
+    L = K['L']
+    fbelt, fcab = pchip(K['belt']), pchip(K['cab'])
+    s_front, s_mid = K['doors'][0], K['doors'][1]
+    x_seat = (s_front + s_mid) * 0.5 - L / 2.0 - 0.16
+    z_roof = fcab(0.5 * (s_front + s_mid))
+    z_belt = fbelt(s_mid)
+    return (x_seat, 0.38, z_belt + (z_roof - z_belt) * 0.62)
+
+
+def steerwheel(kind):
+    """Separate 3-spoke sport/industrial steering wheel mesh pivoted at its hub (0,0,0) so C++ rotates it live!
+    Wheel plane is tilted back 22 deg toward the driver (-X); rotates cleanly around its local X axis."""
+    K = KINDS[kind]
+    r = 0.155 if K.get('is_cart') else 0.175
+    mb = MB('steerwheel_' + kind)
+    n_sw = 20
+    pts = []
+    for k in range(n_sw + 1):
+        a = 2.0 * math.pi * k / n_sw
+        pts.append((0.0, math.cos(a) * r, math.sin(a) * r))
+    tube(mb, pts, 0.018, 8, 'rubber', caps=False)
+    # Center airbag hub + emblem + 3 contoured spokes
+    cyl(mb, 0.0, 0.0, -0.02, 0.056, 0.04, 14, 'car_interior', cap_top=True, cap_bot=True)
+    box(mb, -0.024, 0.0, 0.0, 0.012, 0.040, 0.022, 'car_chrome')
+    for a_deg in (0.0, 180.0, -90.0):
+        ar = math.radians(a_deg)
+        strut(mb, (0.0, 0.0, 0.0), (0.0, math.cos(ar) * (r - 0.01), math.sin(ar) * (r - 0.01)), 0.018, 'steel_galv')
+    # Top 12-o'clock centering stripe
+    box(mb, 0.0, 0.0, r, 0.036, 0.018, 0.022, 'paint_yellow' if K.get('is_cart') else 'paint_red')
+    return mb
+
+
+def _add_interior(mb, K, include_wheel=False):
+    """Build detailed 1st-person cabin interior: dark floor tub, multi-tier dashboard with glowing
+    instrument cluster & infotainment display, center console + shifter, A-pillars, sun visor,
+    rear-view mirror, and sculpted seats with headrests."""
+    L = K['L']
+    fbelt, fhw, fbot, fcab = pchip(K['belt']), pchip(K['hw']), pchip(K['bot']), pchip(K['cab'])
     s_front, s_mid, s_rear = K['doors'][0], K['doors'][1], K['doors'][2]
     x_dash = s_front - L / 2.0 + 0.08
     x_seat_f = (s_front + s_mid) * 0.5 - L / 2.0 - 0.14
@@ -185,31 +245,49 @@ def _add_interior(mb, K):
     hw_cab = fhw(s_mid) * 0.80
     z_floor = fbot(s_mid) + 0.18
     z_belt = fbelt(s_mid)
+    z_roof = fcab(0.5 * (s_front + s_mid))
 
-    # Interior floor & center console
+    # Interior floor, firewall bulkhead & center console tunnel
     cab_len = max(1.1, (s_front - s_rear) + 0.25)
     cab_cx = 0.5 * (s_front + s_rear) - L / 2.0
     box(mb, cab_cx, 0.0, z_floor, cab_len, hw_cab * 1.9, 0.06, 'car_interior')
-    box(mb, cab_cx + 0.15, 0.0, z_floor + 0.06, cab_len * 0.75, 0.22, 0.26, 'car_interior')
+    box(mb, cab_cx + 0.15, 0.0, z_floor + 0.06, cab_len * 0.78, 0.24, 0.26, 'car_interior')
+    # Gear shifter stalk + chrome knob + handbrake lever on center console
+    box(mb, x_dash - 0.28, 0.0, z_floor + 0.32, 0.16, 0.12, 0.04, 'paint_black')
+    strut(mb, (x_dash - 0.28, 0.0, z_floor + 0.34), (x_dash - 0.24, 0.0, z_floor + 0.50), 0.015, 'car_chrome')
+    cyl(mb, x_dash - 0.24, 0.0, z_floor + 0.49, 0.028, 0.045, 10, 'paint_black', cap_top=True)
 
-    # Dashboard & instrument binnacle
-    box(mb, x_dash, 0.0, z_belt - 0.28, 0.34, hw_cab * 1.88, 0.26, 'car_interior')
-    box(mb, x_dash - 0.05, 0.38, z_belt - 0.04, 0.20, 0.42, 0.12, 'paint_black')
+    # Multi-tier sculpted Dashboard + hooded gauge binnacle + glowing digital/analog cluster + infotainment screen!
+    box(mb, x_dash, 0.0, z_belt - 0.30, 0.38, hw_cab * 1.92, 0.28, 'car_interior')
+    box(mb, x_dash - 0.02, 0.0, z_belt - 0.04, 0.32, hw_cab * 1.86, 0.06, 'paint_black')
+    # Driver hooded gauge cluster binnacle (+Y driver side)
+    box(mb, x_dash - 0.08, 0.38, z_belt - 0.02, 0.18, 0.46, 0.14, 'paint_black')
+    # Crisp glowing gauge cluster face (faces -X toward driver!)
+    box(mb, x_dash - 0.175, 0.38, z_belt + 0.01, 0.015, 0.38, 0.095, 'car_dash_glow')
+    # Center touchscreen infotainment & HVAC display (angled toward cabin)
+    box(mb, x_dash - 0.16, 0.0, z_belt - 0.07, 0.04, 0.28, 0.17, 'paint_black')
+    box(mb, x_dash - 0.182, 0.0, z_belt - 0.065, 0.01, 0.24, 0.135, 'mcr_crt_cyan')
+    # Brushed aluminum dash trim accent bar
+    box(mb, x_dash - 0.185, -0.36, z_belt - 0.08, 0.015, 0.42, 0.028, 'car_chrome')
 
-    # Steering column & steering wheel on driver side (+Y in Blender -> -Y left in UE!)
-    sw_x, sw_y, sw_z = x_dash - 0.24, 0.38, z_belt - 0.02
-    strut(mb, (x_dash + 0.05, sw_y, z_belt - 0.10), (sw_x, sw_y, sw_z), 0.035, 'paint_black')
-    # Steering wheel rim (octagonal ring tilted toward driver)
-    n_sw = 12
-    sw_r = 0.175
-    sw_pts = []
-    for k in range(n_sw + 1):
-        a = 2.0 * math.pi * k / n_sw
-        sw_pts.append((sw_x + math.sin(a) * 0.05, sw_y + math.cos(a) * sw_r, sw_z + math.sin(a) * sw_r))
-    tube(mb, sw_pts, 0.020, 6, 'paint_black', caps=False)
-    box(mb, sw_x, sw_y, sw_z, 0.04, 0.10, 0.08, 'car_interior')
+    # Steering column housing (connects dashboard to live rotating steerwheel hub)
+    sw_x, sw_y, sw_z = steer_pos('sedan') if K is KINDS['sedan'] else (x_dash - 0.25, 0.38, z_belt - 0.01)
+    strut(mb, (x_dash + 0.04, sw_y, z_belt - 0.10), (sw_x + 0.02, sw_y, sw_z), 0.042, 'paint_black')
+    if include_wheel:
+        # Static merged traffic car gets a baked-in steering wheel
+        mb.merge(steerwheel('sedan'), sw_x, sw_y, sw_z)
 
-    # Front bucket seats + headrests
+    # Interior A-pillars framing the windshield + upper sun-visor header + rear-view mirror on stalk!
+    x_wind_top = K['roof'][1] - L / 2.0 + 0.06
+    for sy in (-1.0, 1.0):
+        strut(mb, (x_dash + 0.04, sy * hw_cab * 0.94, z_belt),
+              (x_wind_top, sy * hw_cab * 0.78, z_roof - 0.04), 0.038, 'car_interior')
+    box(mb, x_wind_top - 0.04, 0.0, z_roof - 0.05, 0.14, hw_cab * 1.56, 0.06, 'car_interior')
+    strut(mb, (x_wind_top - 0.02, 0.0, z_roof - 0.06), (x_wind_top - 0.06, 0.0, z_roof - 0.16), 0.014, 'paint_black')
+    box(mb, x_wind_top - 0.08, 0.0, z_roof - 0.18, 0.035, 0.22, 0.065, 'paint_black')
+    box(mb, x_wind_top - 0.098, 0.0, z_roof - 0.18, 0.008, 0.19, 0.048, 'car_chrome')
+
+    # Front bucket seats + side bolsters + headrests
     for sy in (0.39, -0.39):
         box(mb, x_seat_f + 0.06, sy, z_floor + 0.08, 0.48, 0.46, 0.14, 'car_interior')
         box(mb, x_seat_f - 0.18, sy, z_floor + 0.20, 0.14, 0.44, 0.56, 'car_interior')
@@ -222,13 +300,85 @@ def _add_interior(mb, K):
         for sy in (-0.42, 0.42):
             box(mb, x_seat_r - 0.22, sy, z_floor + 0.78, 0.10, 0.22, 0.16, 'car_interior')
 
-    # Interior rearview mirror
-    box(mb, x_dash - 0.12, 0.0, z_belt + 0.34, 0.05, 0.22, 0.06, 'paint_black')
+
+def cart_body(color='car_white', include_wheel=False):
+    """High-detail drivable Industrial Electric Plant Utility Cart (Taylor-Dunn / Cushman style):
+    Sculpted front nose cowl with LED headlights & rubber bumper, open walk-in floorboard with pedals,
+    sculpted dashboard with battery-state LCD, 2-person vinyl bench seat + hip bolsters, tubular steel
+    canopy with brushed aluminum roof, clear windshield frame, amber safety strobe beacon, side mirrors,
+    and rear diamond-plate aluminum utility cargo bed carrying a red steel toolbox & orange safety cones!"""
+    mb = MB('carb_%s_cart' % color)
+    # Heavy powder-coated steel chassis frame + lower rocker skirts + rubber front/rear bumpers
+    box(mb, 0.0, 0.0, 0.26, 2.70, 1.24, 0.14, 'steel_dark')
+    box(mb, 1.38, 0.0, 0.28, 0.12, 1.30, 0.16, 'rubber')
+    box(mb, -1.38, 0.0, 0.28, 0.12, 1.30, 0.16, 'rubber')
+    # Walk-in rubber ribbed footwell mat + accelerator & brake pedals
+    box(mb, 0.45, 0.0, 0.40, 0.85, 1.16, 0.03, 'rubber')
+    box(mb, 0.78, 0.22, 0.45, 0.06, 0.08, 0.12, 'steel_galv')
+    box(mb, 0.78, 0.36, 0.46, 0.06, 0.10, 0.10, 'steel_galv')
+    # Sculpted sloped front cowl & wheel fenders (painted body color)
+    box(mb, 0.98, 0.0, 0.40, 0.80, 1.26, 0.48, color)
+    box(mb, 1.22, 0.0, 0.40, 0.34, 1.22, 0.34, color)
+    # Front dark grille recess + twin bright LED headlights + amber turn signals
+    box(mb, 1.39, 0.0, 0.56, 0.04, 0.82, 0.16, 'paint_black')
+    for sy in (-0.44, 0.44):
+        box(mb, 1.38, sy, 0.62, 0.06, 0.20, 0.12, 'car_headlight')
+        box(mb, 1.37, sy * 1.20, 0.62, 0.06, 0.07, 0.10, 'car_amber')
+    # Sculpted Dashboard + Battery State-of-Charge / Speedometer digital display + steering column!
+    box(mb, 0.62, 0.0, 0.86, 0.26, 1.20, 0.16, 'car_interior')
+    box(mb, 0.50, 0.30, 0.96, 0.06, 0.28, 0.10, 'paint_black')
+    box(mb, 0.465, 0.30, 0.97, 0.012, 0.22, 0.07, 'car_dash_glow')
+    box(mb, 0.48, -0.15, 0.93, 0.04, 0.20, 0.08, 'mcr_crt_cyan')
+    # Steering column (+Y driver side)
+    strut(mb, (0.72, 0.30, 0.50), (0.46, 0.30, 1.03), 0.036, 'paint_black')
+    if include_wheel:
+        mb.merge(steerwheel('cart'), 0.44, 0.30, 1.04)
+    # Contoured 2-seat bench + seat base battery box + hip guard bars + backrests
+    box(mb, -0.05, 0.0, 0.40, 0.58, 1.18, 0.34, color)
+    box(mb, 0.00, 0.0, 0.74, 0.48, 1.14, 0.13, 'car_interior')
+    box(mb, -0.22, 0.0, 0.88, 0.13, 1.12, 0.42, 'car_interior')
+    for sy in (-0.58, 0.58):
+        strut(mb, (-0.18, sy, 0.82), (0.18, sy, 0.86), 0.022, 'steel_dark')
+        strut(mb, (0.18, sy, 0.86), (0.18, sy, 0.72), 0.022, 'steel_dark')
+    # Tubular black steel overhead canopy struts + brushed roof canopy + amber revolving safety beacon!
+    for sx_p, sy_p in ((0.68, -0.56), (0.68, 0.56), (-0.30, -0.56), (-0.30, 0.56)):
+        strut(mb, (sx_p, sy_p, 0.88), (sx_p - (0.12 if sx_p > 0 else 0.0), sy_p, 1.84), 0.026, 'steel_dark')
+    box(mb, 0.14, 0.0, 1.84, 1.38, 1.26, 0.06, color)
+    box(mb, 0.14, 0.0, 1.81, 1.32, 1.20, 0.025, 'car_interior')
+    # Roof amber safety strobe beacon + side mirrors
+    cyl(mb, 0.14, 0.0, 1.90, 0.055, 0.04, 12, 'steel_dark', cap_top=True)
+    cyl(mb, 0.14, 0.0, 1.94, 0.062, 0.11, 12, 'car_amber', cap_top=True)
+    for sy in (-0.64, 0.64):
+        box(mb, 0.58, sy, 1.48, 0.06, 0.14, 0.11, 'paint_black')
+    # Windshield surround frame (leaving center glass clear for crisp 1st-person driving view!)
+    box(mb, 0.61, 0.0, 1.04, 0.03, 1.12, 0.03, 'steel_dark')
+    box(mb, 0.56, 0.0, 1.78, 0.03, 1.12, 0.03, 'steel_dark')
+    # Rear diamond-plate aluminum cargo flatbed + side stake rails + red mechanic toolbox + 2 orange traffic cones!
+    box(mb, -0.82, 0.0, 0.44, 1.08, 1.24, 0.10, 'metal_plate')
+    box(mb, -1.34, 0.0, 0.54, 0.06, 1.24, 0.28, 'steel_galv')
+    for sy in (-0.59, 0.59):
+        box(mb, -0.82, sy, 0.54, 1.06, 0.05, 0.28, 'steel_galv')
+    # Rear LED taillights + "PLANT OPS" license tag
+    for sy in (-0.46, 0.46):
+        box(mb, -1.38, sy, 0.48, 0.04, 0.18, 0.09, 'car_taillight')
+    # Red steel plant mechanic toolbox + 2 safety cones in cargo bed!
+    box(mb, -0.68, -0.22, 0.54, 0.52, 0.30, 0.28, 'cast_iron_red')
+    box(mb, -0.68, -0.22, 0.82, 0.16, 0.04, 0.05, 'car_chrome')
+    for cy_c in (0.24, 0.42):
+        box(mb, -0.96, cy_c, 0.54, 0.22, 0.22, 0.03, 'paint_black')
+        cyl(mb, -0.96, cy_c, 0.57, 0.08, 0.34, 10, 'cloth_orange', r_top=0.02, cap_top=True)
+        cyl(mb, -0.96, cy_c, 0.72, 0.058, 0.06, 10, 'hivis_reflect', r_top=0.048, cap_top=False)
+    return mb
 
 
 def car_door_left(color, kind):
     """Build separate hinged left (driver) door mesh pivoted at its front hinge (0,0,0) in Blender."""
     K = KINDS[kind]
+    if K.get('is_cart'):
+        # Open-sided electric utility cart has a minimal hinged safety hip-bar (zero bulky door!)
+        mb = MB('cardoor_%s_%s' % (color, kind))
+        box(mb, -0.35, 0.0, 0.76, 0.55, 0.03, 0.03, 'steel_dark')
+        return mb
     L = K['L']
     fbelt, fhw, fbot, fcab = pchip(K['belt']), pchip(K['hw']), pchip(K['bot']), pchip(K['cab'])
     hx, hy, _, _ = door_hinge(kind)
@@ -296,6 +446,8 @@ def car_door_left(color, kind):
 def car_body(color, kind, detail=True, open_driver_door=True):
     """Build sculpted modern car body shell (with wheel wells, interior, bumpers, grille, lights)."""
     K = KINDS[kind]
+    if K.get('is_cart'):
+        return cart_body(color, include_wheel=(not open_driver_door))
     L, W, R = K['L'], K['W'], K['R']
     mb = MB('carb_%s_%s' % (color, kind))
     fbelt, fhw, fbot = pchip(K['belt']), pchip(K['hw']), pchip(K['bot'])
@@ -451,7 +603,7 @@ def car_body(color, kind, detail=True, open_driver_door=True):
 
     # ---- Recessed wheel wells + visible cabin interior
     _add_wheel_wells(mb, K)
-    _add_interior(mb, K)
+    _add_interior(mb, K, include_wheel=(not open_driver_door))
 
     # ---- Sculpted Front Fascia: grille, slats, chrome surround, badge, multi-element headlights, fogs, plate
     zf = fbelt(L - 0.12)
@@ -667,10 +819,15 @@ def vehicle_info(kind):
     K = KINDS[kind]
     L = K['L']
     hx, hy, _, _ = door_hinge(kind)
+    sx, sy, sz = steer_pos(kind)
+    ex, ey, ez = driver_eye_pos(kind)
     return dict(
         L=L, W=K['W'], R=K['R'], track=K['track'], mass=K['mass'],
         front_x=round(K['front_ax'] - L / 2.0, 3),
         rear_x=round(K['rear_ax'] - L / 2.0, 3),
         door_hinge_x=round(hx, 3),
         door_hinge_y=round(hy, 3),
+        steer_x=round(sx, 3), steer_y=round(sy, 3), steer_z=round(sz, 3),
+        eye_x=round(ex, 3), eye_y=round(ey, 3), eye_z=round(ez, 3),
+        is_cart=bool(K.get('is_cart', False)),
     )

@@ -110,13 +110,13 @@ def fill_room(mb, kind, x0, y0, x1, y1, z, H, rng):
         return
     cxm, cym = (x0 + x1) / 2, (y0 + y1) / 2
     # Architectural polish for every plant interior room: safety-yellow equipment boundary stripes,
-    # overhead structural steel I-beams, and a wall-mounted red fire extinguisher cabinet!
+    # overhead structural steel I-beams, and a real 3D recessed fire extinguisher cabinet!
     box(mb, cxm, y0 + 0.38, z + 0.012, w - 0.8, 0.08, 0.008, 'paint_yellow')
     box(mb, cxm, y1 - 0.38, z + 0.012, w - 0.8, 0.08, 0.008, 'paint_yellow')
     for bx_i in range(max(1, int(w // 5.5))):
         bx = x0 + 2.5 + bx_i * (w - 4.0) / max(1, int(w // 5.5))
         box(mb, bx, cym, z + H - 0.45, 0.22, d - 0.4, 0.30, 'steel_dark')
-    box(mb, x0 + 0.20, y0 + 1.0, z + 1.15, 0.20, 0.38, 0.72, 'paint_red')
+    fire_cabinet(mb, x0 + 0.14, y0 + 1.1, z + 1.05, yaw_deg=0.0)
     if kind == 'pumps':
         n = max(1, int((w - 2) // 4.2))
         for i in range(n):
@@ -175,14 +175,25 @@ def fill_room(mb, kind, x0, y0, x1, y1, z, H, rng):
             duct(mb, px, cym, px, y1 - 0.3, z + H - 1.6, 1.0, 0.8)
         duct(mb, x0 + 0.5, y1 - 0.8, x1 - 0.5, y1 - 0.8, z + H - 1.0, 1.2, 0.8)
     elif kind == 'valves':
-        n = max(1, int(w // 1.6))
+        n = max(1, int((w - 1.2) // 1.9))
         for i in range(n):
-            xx = x0 + 1.0 + i * 1.6
-            # process lines: insulation or bare steel; safety paint only on a few handwheels
-            tube(mb, [(xx, y0 + 0.6, z + 0.3), (xx, y0 + 0.6, z + 3.0), (xx, y1 - 0.6, z + 3.0)], 0.12, 8, rng.choice(['steel', 'steel_insulation', 'steel_dark']))
-            valve(mb, xx, y0 + 0.6, z + 1.5, rng.choice(['steel_dark', 'steel', 'paint_red' if i % 5 == 0 else 'steel_dark']), 1.2)
-            valve(mb, xx, cym, z + 3.0, 'steel_dark', 1.0)
-        catwalk(mb, x0 + 0.3, cym - 1.0, x1 - 0.3, cym + 1.0, z + 2.0, 'SN') if False else None
+            xx = x0 + 1.2 + i * 1.9
+            pmat = rng.choice(['steel', 'steel_insulation', 'steel_dark'])
+            # Floor anchor flange plate + vertical riser + flanged gate valve + horizontal header
+            cyl(mb, xx, y0 + 0.85, z, 0.26, 0.06, 12, 'steel_dark', cap_top=True)
+            tube(mb, [(xx, y0 + 0.85, z + 0.06), (xx, y0 + 0.85, z + 3.2), (xx, y1 - 0.85, z + 3.2)], 0.13, 12, pmat)
+            # Bolted flanged valve body + handwheel mounted cleanly on riser (no floating black rings!)
+            cyl(mb, xx, y0 + 0.85, z + 1.35, 0.20, 0.36, 12, 'steel_dark', cap_top=True, cap_bot=True)
+            cyl(mb, xx, y0 + 0.85, z + 1.32, 0.24, 0.05, 12, 'steel', cap_top=True, cap_bot=True)
+            cyl(mb, xx, y0 + 0.85, z + 1.68, 0.24, 0.05, 12, 'steel', cap_top=True, cap_bot=True)
+            # Horizontal stem + spoked valve handwheel facing into walkway
+            tube(mb, [(xx, y0 + 0.85, z + 1.53), (xx, y0 + 1.22, z + 1.53)], 0.03, 8, 'steel')
+            hw_mat = 'paint_red' if i % 4 == 0 else 'steel_dark'
+            tube(mb, [(xx + 0.18 * math.cos(a), y0 + 1.22, z + 1.53 + 0.18 * math.sin(a)) for a in [k * math.pi / 6 for k in range(13)]], 0.02, 6, hw_mat, caps=False)
+            # Ceiling pipe hanger rod
+            cyl(mb, xx, cym, z + 3.2, 0.02, H - 3.6, 6, 'steel_dark')
+        # Horizontal floor header connecting risers cleanly
+        tube(mb, [(x0 + 0.8, y0 + 0.85, z + 0.55), (x1 - 0.8, y0 + 0.85, z + 0.55)], 0.16, 12, 'steel_insulation')
     else:  # storage
         rows = max(1, int((d - 2.0) // 2.2))
         for r_ in range(rows):
@@ -194,4 +205,4 @@ def fill_room(mb, kind, x0, y0, x1, y1, z, H, rng):
             for k in range(int((w - 2) // 1.4)):
                 if rng.random() < 0.7:
                     box(mb, x0 + 1.7 + k * 1.4, yy, z + 0.36 + rng.randint(0, 3) * 0.65, 1.0, 0.8, 0.45, rng.choice(['wood', 'cardboard']))
-    ceiling_lights(mb, x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5, z + H - 0.1, max(1, int(w // 6)), max(1, int(d // 6)), lm=(w * d > 60), i=2200.0, r=800.0, every=2)
+    ceiling_lights(mb, x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5, z + H - 0.1, max(1, int(w // 6)), max(1, int(d // 6)), lm=(w * d > 75), i=1150.0, r=780.0, every=3)

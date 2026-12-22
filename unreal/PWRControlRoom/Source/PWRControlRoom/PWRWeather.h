@@ -46,9 +46,9 @@ public:
 	/** Coastal marine layer (low stratus, haze) 0..1 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather", meta = (ClampMin = "0", ClampMax = "1")) float MarineLayer = 0.f;
 
-	/** Auto-exposure EV100 limits. A 10 lux sun lit scene sits near EV 3, moonlit near EV -2. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float ExpMinDay = -1.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float ExpMinNight = 0.5f;
+	/** Auto-exposure EV100 limits. Day sits near EV 3, twilight/night near EV -0.35 so sodium yard lights & domes glow realistically without clipping pavement white. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float ExpMinDay = -0.8f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float ExpMinNight = -0.35f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float ExpMax = 9.f;
 
 	UFUNCTION(BlueprintCallable, Category = "PWR|Weather") void SetPreset(const FString& Name);

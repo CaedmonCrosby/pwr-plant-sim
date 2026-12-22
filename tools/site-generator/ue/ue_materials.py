@@ -156,6 +156,8 @@ def new_mat(name):
 
 
 def build_master_tex(macro_tex, def_norm, def_diff):
+    """Dual-scale world-space PBR textured master material: kills tiling repetition AND adds subtle
+    roughness micro-variation so concrete, asphalt, brick & metal look photographic at every distance."""
     m = new_mat("M_Tex")
     g = G(m)
     tc = g.n(unreal.MaterialExpressionTextureCoordinate, -1400, 0)
@@ -165,17 +167,23 @@ def build_master_tex(macro_tex, def_norm, def_diff):
     nor = g.tex("Normal", def_norm, -900, 100, uv, normal=True)
     rough = g.tex("Rough", def_diff, -900, 400, uv)
     tint = g.vec("Tint", unreal.LinearColor(1, 1, 1, 1), -900, -420)
-    mw = g.world_macro_uv(0.0011, -1500, 700)
-    macro = g.tex("Macro", macro_tex, -900, 700, mw)
-    mac = g.lerp(0.72, 1.18, g.mask(macro, -700, 700, r=True), -500, 700)
+    # Dual-scale world-space grunge break-up (large 9 m weathering + medium 2.2 m surface variation)
+    mw1 = g.world_macro_uv(0.0011, -1500, 700)
+    macro1 = g.tex("Macro", macro_tex, -900, 700, mw1)
+    mw2 = g.world_macro_uv(0.0046, -1500, 920)
+    macro2 = g.tex("MacroFine", macro_tex, -900, 920, mw2)
+    m_blend = g.mul(g.mask(macro1, -700, 700, r=True), g.mask(macro2, -700, 920, r=True), -580, 780)
+    mac = g.lerp(0.76, 1.18, m_blend, -440, 760)
     c1 = g.mul(base, tint, -600, -200)
-    c2 = g.mul(c1, mac, -400, -200)
+    c2 = g.mul(c1, mac, -320, -200)
     g.prop(c2, unreal.MaterialProperty.MP_BASE_COLOR)
     g.prop(nor, unreal.MaterialProperty.MP_NORMAL)
-    rm = g.mul(g.mask(rough, -700, 400, r=True), g.scalar("RoughMul", 1.0, -900, 560), -400, 400)
+    # Modulate roughness slightly with world macro so surfaces catch natural specular variation (zero flat plastic!)
+    r_var = g.lerp(0.84, 1.16, g.mask(macro2, -600, 980, r=True), -420, 620)
+    rm = g.mul(g.mul(g.mask(rough, -700, 400, r=True), g.scalar("RoughMul", 1.0, -900, 560), -520, 400), r_var, -340, 440)
     use = g.scalar("UseRough", 1.0, -700, 520)
     rb = g.scalar("RoughBase", 0.6, -700, 580)
-    rr = g.lerp(rb, rm, use, -200, 450)
+    rr = g.lerp(rb, rm, use, -180, 450)
     g.prop(rr, unreal.MaterialProperty.MP_ROUGHNESS)
     g.prop(g.scalar("Metal", 0.0, -400, 300), unreal.MaterialProperty.MP_METALLIC)
     mel.recompile_material(m)
@@ -184,36 +192,36 @@ def build_master_tex(macro_tex, def_norm, def_diff):
 
 
 def build_master_flat(macro_tex, detail_nor):
+    """Dual-scale world-space PBR flat/painted/metallic material with roughness break-up & micro-normal."""
     m = new_mat("M_Flat")
     g = G(m)
     col = g.vec("Color", unreal.LinearColor(0.5, 0.5, 0.5, 1), -900, -200)
-    mw = g.world_macro_uv(0.0013, -1500, 500)
+    mw = g.world_macro_uv(0.0014, -1500, 500)
     macro = g.tex("Macro", macro_tex, -900, 500, mw)
     gr = g.scalar("Grime", 0.22, -900, 700)
-    # factor = 1 - grime + grime*2*macro
-    k = g.lerp(g.n(unreal.MaterialExpressionOneMinus, -700, 700), 1.0, 0.5, -500, 700) if False else None
     mv = g.mask(macro, -700, 500, r=True)
-    f = g.lerp(g.n(unreal.MaterialExpressionOneMinus, -600, 760), 1.0, mv, -400, 560)
-    g.c(gr, f.get_editor_property('a') if False else f, 'A') if False else None
-    # simpler: lerp(1-grime, 1.05, macro)
     omg = g.n(unreal.MaterialExpressionOneMinus, -700, 760)
     g.c(gr, omg)
-    fac = g.n(unreal.MaterialExpressionLinearInterpolate, -400, 600, const_b=1.1)
+    fac = g.n(unreal.MaterialExpressionLinearInterpolate, -400, 600, const_b=1.08)
     g.c(omg, fac, 'A')
     g.c(mv, fac, 'Alpha')
     cc = g.mul(col, fac, -200, -100)
     g.prop(cc, unreal.MaterialProperty.MP_BASE_COLOR)
     tc = g.n(unreal.MaterialExpressionTextureCoordinate, -1400, 100)
-    dt = g.scalar("DetailTile", 0.6, -1400, 220)
+    dt = g.scalar("DetailTile", 0.65, -1400, 220)
     uv = g.mul(tc, dt, -1200, 100)
     dn = g.tex("DetailNormal", detail_nor, -900, 100, uv, normal=True)
     ns = g.scalar("DetailStrength", 0.35, -900, 260)
     flat = g.n(unreal.MaterialExpressionConstant3Vector, -900, 330, constant=unreal.LinearColor(0, 0, 1, 0))
     nn = g.lerp(flat, dn, ns, -600, 150)
     g.prop(nn, unreal.MaterialProperty.MP_NORMAL)
-    g.prop(g.scalar("Rough", 0.6, -400, 250), unreal.MaterialProperty.MP_ROUGHNESS)
-    g.prop(g.scalar("Metal", 0.0, -400, 330), unreal.MaterialProperty.MP_METALLIC)
-    em = g.vec("Emissive", unreal.LinearColor(0, 0, 0, 1), -400, 400)
+    # Subtle macro roughness modulation driven by grime so metals/paints feel lived-in, never uniform plastic!
+    r_base = g.scalar("Rough", 0.6, -550, 250)
+    r_mod = g.lerp(0.88, 1.14, mv, -450, 310)
+    r_out = g.mul(r_base, r_mod, -250, 260)
+    g.prop(r_out, unreal.MaterialProperty.MP_ROUGHNESS)
+    g.prop(g.scalar("Metal", 0.0, -400, 380), unreal.MaterialProperty.MP_METALLIC)
+    em = g.vec("Emissive", unreal.LinearColor(0, 0, 0, 1), -400, 450)
     g.prop(em, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     mel.recompile_material(m)
     eal.save_loaded_asset(m)
@@ -574,9 +582,15 @@ def run():
         'shingle': ((72, 66, 62), 0.92, 0.0), 'cable': ((16, 16, 16), 0.6, 0.0), 'insulator': ((142, 92, 52), 0.12, 0.0),
         'razor': ((155, 155, 155), 0.4, 1.0), 'road_line_white': ((236, 236, 230), 0.55, 0.0), 'road_line_yellow': ((242, 192, 20), 0.55, 0.0),
         'bark': ((72, 54, 40), 0.95, 0.0), 'palm_trunk': ((112, 96, 76), 0.95, 0.0), 'billboard_ad': ((236, 206, 42), 0.4, 0.0),
-        'car_white': ((236, 236, 236), 0.22, 0.35), 'car_black': ((14, 14, 16), 0.22, 0.35), 'car_blue': ((22, 46, 122), 0.22, 0.35),
-        'car_red': ((142, 12, 16), 0.22, 0.35), 'car_silver': ((172, 174, 178), 0.25, 0.5), 'car_grey': ((90, 92, 96), 0.25, 0.4),
-        'car_green': ((32, 82, 52), 0.22, 0.35), 'car_yellow': ((240, 190, 10), 0.3, 0.2),
+        'car_white': ((236, 236, 236), 0.16, 0.35), 'car_black': ((14, 14, 16), 0.16, 0.35), 'car_blue': ((22, 46, 122), 0.16, 0.35),
+        'car_red': ((142, 12, 16), 0.16, 0.35), 'car_silver': ((172, 174, 178), 0.18, 0.60), 'car_grey': ((90, 92, 96), 0.18, 0.45),
+        'car_green': ((32, 82, 52), 0.16, 0.35), 'car_yellow': ((236, 184, 14), 0.22, 0.22),
+        'car_chrome': ((218, 222, 228), 0.10, 0.96), 'car_interior': ((34, 36, 40), 0.78, 0.02),
+        # Industrial containment steel liner, realistic 3D equipment metals & hi-vis safety materials!
+        'cont_liner_blue': ((42, 88, 134), 0.44, 0.38),
+        'hivis_yellow': ((214, 242, 28), 0.68, 0.0), 'hivis_reflect': ((228, 234, 240), 0.16, 0.85),
+        'brass': ((196, 158, 64), 0.24, 0.92), 'cast_iron_red': ((148, 30, 26), 0.56, 0.32),
+        'anodized_black': ((24, 26, 30), 0.34, 0.72), 'badge_card': ((242, 244, 246), 0.26, 0.0),
         'container_blue': ((30, 70, 130), 0.55, 0.2), 'container_red': ((150, 36, 30), 0.55, 0.2), 'container_green': ((40, 110, 70), 0.55, 0.2),
         'container_grey': ((120, 126, 128), 0.55, 0.2),
         'dirt': ((148, 122, 90), 0.95, 0.0),
@@ -594,6 +608,8 @@ def run():
     E = {
         'lamp': (14.0, 12.5, 10.0), 'screen': (0.05, 0.22, 0.55), 'screen_green': (0.06, 0.30, 0.10), 'led_green': (0.1, 4.0, 0.4),
         'led_red': (4.0, 0.15, 0.1), 'led_blue': (0.3, 1.0, 4.0), 'led_red_big': (40.0, 2.0, 2.0),
+        'car_headlight': (16.0, 15.2, 13.0), 'car_taillight': (9.5, 0.35, 0.20),
+        'car_amber': (8.5, 3.6, 0.15), 'car_dash_glow': (0.18, 1.65, 1.35),
     }
     for k, e in E.items():
         out[k] = flat(k, (10, 10, 10), 0.4, 0.0, emissive=e, grime=0.0, detail=0.0)

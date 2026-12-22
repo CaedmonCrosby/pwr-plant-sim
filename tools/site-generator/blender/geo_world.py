@@ -185,12 +185,12 @@ def plan_corridors():
         P = d['P']
         z = smooth(hz(P), 8 if d['w'] > 9 else 6)
         small = d['hw'] in ('path', 'track', 'cycleway')
-        hf.add_corridor(P, z, d['w'] / 2 + (0.6 if small else 1.4), flat=3.0, blend=6.0 if small else 11.0)
+        hf.add_corridor(P, z, d['w'] / 2 + (1.0 if small else 2.4), flat=4.0, blend=8.0 if small else 14.0)
         d['zprof'] = z
         n += 1
-    # the graded access road into the plant
+    # the graded access road into the plant (wide corridor so zero hillside pokes through asphalt!)
     ac = dens([(-162.0, -250.0), (-120.0, -238.0), (-100.0, -215.0), (-88.0, -190.0), (-84.0, -168.0)], 3.0)
-    hf.add_corridor(ac, smooth(hz(ac), 3), 5.0, flat=3.0, blend=8.0)
+    hf.add_corridor(ac, smooth(hz(ac), 3), 7.0, flat=4.5, blend=13.0)
     for i, r in enumerate(W['rails']):
         d = _rail_prep(i, r)
         if d is None or d['bridge']:
@@ -217,8 +217,8 @@ def build_roads(rng):
             z = za + (zb - za) * np.linspace(0, 1, n)
             z = np.maximum(z, zt)
         else:
-            z = smooth(zt, 2)
-        z = z + 0.16
+            z = np.maximum(smooth(zt, 2), zt)
+        z = z + 0.18
         P3 = [(P[i][0], P[i][1], float(z[i])) for i in range(len(P))]
         emit('GRoad', P3, w, mat)
         OCC.line(P, w / 2 + 2.5)
@@ -726,8 +726,9 @@ def build_helipad_parking(rng):
 
 
 def local_build(fn, names, targets, x, y, dz, rot_deg, *a, **k):
-    """Run a builder in local coordinates (origin, z as built) and merge it rotated/translated, moving new lights/instances too."""
+    """Run a builder in local coordinates (origin, z as built) and merge it rotated/translated, moving new lights/instances/ladders too."""
     nl = len(LIGHTS)
+    nlad = len(LADDERS)
     ni = {kk: len(v) for kk, v in INST.items()}
     temps = [MB(n) for n in names]
     fn(*temps, *a, **k)
@@ -740,6 +741,13 @@ def local_build(fn, names, targets, x, y, dz, rot_deg, *a, **k):
         L['x'] = px * c - py * s + x
         L['y'] = px * s + py * c + y
         L['z'] = L['z'] + dz
+    for ld in LADDERS[nlad:]:
+        px, py = ld['x'], ld['y']
+        ld['x'] = px * c - py * s + x
+        ld['y'] = px * s + py * c + y
+        ld['z0'] = ld['z0'] + dz
+        ld['z1'] = ld['z1'] + dz
+        ld['yaw'] = ld['yaw'] + rot_deg
     for kk, lst in INST.items():
         for idx in range(ni.get(kk, 0), len(lst)):
             px, py, pz, r, sc = lst[idx]

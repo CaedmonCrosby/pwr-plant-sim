@@ -142,9 +142,14 @@ protected:
 	UPROPERTY() TObjectPtr<UTextRenderComponent> Tag;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Hat;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Hair;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> Vest;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> ChestBadge;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> ToolProp;
 	UPROPERTY() TObjectPtr<UPointLightComponent> CameraFlash;
 	UPROPERTY() TObjectPtr<UAudioComponent> VoiceAudio;
+
+	float PrevNPCYaw = 0.f;
+	float SmoothedNPCLean = 0.f;
 
 	FString VoiceProfile = TEXT("m0");
 	float VoicePitch = 1.f;

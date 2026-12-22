@@ -430,42 +430,82 @@ def snubber_pair(length=1.2):
 
 
 def rpv_head_assembly(seg=56):
-    """Reactor vessel upper section visible in the cavity: closure head flange, head dome with CEDM nozzles,
-    CEDM cooling shroud with cable bundles, lifting rig. z=0 at the vessel flange."""
+    """Realistic PWR Reactor Pressure Vessel closure head + Integrated Head Package (IHP):
+    Heavy bolted steel vessel flange (48 tensioned studs + nuts), hemispherical dome,
+    visible circular array of stainless CRDM control-rod drive housings (matching reference cutaways),
+    open-frame yellow/steel IHP lifting tripod & seismic tie-back ring, and cable bridge.
+    z=0 at the vessel flange."""
     m = MB("rpv")
-    r = 2.6
-    # vessel flange + closure studs
-    cyl(m, 0, 0, -0.5, r + 0.55, 0.5, seg, 'steel_dark', cap_top=True)
-    cyl(m, 0, 0, 0.0, r + 0.5, 0.6, seg, 'steel', cap_top=True)
-    bolts(m, 0, 0, 0.55, r + 0.28, 48, 0.07, 0.35, 'steel_dark')
-    # closure head dome
-    hp = [(r + 0.1, 0.6)] + [((r + 0.1) * math.cos(t), 0.6 + 1.5 * math.sin(t)) for t in [k * (math.pi / 2) / 14 for k in range(1, 15)]]
+    r = 2.65
+    # Heavy forged lower vessel flange + upper closure head flange + 48 large tensioned closure studs
+    cyl(m, 0, 0, -0.55, r + 0.58, 0.55, seg, 'steel_dark', cap_top=True)
+    cyl(m, 0, 0,  0.00, r + 0.54, 0.62, seg, 'steel', cap_top=True)
+    cyl(m, 0, 0,  0.62, r + 0.38, 0.14, seg, 'steel_galv', cap_top=True)
+    bolts(m, 0, 0, 0.58, r + 0.34, 48, 0.068, 0.42, 'steel_dark')
+    # Closure head hemispherical dome (machined stainless / insulated silver shell)
+    hp = [(r + 0.12, 0.68)] + [((r + 0.12) * math.cos(t), 0.68 + 1.55 * math.sin(t))
+                                for t in [k * (math.pi / 2) / 14 for k in range(1, 15)]]
     lathe(m, 0, 0, 0, hp, seg, 'steel_insulation')
-    # CEDM shroud (tall cylinder with louvres) + lifting tripod
+    # Visible array of 37 Control Rod Drive Mechanism (CRDM) housings rising out of the head!
+    # Center + 2 concentric rings of stainless magnetic-jack housings + top coil stacks
+    crdm_pts = [(0.0, 0.0)]
+    for ring_r, cnt in ((0.62, 6), (1.18, 12), (1.68, 18)):
+        for k in range(cnt):
+            a = 2.0 * math.pi * k / cnt
+            crdm_pts.append((ring_r * math.cos(a), ring_r * math.sin(a)))
+    for (cx_, cy_) in crdm_pts:
+        rr_ = math.hypot(cx_, cy_)
+        # Dome surface height at radius rr_
+        zd = 0.68 + 1.55 * math.sqrt(max(0.05, 1.0 - (rr_ / (r + 0.12)) ** 2)) - 0.12
+        # Stainless pressure housing tube
+        cyl(m, cx_, cy_, zd, 0.075, 4.45 - (zd - 1.6) * 0.4, 10, 'steel_galv', cap_top=True)
+        # Magnetic jack coil stack jacket (distinctive orange-amber / dark steel banded coils!)
+        cyl(m, cx_, cy_, zd + 1.35, 0.105, 1.55, 10, 'steel_paint_blue', cap_top=True)
+        cyl(m, cx_, cy_, zd + 3.05, 0.095, 0.25, 10, 'paint_yellow', cap_top=True)
+    # Open-frame Integrated Head Package (IHP) seismic support ring & cooling shroud posts (lets you SEE the CRDMs!)
     sh = MB("sh")
-    lathe(sh, 0, 0, 0, [(1.9, 0.0), (1.9, 4.6)], 40, 'steel')
-    for k in range(40):
-        ar = 2 * math.pi * k / 40
-        box(sh, 1.93 * math.cos(ar), 1.93 * math.sin(ar), 0.4, 0.06, 0.4, 3.8, 'steel_dark', rot=ar)
-    lathe(sh, 0, 0, 0, [(1.9, 4.6), (1.75, 4.8), (0.0, 4.8)], 40, 'steel')
-    for k in range(3):
-        ar = 2 * math.pi * k / 3
-        strut(sh, (1.2 * math.cos(ar), 1.2 * math.sin(ar), 4.8), (0.0, 0.0, 7.0), 0.18, 'steel_dark')
-    cyl(sh, 0, 0, 7.0, 0.28, 0.2, 12, 'steel_dark', cap_top=True)
-    m.merge(sh, 0, 0, 1.4)
-    # cable trays running out of the shroud
+    # Lower octagonal cooling plenum ring + upper seismic tie-plate ring
+    for zr in (0.45, 2.55, 4.35):
+        pts_r = [(2.10 * math.cos(2 * math.pi * k / 24), 2.10 * math.sin(2 * math.pi * k / 24), zr) for k in range(25)]
+        tube(sh, pts_r, 0.10, 8, 'paint_yellow' if zr > 2.0 else 'steel_dark', caps=False)
+    # 6 vertical I-column shroud legs + diagonal cross bracing
+    for k in range(6):
+        ar = 2.0 * math.pi * k / 6.0
+        x0_, y0_ = 2.10 * math.cos(ar), 2.10 * math.sin(ar)
+        box(sh, x0_, y0_, 0.30, 0.16, 0.16, 4.20, 'paint_yellow', rot=ar)
+        # Top lifting tripod legs converging to central polar-crane clevis
+        if k % 2 == 0:
+            strut(sh, (x0_ * 0.85, y0_ * 0.85, 4.40), (0.0, 0.0, 6.85), 0.18, 'paint_yellow')
+    # Central polar-crane lifting clevis & lug
+    cyl(sh, 0, 0, 6.75, 0.34, 0.45, 14, 'steel_dark', cap_top=True)
+    box(sh, 0, 0, 7.20, 0.14, 0.50, 0.55, 'paint_yellow')
+    m.merge(sh, 0, 0, 1.35)
+    # Instrument & CRDM power cable bundles exiting to head cable bridge
     for k in range(6):
         ar = math.radians(15 + 60 * k)
-        pts = [(1.9 * math.cos(ar), 1.9 * math.sin(ar), 3.6), (2.6 * math.cos(ar), 2.6 * math.sin(ar), 3.2), (3.2 * math.cos(ar), 3.2 * math.sin(ar), 2.0)]
+        pts = [(2.05 * math.cos(ar), 2.05 * math.sin(ar), 4.0),
+               (2.95 * math.cos(ar), 2.95 * math.sin(ar), 3.6),
+               (3.65 * math.cos(ar), 3.65 * math.sin(ar), 2.2)]
         tube(m, pts, 0.09, 8, 'cable', caps=True)
     return m
 
 
 def reactor_cavity_vessel(seg=56):
-    """Lower RPV (nozzle belt + shell) + shield insulation inside the cavity; z=0 at flange elevation, extends downward."""
+    """Lower RPV (heavy forged nozzle belt, steel beltline shell, reflective insulation jacket, lower elliptical head
+    with bottom-mounted instrumentation tubes). z=0 at flange elevation, extends downward into illuminated reactor pit."""
     m = MB("rpv_low")
-    r = 2.45
-    lathe(m, 0, 0, 0, [(r + 0.3, -0.5), (r + 0.3, -8.5)], seg, 'steel_insulation')
-    hp = [(r + 0.3, -8.5)] + [((r + 0.3) * math.cos(t), -8.5 - 2.2 * math.sin(t)) for t in [k * (math.pi / 2) / 12 for k in range(1, 13)]]
-    lathe(m, 0, 0, 0, hp, seg, 'steel_insulation')
+    r = 2.48
+    # Upper nozzle belt ring (machined steel)
+    lathe(m, 0, 0, 0, [(r + 0.36, -0.55), (r + 0.36, -2.8)], seg, 'steel')
+    # Lower core beltline cylinder (distinctive dark-steel / reflective insulated panels)
+    lathe(m, 0, 0, 0, [(r + 0.28, -2.8), (r + 0.28, -8.8)], seg, 'steel_insulation')
+    bands(m, 0, 0, -8.6, -2.8, r + 0.28, 1.2, 'steel_dark')
+    # Lower hemispherical head
+    hp = [(r + 0.28, -8.8)] + [((r + 0.28) * math.cos(t), -8.8 - 2.2 * math.sin(t))
+                                for t in [k * (math.pi / 2) / 12 for k in range(1, 13)]]
+    lathe(m, 0, 0, 0, hp, seg, 'steel_dark')
+    # Vertical vessel support pads under nozzle belt
+    for k in range(4):
+        a = math.radians(45 + 90 * k)
+        box(m, (r + 0.55) * math.cos(a), (r + 0.55) * math.sin(a), -3.2, 0.65, 0.65, 1.2, 'steel_dark', rot=a)
     return m

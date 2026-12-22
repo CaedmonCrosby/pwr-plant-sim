@@ -213,6 +213,7 @@ def make_cars():
     wheels = {k: cars.wheel(k) for k in cars.KINDS}
     for k, w in wheels.items():
         PROPS['wheel_' + k] = w
+        PROPS['steerwheel_' + k] = cars.steerwheel(k)
     for c in CAR_COLORS:
         for k in CAR_KINDS:
             body = cars.car_body(c, k, detail=True, open_driver_door=True)
@@ -224,6 +225,11 @@ def make_cars():
     PROPS['van_white'] = cars.car_full('car_white', 'van')
     PROPS['carb_car_white_van'] = cars.car_body('car_white', 'van', detail=True, open_driver_door=True)
     PROPS['cardoor_car_white_van'] = cars.car_door_left('car_white', 'van')
+    # Drivable Electric Plant Utility Carts (white & safety-yellow fleet!)
+    for cc in ('car_white', 'car_yellow'):
+        PROPS['carb_%s_cart' % cc] = cars.car_body(cc, 'cart', detail=True, open_driver_door=True)
+        PROPS['cardoor_%s_cart' % cc] = cars.car_door_left(cc, 'cart')
+        PROPS['car_%s_cart' % cc] = cars.car_full(cc, 'cart')
 
 
 def place_car(x, y, z, rot_deg, rng, kinds=CAR_KINDS, force_static=False):

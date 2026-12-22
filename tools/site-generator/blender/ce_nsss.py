@@ -2,6 +2,7 @@
 one reactor vessel, two hot legs, two steam generators, four reactor coolant pumps, one pressurizer."""
 import math
 from lib import *
+from kit2 import ring_seg
 import equip
 
 SG_R = 11.4          # plan distance RPV -> SG axis
@@ -21,8 +22,14 @@ def _pen(inn, x, y, z, ux, uy, r, L=0.7):
 
 def build(inn, ext, cx, cy, Z, DECK, RI, mirror=1):
     P = lambda x, y, z: (x, y, z)
-    # ---- reactor vessel head assembly in the open refuelling pit
+    # ---- Reactor Pressure Vessel: upper closure head + visible CRDM rods AND lower vessel in cavity!
     equip.place(inn, equip.rpv_head_assembly(), cx, cy, Z + 13.1)
+    equip.place(inn, equip.reactor_cavity_vessel(), cx, cy, Z + 13.1)
+    # Stainless-steel refueling cavity seal ring around RPV flange
+    for i in range(32):
+        a0 = 2 * math.pi * i / 32
+        a1 = 2 * math.pi * (i + 1) / 32
+        ring_seg(inn, cx, cy, Z + 12.75, 3.12, 3.85, 0.25, a0, a1, 'steel_galv', cap_top=True, cap_bot=True)
     # vessel nozzle penetrations through the primary shield (cavity wall radius 5.3)
     nozzles = []     # (angle_deg, kind)
     for d in (90, 270):
@@ -40,13 +47,22 @@ def build(inn, ext, cx, cy, Z, DECK, RI, mirror=1):
         u = (math.cos(a), math.sin(a))
         sx, sy = cx + SG_R * u[0], cy + SG_R * u[1]
         sgs.append((sx, sy, u, d))
+        sg_lbl = "STEAM GENERATOR A" if k == 0 else "STEAM GENERATOR B"
         # steam generator (local -X = hot-leg inlet faces the reactor)
         equip.place(inn, equip.steam_generator(zb=SG_ZB, feed_deg=(-90 if d == 90 else 90)), sx, sy, Z, rot=a)
-        # ---- hot leg: vessel nozzle -> SG inlet nozzle flange (straight, large, lagged)
+        # High-visibility yellow/black industrial identification collar band on SG upper shell (visible from Operating Deck!)
+        cyl(inn, sx, sy, Z + DECK + 1.15, 3.53, 0.36, 40, 'paint_yellow', cap_top=False)
+        sign(inn, sg_lbl, sx - 3.58, sy, Z + DECK + 1.85, 3.4, 0.42, 180.0, bg='paint_black', fg='paint_yellow', border='paint_yellow')
+        sign(inn, sg_lbl, sx + 3.58, sy, Z + DECK + 1.85, 3.4, 0.42,   0.0, bg='paint_black', fg='paint_yellow', border='paint_yellow')
+        # ---- hot leg: vessel nozzle -> SG inlet nozzle flange (with ASME red primary hot-leg ID collar bands!)
         p0 = (cx + 5.3 * u[0], cy + 5.3 * u[1], Z + ZN)
         p1 = (sx - 3.0 * u[0], sy - 3.0 * u[1], Z + SG_ZB + 1.0)
         mid = ((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, Z + ZN - 0.1)
         equip.pipe(inn, [p0, mid, p1], 0.78, bend=2.0, seg=28, lag=0.08)
+        # Red ASME hot-leg ID band around midpoint of hot leg
+        ring_hl = MB("hlband")
+        cyl(ring_hl, 0, 0, -0.22, 0.88, 0.44, 24, 'paint_red', cap_top=False)
+        equip.merge_axis(inn, ring_hl, mid, (u[0], u[1], 0.0))
         # support rod hangers / snubbers on the hot leg
         for f in (0.3, 0.7):
             hx = p0[0] + (p1[0] - p0[0]) * f
@@ -54,13 +70,15 @@ def build(inn, ext, cx, cy, Z, DECK, RI, mirror=1):
             hz = Z + ZN - 0.8
             cyl(inn, hx, hy, Z + 0.0, 0.16, hz - Z, 10, 'steel_dark', cap_top=True)
             box(inn, hx, hy, hz - 0.1, 1.2, 1.2, 0.2, 'steel_dark', rot=a)
-        # ---- steam outlets (2): up and out toward the east containment wall
+        # ---- steam outlets (2): up and out toward the east containment wall (yellow ASME main steam ID bands)
         top = Z + SG_ZB + 20.25 + 0.45
         for sgn in (-1, 1):
             yy = sy + sgn * 1.2 * (1 if u[1] > 0 else -1)
-            ye = cy + (yy - cy)
             wall_x = cx + math.sqrt(max(1.0, (RI - 0.3) ** 2 - (yy - cy) ** 2))
             equip.pipe(inn, [(sx, yy, top), (sx, yy, Z + 28.0), (wall_x, yy, Z + 28.0)], 0.52, bend=1.6, seg=24, lag=0.09)
+            ring_ms = MB("msband")
+            cyl(ring_ms, 0, 0, -0.22, 0.63, 0.44, 20, 'paint_yellow', cap_top=False)
+            equip.merge_axis(inn, ring_ms, ((sx + wall_x) * 0.5, yy, Z + 28.0), (1.0, 0.0, 0.0))
             _pen(inn, wall_x, yy, Z + 28.0, 1.0, 0.0, 0.52)
             wx = cx + math.sqrt(max(1.0, (RI + 1.3) ** 2 - (yy - cy) ** 2))
             ext_x0 = wx
@@ -77,51 +95,56 @@ def build(inn, ext, cx, cy, Z, DECK, RI, mirror=1):
 
         # ---- reactor coolant pumps (2 per SG), suction legs drop from the SG outlets, discharge to the vessel
         for side in (-1, 1):
-            # perpendicular direction to the SG axis
             t = (-u[1], u[0])
             px, py = sx + side * PUMP_DX * t[0], sy + side * PUMP_DX * t[1]
-            # pump orientation: local +Y points away from the reactor, local -Y toward it (discharge to vessel)
             equip.place(inn, equip.rcp(), px, py, Z, rot=a - math.pi / 2)
+            rcp_id = "RCP-%d%s" % (k + 1, "A" if side < 0 else "B")
+            sign(inn, rcp_id, px, py - (1.22 if d == 90 else -1.22), Z + 9.2, 1.7, 0.32,
+                 -90.0 if d == 90 else 90.0, bg='paint_black', fg='paint_white', border='paint_yellow')
             # SG outlet nozzle plan position
             ox, oy = sx + side * 0.82 * t[0], sy + side * 0.82 * t[1]
             zo = Z + SG_ZB - 0.45
             suction = [(ox, oy, zo), (ox, oy, Z + 0.75), (px, py, Z + 0.75), (px, py, Z + RCP_Z0 - 0.55)]
             equip.pipe(inn, suction, 0.5, bend=1.2, seg=24, lag=0.07)
-            # pump discharge -> RPV cold-leg nozzle
+            # pump discharge -> RPV cold-leg nozzle (with blue ASME cold-leg band!)
             dd = 2.1
             S0 = (px - u[0] * dd, py - u[1] * dd, Z + RCP_Z0 + 1.0)
-            ca = math.radians(d + side * -35.0 + (0 if d == 90 else 0))
-            # RPV cold nozzle angle: 55/125 for north SG, 305/235 for south SG
             ang_n = {(90, -1): 125, (90, 1): 55, (270, -1): 305, (270, 1): 235}[(d, side)]
             an = math.radians(ang_n)
             M = (cx + 7.4 * math.cos(an), cy + 7.4 * math.sin(an), Z + ZN)
             N = (cx + 5.3 * math.cos(an), cy + 5.3 * math.sin(an), Z + ZN)
             path = [S0, (S0[0], M[1], S0[2]), (M[0], M[1], S0[2]), (M[0], M[1], Z + ZN), N]
             equip.pipe(inn, path, 0.5, bend=1.2, seg=24, lag=0.07)
-            # pipe supports under the cold leg
+            ring_cl = MB("clband")
+            cyl(ring_cl, 0, 0, -0.18, 0.59, 0.36, 20, 'steel_paint_blue', cap_top=False)
+            equip.merge_axis(inn, ring_cl, (M[0], M[1], (S0[2] + Z + ZN) * 0.5), (0.0, 0.0, 1.0))
             cyl(inn, M[0], M[1], Z, 0.14, S0[2] - Z - 0.5, 10, 'steel_dark', cap_top=True)
     # ---- pressurizer + surge line + spray / safety piping
     pz = (cx - 11.2, cy + 1.0)
     equip.place(inn, equip.pressurizer(), pz[0], pz[1], Z)
+    cyl(inn, pz[0], pz[1], Z + 14.5, 1.50, 0.34, 32, 'paint_red', cap_top=False)
+    sign(inn, "PRESSURIZER", pz[0] + 1.56, pz[1], Z + 15.2, 2.6, 0.38, 0.0, bg='paint_black', fg='paint_yellow', border='paint_red')
+    sign(inn, "PRESSURIZER", pz[0] - 1.56, pz[1], Z + 15.2, 2.6, 0.38, 180.0, bg='paint_black', fg='paint_yellow', border='paint_red')
     surge = [(pz[0], pz[1], Z + 3.1), (pz[0], cy + 4.8, Z + 3.1), (cx - 2.6, cy + 4.8, Z + 3.1), (cx - 2.6, cy + 4.8, Z + 5.0), (cx - 0.3, cy + 5.9, Z + 5.9)]
     equip.pipe(inn, surge, 0.2, bend=1.5, seg=16, lag=0.05)
     # safety/relief header off the top toward the quench tank
     topz = Z + 4.5 + 12.85
-    hdr = [(pz[0] + 0.55, pz[1] - 0.2 + 0.0, topz + 0.6), (pz[0] + 0.55, pz[1] - 0.2, topz + 1.6), (pz[0] - 3.5, pz[1] - 3.0, topz + 1.6), (pz[0] - 3.5, pz[1] - 3.0, Z + 12.0)]
+    hdr = [(pz[0] + 0.55, pz[1] - 0.2, topz + 0.6), (pz[0] + 0.55, pz[1] - 0.2, topz + 1.6), (pz[0] - 3.5, pz[1] - 3.0, topz + 1.6), (pz[0] - 3.5, pz[1] - 3.0, Z + 12.0)]
     equip.pipe(inn, hdr, 0.2, bend=1.5, seg=16, lag=0.05)
     # quench tank (horizontal)
     qt = MB("qt")
-    lathe_q = equip.lathe
-    lathe_q(qt, 0, 0, 0, [(0.0, 0.0), (1.2, 0.0), (1.2, 4.5), (0.0, 4.5)], 32, 'steel_insulation')
+    equip.lathe(qt, 0, 0, 0, [(0.0, 0.0), (1.2, 0.0), (1.2, 4.5), (0.0, 4.5)], 32, 'steel_insulation')
     equip.merge_axis(inn, qt, (cx - 11.5, cy - 7.5, Z + 1.5), (0, 1, 0))
     for yy in (cy - 6.5, cy - 4.0):
         box(inn, cx - 11.5, yy, Z, 0.5, 0.5, 1.4, 'steel_dark')
     # ---- safety injection tanks (accumulators) in the annulus with injection lines
-    for deg in (28, 152, 208, 332):
+    for idx_s, deg in enumerate((28, 152, 208, 332)):
         a = math.radians(deg)
         x_, y_ = cx + 19.5 * math.cos(a), cy + 19.5 * math.sin(a)
         equip.place(inn, equip.accumulator(), x_, y_, Z, rot=a + math.pi)
-        # nozzle at local (r-0.05, 0, 7.5) with rot a+pi -> pointing inward
+        sign(inn, "SAFETY INJ TANK %d" % (idx_s + 1),
+             x_ - 1.82 * math.cos(a), y_ - 1.82 * math.sin(a), Z + 2.8, 2.2, 0.30,
+             deg + 180.0, bg='paint_black', fg='paint_white', border='paint_yellow')
         nx_ = x_ - (1.75 + 0.45) * math.cos(a)
         ny_ = y_ - (1.75 + 0.45) * math.sin(a)
         wx_ = cx + 16.9 * math.cos(a)

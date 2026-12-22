@@ -5,11 +5,14 @@
 #include "PWRTraffic.h"
 #include "PWRWeather.h"
 #include "PWRSecurityPortal.h"
+#include "PWRLadder.h"
+#include "PWRHUD.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -61,6 +64,149 @@ void PWRApplyMannequin(ACharacter* C, bool bQuinn)
 	M->SetRelativeRotation(FRotator(0, -90.f, 0));
 }
 
+void PWRAttachMeshToRefBone(USkeletalMeshComponent* Skel, UStaticMeshComponent* Comp, FName BoneName,
+	const FVector& MeshSpaceLoc, const FRotator& MeshSpaceRot, const FVector& Scale)
+{
+	if (!Skel || !Comp)
+	{
+		return;
+	}
+	USkeletalMesh* SK = Skel->GetSkeletalMeshAsset();
+	if (SK && BoneName != NAME_None && Skel->DoesSocketExist(BoneName))
+	{
+		const FReferenceSkeleton& Ref = SK->GetRefSkeleton();
+		int32 Idx = Ref.FindBoneIndex(BoneName);
+		if (Idx != INDEX_NONE)
+		{
+			FTransform BoneCS = FTransform::Identity;
+			while (Idx != INDEX_NONE)
+			{
+				BoneCS = BoneCS * Ref.GetRefBonePose()[Idx];
+				Idx = Ref.GetParentIndex(Idx);
+			}
+			const FTransform DesiredCS(MeshSpaceRot.Quaternion(), MeshSpaceLoc, FVector::OneVector);
+			const FTransform LocalToBone = DesiredCS.GetRelativeTransform(BoneCS);
+			Comp->AttachToComponent(Skel, FAttachmentTransformRules::SnapToTargetNotIncludingScale, BoneName);
+			Comp->SetRelativeLocation(LocalToBone.GetLocation());
+			Comp->SetRelativeRotation(LocalToBone.GetRotation().Rotator());
+			Comp->SetRelativeScale3D(Scale);
+			return;
+		}
+	}
+	Comp->AttachToComponent(Skel, FAttachmentTransformRules::KeepRelativeTransform);
+	Comp->SetRelativeLocation(MeshSpaceLoc);
+	Comp->SetRelativeRotation(MeshSpaceRot);
+	Comp->SetRelativeScale3D(Scale);
+}
+
+const TArray<FPWRRoleDescriptor>& PWRGetAllPlayerRoles()
+{
+	static const TArray<FPWRRoleDescriptor> Roles = {
+		{
+			EPWRPlayerRole::ReactorOperator,
+			TEXT("Reactor Operator (RO)"),
+			TEXT("RO"),
+			TEXT("MCR / VITAL AREA"),
+			TEXT("Main Control Room (Level 2)"),
+			TEXT("Licensed NRC control room operator stationed at the Unit 2/3 horseshoe consoles. Full vital area & MCR key access."),
+			TEXT("control"),
+			TEXT("MI_cloth_navy"), TEXT("MI_cloth_khaki"), nullptr, false,
+			EPWRItem::Badge | EPWRItem::Keycard | EPWRItem::Radio, 5
+		},
+		{
+			EPWRPlayerRole::ShiftSupervisor,
+			TEXT("Shift Supervisor (SRO)"),
+			TEXT("SRO"),
+			TEXT("PLANT COMMAND"),
+			TEXT("Control Building Lobby"),
+			TEXT("Senior Reactor Operator overseeing plant operations, switchyard coordination, and shift turnover across both units."),
+			TEXT("ctrlobby"),
+			TEXT("MI_cloth_white"), TEXT("MI_cloth_navy"), TEXT("hardhat_white"), false,
+			EPWRItem::Badge | EPWRItem::Keycard | EPWRItem::Radio, 3
+		},
+		{
+			EPWRPlayerRole::SecurityOfficer,
+			TEXT("Nuclear Security Officer"),
+			TEXT("SEC"),
+			TEXT("PROTECTED AREA / SAF"),
+			TEXT("SAF Security Plaza"),
+			TEXT("Armed physical protection officer responsible for SAF portal screening, guard towers, vehicle sally port & perimeter patrols."),
+			TEXT("saf"),
+			TEXT("MI_cloth_navy"), TEXT("MI_anodized_black"), TEXT("cap_security"), false,
+			EPWRItem::Badge | EPWRItem::Radio, 3
+		},
+		{
+			EPWRPlayerRole::HealthPhysicist,
+			TEXT("Health Physicist (RP)"),
+			TEXT("RP"),
+			TEXT("RCA / CONTAINMENT"),
+			TEXT("Unit 2 RCA Vestibule"),
+			TEXT("Radiation Protection specialist monitoring RCA vestibules, containment entries, fuel pool dose rates & Ludlum survey meters."),
+			TEXT("rca2"),
+			TEXT("MI_cloth_white"), TEXT("MI_cloth_khaki"), TEXT("hardhat_yellow"), true,
+			EPWRItem::Badge | EPWRItem::Geiger | EPWRItem::Radio, 4
+		},
+		{
+			EPWRPlayerRole::FieldOperator,
+			TEXT("Nuclear Field Operator"),
+			TEXT("NLO"),
+			TEXT("PROTECTED AREA"),
+			TEXT("Protected Area Utility Carts"),
+			TEXT("Auxiliary & turbine deck rounds operator driving plant electric utility carts, checking pumps, valves, and heat exchangers."),
+			TEXT("carts"),
+			TEXT("MI_cloth_khaki"), TEXT("MI_cloth_navy"), TEXT("hardhat_white"), true,
+			EPWRItem::Badge | EPWRItem::Wrench | EPWRItem::Radio, 2
+		},
+		{
+			EPWRPlayerRole::MaintenanceTech,
+			TEXT("Maintenance Technician"),
+			TEXT("MAINT"),
+			TEXT("TURBINE / AUX / SHOPS"),
+			TEXT("Unit 2 Turbine Hall"),
+			TEXT("Mechanical & I&C technician performing heavy valve overhauls, pump alignments, and crane/ladder inspections across the plant."),
+			TEXT("turb1"),
+			TEXT("MI_cloth_denim"), TEXT("MI_cloth_navy"), TEXT("hardhat_orange"), true,
+			EPWRItem::Badge | EPWRItem::Wrench | EPWRItem::Radio, 2
+		},
+		{
+			EPWRPlayerRole::PlantVisitor,
+			TEXT("Escorted Plant Visitor"),
+			TEXT("VIS"),
+			TEXT("OWNER CONTROLLED"),
+			TEXT("Main Access Gate"),
+			TEXT("Tour guest arriving at the Owner Controlled Area main gate. Pass through SAF screening and explore the coastal generating station."),
+			TEXT("gate"),
+			TEXT("MI_cloth_white"), TEXT("MI_cloth_denim"), TEXT("hardhat_yellow"), false,
+			EPWRItem::Badge, 1
+		}
+	};
+	return Roles;
+}
+
+const FPWRRoleDescriptor& PWRGetRoleDescriptor(EPWRPlayerRole Role)
+{
+	const TArray<FPWRRoleDescriptor>& All = PWRGetAllPlayerRoles();
+	for (const FPWRRoleDescriptor& D : All)
+	{
+		if (D.Role == Role) return D;
+	}
+	return All[4]; // FieldOperator fallback
+}
+
+static uint32 SlotToItemBit(int32 Slot1To6)
+{
+	switch (Slot1To6)
+	{
+	case 1: return EPWRItem::Badge;
+	case 2: return EPWRItem::Wrench;
+	case 3: return EPWRItem::Radio;
+	case 4: return EPWRItem::Geiger;
+	case 5: return EPWRItem::Keycard;
+	case 6: return EPWRItem::Contraband;
+	default: return EPWRItem::None;
+	}
+}
+
 APWRCharacter::APWRCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -69,14 +215,14 @@ APWRCharacter::APWRCharacter()
 
 	UCharacterMovementComponent* Mv = GetCharacterMovement();
 	Mv->bOrientRotationToMovement = true;
-	Mv->RotationRate = FRotator(0, 540.f, 0);
+	Mv->RotationRate = FRotator(0, 480.f, 0);
 	Mv->JumpZVelocity = JumpVelocity;
-	Mv->AirControl = 0.4f;
+	Mv->AirControl = 0.35f;
 	Mv->MaxWalkSpeed = WalkSpeed;
 	Mv->MaxWalkSpeedCrouched = CrouchSpeed;
-	Mv->BrakingDecelerationWalking = 2200.f;
-	Mv->GroundFriction = 8.f;
-	Mv->MaxAcceleration = 1800.f;
+	Mv->BrakingDecelerationWalking = 1850.f;
+	Mv->GroundFriction = 7.5f;
+	Mv->MaxAcceleration = 1550.f;
 	Mv->GravityScale = 1.35f;
 	Mv->SetWalkableFloorAngle(50.f);
 	Mv->MaxStepHeight = 48.f;
@@ -84,80 +230,177 @@ APWRCharacter::APWRCharacter()
 	Mv->GetNavAgentPropertiesRef().bCanCrouch = true;
 	Mv->MaxFlySpeed = 4000.f;
 	Mv->BrakingDecelerationFlying = 4000.f;
-	Mv->bEnablePhysicsInteraction = false; // Never push cars or heavy objects by walking into them!
+	Mv->bEnablePhysicsInteraction = false;
 
 	Boom = CreateDefaultSubobject<USpringArmComponent>(TEXT("Boom"));
 	Boom->SetupAttachment(RootComponent);
-	Boom->SetRelativeLocation(FVector(0, 0, 62.f));
+	Boom->SetRelativeLocation(FVector(0, 0, 64.f));
 	Boom->TargetArmLength = ThirdPersonArm;
 	Boom->bUsePawnControlRotation = true;
 	Boom->bDoCollisionTest = true;
 	Boom->ProbeSize = 14.f;
-	Boom->SocketOffset = FVector(0, 55.f, 25.f);
+	Boom->SocketOffset = FVector(0, 52.f, 22.f);
 	Boom->bEnableCameraLag = true;
-	Boom->CameraLagSpeed = 18.f;
+	Boom->CameraLagSpeed = 16.f;
 
 	Cam = CreateDefaultSubobject<UCameraComponent>(TEXT("Cam"));
 	Cam->SetupAttachment(Boom, USpringArmComponent::SocketName);
 	Cam->bUsePawnControlRotation = false;
 	Cam->FieldOfView = 90.f;
 
-	Hat = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Hat"));
-	Hat->SetupAttachment(GetMesh());
-	Hat->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	Hair = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Hair"));
-	Hair->SetupAttachment(GetMesh());
-	Hair->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	// High-CRI tactical LED Flashlight (toggle with T)
+	Flashlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Flashlight"));
+	Flashlight->SetupAttachment(Cam);
+	Flashlight->SetRelativeLocation(FVector(24.f, -14.f, -10.f));
+	Flashlight->SetRelativeRotation(FRotator(-1.5f, 1.5f, 0.f));
+	Flashlight->SetIntensity(36000.f);
+	Flashlight->SetAttenuationRadius(4500.f);
+	Flashlight->SetInnerConeAngle(15.f);
+	Flashlight->SetOuterConeAngle(34.f);
+	Flashlight->SetLightColor(FLinearColor(1.0f, 0.96f, 0.89f));
+	Flashlight->SetCastShadows(true);
+	Flashlight->SetVisibility(false);
+
+	auto MakeAccessory = [this](const TCHAR* Name, USceneComponent* Parent, bool bShadow) -> UStaticMeshComponent*
+	{
+		UStaticMeshComponent* C = CreateDefaultSubobject<UStaticMeshComponent>(Name);
+		C->SetupAttachment(Parent);
+		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		C->SetCastShadow(bShadow);
+		return C;
+	};
+
+	Hat        = MakeAccessory(TEXT("Hat"),        GetMesh(), true);
+	Hair       = MakeAccessory(TEXT("Hair"),       GetMesh(), true);
+	Vest       = MakeAccessory(TEXT("Vest"),       GetMesh(), true);
+	ChestBadge = MakeAccessory(TEXT("ChestBadge"), GetMesh(), false);
+	HandProp   = MakeAccessory(TEXT("HandProp"),   GetMesh(), true);
+	HandPropL  = MakeAccessory(TEXT("HandPropL"),  GetMesh(), true);
+
+	// Dedicated 1st-person view-model components attached to Cam so equipped tools are ALWAYS visible in 1st person!
+	FPHandPropR = MakeAccessory(TEXT("FPHandPropR"), Cam, false);
+	FPHandPropL = MakeAccessory(TEXT("FPHandPropL"), Cam, false);
+	FPHandPropR->SetOnlyOwnerSee(true);
+	FPHandPropL->SetOnlyOwnerSee(true);
+	FPHandPropR->SetVisibility(false);
+	FPHandPropL->SetVisibility(false);
+}
+
+static UMaterialInterface* LoadCharMI(const TCHAR* Name)
+{
+	if (!Name || !Name[0]) return nullptr;
+	return LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("/Game/PWRSite/Materials/%s.%s"), Name, Name));
+}
+
+static UStaticMesh* LoadCharMesh(const TCHAR* Name)
+{
+	if (!Name || !Name[0]) return nullptr;
+	return LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/PWRSite/Meshes/%s.%s"), Name, Name));
 }
 
 void APWRCharacter::ApplyPlayerLook()
 {
-	auto LoadMI = [](const TCHAR* Name) -> UMaterialInterface*
-	{
-		return LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("/Game/PWRSite/Materials/%s.%s"), Name, Name));
-	};
-	auto LoadMesh = [](const TCHAR* Name) -> UStaticMesh*
-	{
-		return LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/PWRSite/Meshes/%s.%s"), Name, Name));
-	};
+	const FPWRRoleDescriptor& Desc = PWRGetRoleDescriptor(CurrentRole);
 	USkeletalMeshComponent* M = GetMesh();
-	UMaterialInterface* Skin = LoadMI(TEXT("MI_skin_med"));
-	UMaterialInterface* Cloth = LoadMI(TEXT("MI_cloth_khaki"));
-	if (M && Skin)
+	UMaterialInterface* PrimaryUni = LoadCharMI(Desc.PrimaryUniformMat);
+	UMaterialInterface* AccentUni  = LoadCharMI(Desc.AccentUniformMat);
+	if (M && PrimaryUni)
 	{
 		const int32 N = M->GetNumMaterials();
+		// On UE5 SKM_Manny_Simple / SKM_Quinn_Simple, slot 0 is the main body suit and slot 1 is joints/trim!
+		// Putting uniform cloth on slot 0 and accent gear on slot 1 gives crisp, realistic clothed plant staff (never bare skin limbs!).
 		for (int32 i = 0; i < N; ++i)
 		{
-			M->SetMaterial(i, (i == 0) ? Skin : (Cloth ? Cloth : Skin));
+			M->SetMaterial(i, (i == 0) ? PrimaryUni : (AccentUni ? AccentUni : PrimaryUni));
 		}
 	}
-	// mesh is rotated -90 yaw and offset -96 Z; place hat/hair at head height in mesh space
+
+	// Socket Hat & Hair cleanly onto the 'head' bone so they move, crouch, lean & sit seamlessly with the skull!
 	if (Hat)
 	{
-		if (UStaticMesh* HM = LoadMesh(TEXT("hardhat_white")))
+		if (Desc.HeadwearMesh)
 		{
-			Hat->SetStaticMesh(HM);
-			Hat->SetRelativeLocation(FVector(-8.f, 0.f, 168.f));
-			Hat->SetRelativeRotation(FRotator(0, 90.f, 0));
-			Hat->SetRelativeScale3D(FVector(1.2f));
+			if (UStaticMesh* HM = LoadCharMesh(Desc.HeadwearMesh))
+			{
+				Hat->SetStaticMesh(HM);
+				PWRAttachMeshToRefBone(M, Hat, TEXT("head"), FVector(0.f, 0.5f, 165.f), FRotator(0.f, 90.f, 0.f), FVector(1.08f));
+				Hat->SetVisibility(true);
+				Hat->SetOwnerNoSee(bFirstPerson);
+			}
+		}
+		else
+		{
+			Hat->SetVisibility(false);
 		}
 	}
 	if (Hair)
 	{
-		if (UStaticMesh* Hs = LoadMesh(TEXT("hair_short_brown")))
+		if (UStaticMesh* Hs = LoadCharMesh(TEXT("hair_short_brown")))
 		{
 			Hair->SetStaticMesh(Hs);
-			Hair->SetRelativeLocation(FVector(-4.f, 0.f, 162.f));
-			Hair->SetRelativeRotation(FRotator(0, 90.f, 0));
-			Hair->SetRelativeScale3D(FVector(1.1f));
+			PWRAttachMeshToRefBone(M, Hair, TEXT("head"), FVector(0.f, -0.5f, 161.5f), FRotator(0.f, 90.f, 0.f), FVector(Desc.HeadwearMesh ? 0.96f : 1.04f));
+			Hair->SetVisibility(true);
+			Hair->SetOwnerNoSee(bFirstPerson);
 		}
+	}
+
+	// Socket Hi-Vis ANSI Safety Vest onto 'spine_03' for Field/Maintenance/RP roles!
+	if (Vest)
+	{
+		if (Desc.bWearHiVisVest)
+		{
+			if (UStaticMesh* VM = LoadCharMesh(TEXT("vest_hivis")))
+			{
+				Vest->SetStaticMesh(VM);
+				PWRAttachMeshToRefBone(M, Vest, TEXT("spine_03"), FVector(0.f, 3.2f, 126.f), FRotator(0.f, 90.f, 0.f), FVector(0.90f, 1.00f, 0.96f));
+				Vest->SetVisibility(true);
+				Vest->SetOwnerNoSee(bFirstPerson);
+			}
+		}
+		else
+		{
+			Vest->SetVisibility(false);
+		}
+	}
+
+	// Socket Plant ID Badge Lanyard on chest ('spine_03') whenever Badge is carried!
+	if (ChestBadge)
+	{
+		if (UStaticMesh* BM = LoadCharMesh(TEXT("prop_badge_lanyard")))
+		{
+			ChestBadge->SetStaticMesh(BM);
+			PWRAttachMeshToRefBone(M, ChestBadge, TEXT("spine_03"), FVector(-7.5f, 13.5f, 132.f), FRotator(0.f, 90.f, 0.f), FVector(1.0f));
+			ChestBadge->SetVisibility((EquippedItemMask & EPWRItem::Badge) != 0);
+			ChestBadge->SetOwnerNoSee(bFirstPerson);
+		}
+	}
+}
+
+void APWRCharacter::ApplyPlayerRole(EPWRPlayerRole NewRole, bool bTeleportToSpawn)
+{
+	CurrentRole = NewRole;
+	const FPWRRoleDescriptor& Desc = PWRGetRoleDescriptor(CurrentRole);
+	EquippedItemMask = Desc.DefaultItemMask;
+	ActiveItemSlot = Desc.DefaultActiveSlot;
+	PlayerHealth = 100.f;
+	ApplyPlayerLook();
+	UpdateHandPropVisual();
+
+	if (bTeleportToSpawn && Desc.SpawnPlace)
+	{
+		PWRGo(Desc.SpawnPlace);
+	}
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 4.5f, FColor(115, 225, 255),
+			FString::Printf(TEXT("Assigned Role: %s  |  Clearance: %s"), Desc.Title, Desc.Clearance));
 	}
 }
 
 void APWRCharacter::PostInitializeComponents()
 {
 	Super::PostInitializeComponents();
-	PWRApplyMannequin(this, true);
+	PWRApplyMannequin(this, false);
 	ApplyPlayerLook();
 }
 
@@ -166,7 +409,10 @@ void APWRCharacter::BeginPlay()
 	Super::BeginPlay();
 	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
 	GetCharacterMovement()->JumpZVelocity = JumpVelocity;
-	EquippedItemMask = EPWRItem::Badge | EPWRItem::Wrench; // Start with Badge + metallic Wrench (testable at SAF!)
+	PrevActorYaw = GetActorRotation().Yaw;
+	const FPWRRoleDescriptor& Desc = PWRGetRoleDescriptor(CurrentRole);
+	EquippedItemMask = Desc.DefaultItemMask;
+	ActiveItemSlot = Desc.DefaultActiveSlot;
 	PlayerHealth = 100.f;
 	ApplyPlayerLook();
 	UpdateHandPropVisual();
@@ -174,76 +420,306 @@ void APWRCharacter::BeginPlay()
 	APWRSecurityPortal::EnsureSAFPortalsSpawned(GetWorld());
 }
 
+void APWRCharacter::SelectOrToggleSlot(int32 Slot1To6)
+{
+	const uint32 Bit = SlotToItemBit(Slot1To6);
+	if (Bit == EPWRItem::None) return;
+
+	const bool bHad = (EquippedItemMask & Bit) != 0;
+	if (!bHad)
+	{
+		// Equip item and bring it straight to hand!
+		EquippedItemMask |= Bit;
+		ActiveItemSlot = Slot1To6;
+		EquipRaiseAlpha = 0.f;
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 2.5f, FColor(90, 235, 145),
+				FString::Printf(TEXT("Equipped: %s"), *PWRItemLabel(Bit)));
+		}
+	}
+	else if (ActiveItemSlot != Slot1To6)
+	{
+		// Already carried in inventory -> draw it into right hand!
+		ActiveItemSlot = Slot1To6;
+		EquipRaiseAlpha = 0.f;
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor(130, 215, 255),
+				FString::Printf(TEXT("Holding: %s"), *PWRItemLabel(Bit)));
+		}
+	}
+	else
+	{
+		// Currently held -> unequip it and fall back to next carried tool
+		EquippedItemMask &= ~Bit;
+		ActiveItemSlot = 0;
+		for (int32 s : {2, 4, 3, 5, 6, 1})
+		{
+			if (EquippedItemMask & SlotToItemBit(s)) { ActiveItemSlot = s; break; }
+		}
+		EquipRaiseAlpha = 0.f;
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 2.5f, FColor(190, 200, 215),
+				FString::Printf(TEXT("Unequipped: %s"), *PWRItemLabel(Bit)));
+		}
+	}
+	UpdateHandPropVisual();
+}
+
 void APWRCharacter::ToggleItem(uint32 ItemBit)
 {
-	const bool bHad = (EquippedItemMask & ItemBit) != 0;
-	if (bHad) EquippedItemMask &= ~ItemBit;
-	else EquippedItemMask |= ItemBit;
-	UpdateHandPropVisual();
-	if (GEngine)
+	for (int32 s = 1; s <= 6; ++s)
 	{
-		GEngine->AddOnScreenDebugMessage(-1, 2.5f, bHad ? FColor(190, 200, 215) : FColor(90, 235, 145),
-			FString::Printf(TEXT("%s: %s"), bHad ? TEXT("Unequipped") : TEXT("Equipped"), *PWRItemLabel(ItemBit)));
+		if (SlotToItemBit(s) == ItemBit)
+		{
+			SelectOrToggleSlot(s);
+			return;
+		}
 	}
 }
 
 void APWRCharacter::UpdateHandPropVisual()
 {
-	if (!HandProp)
-	{
-		HandProp = NewObject<UStaticMeshComponent>(this, TEXT("HandProp"));
-		HandProp->RegisterComponent();
-		HandProp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		HandProp->SetCastShadow(false);
-	}
 	USkeletalMeshComponent* M = GetMesh();
 	if (!M) return;
-	if (M->DoesSocketExist(TEXT("hand_r")))
-	{
-		HandProp->AttachToComponent(M, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("hand_r"));
-	}
-	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
-	UStaticMesh* Cyl = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
-	auto LoadMat = [](const TCHAR* Name) -> UMaterialInterface* {
-		return LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("/Game/PWRSite/Materials/MI_%s.MI_%s"), Name, Name));
-	};
 
-	if (EquippedItemMask & EPWRItem::Contraband)
+	if (ChestBadge)
 	{
-		HandProp->SetStaticMesh(Cube);
-		HandProp->SetRelativeLocation(FVector(10.f, 3.f, 0.f));
-		HandProp->SetRelativeScale3D(FVector(0.14f, 0.08f, 0.10f));
-		if (UMaterialInterface* Mat = LoadMat(TEXT("mcr_led_red"))) HandProp->SetMaterial(0, Mat);
-		HandProp->SetVisibility(true);
+		ChestBadge->SetVisibility((EquippedItemMask & EPWRItem::Badge) != 0);
+		ChestBadge->SetOwnerNoSee(bFirstPerson);
 	}
-	else if (EquippedItemMask & EPWRItem::Wrench)
+
+	// Determine which equipped item is currently held in the right hand
+	uint32 ActiveBit = SlotToItemBit(ActiveItemSlot);
+	if (ActiveBit == EPWRItem::None || !(EquippedItemMask & ActiveBit))
 	{
-		HandProp->SetStaticMesh(Cyl);
-		HandProp->SetRelativeLocation(FVector(14.f, 3.f, 0.f));
-		HandProp->SetRelativeRotation(FRotator(0.f, 0.f, 90.f));
-		HandProp->SetRelativeScale3D(FVector(0.03f, 0.03f, 0.34f));
-		if (UMaterialInterface* Mat = LoadMat(TEXT("steel"))) HandProp->SetMaterial(0, Mat);
-		HandProp->SetVisibility(true);
+		ActiveBit = EPWRItem::None;
+		ActiveItemSlot = 0;
+		for (int32 s : {2, 4, 3, 5, 6, 1})
+		{
+			if (EquippedItemMask & SlotToItemBit(s))
+			{
+				ActiveItemSlot = s;
+				ActiveBit = SlotToItemBit(s);
+				break;
+			}
+		}
 	}
-	else if (EquippedItemMask & EPWRItem::Geiger)
+
+	const TCHAR* MeshName = nullptr;
+	FVector HandLoc(8.f, 2.f, 0.f);
+	FRotator HandRot(0.f, 0.f, 0.f);
+	FVector HandScale(1.f);
+
+	// View-model placement in Camera Space (+X forward, +Y right, +Z up) — cleanly tucked in lower-right corner!
+	BaseFPRLoc   = FVector(34.f, 23.f, -21.f);
+	BaseFPRRot   = FRotator(8.f, -18.f, 0.f);
+	BaseFPRScale = FVector(0.82f);
+
+	switch (ActiveBit)
 	{
-		HandProp->SetStaticMesh(Cube);
-		HandProp->SetRelativeLocation(FVector(12.f, 3.f, 0.f));
-		HandProp->SetRelativeScale3D(FVector(0.14f, 0.09f, 0.08f));
-		if (UMaterialInterface* Mat = LoadMat(TEXT("paint_yellow"))) HandProp->SetMaterial(0, Mat);
-		HandProp->SetVisibility(true);
+	case EPWRItem::Badge:
+		MeshName     = TEXT("prop_badge_lanyard");
+		HandLoc      = FVector(9.f, 2.f, -2.f);
+		HandRot      = FRotator(0.f, 90.f, 0.f);
+		BaseFPRLoc   = FVector(32.f, 19.f, -16.f);
+		BaseFPRRot   = FRotator(6.f, 158.f, 0.f);
+		BaseFPRScale = FVector(0.85f);
+		break;
+	case EPWRItem::Wrench:
+		MeshName     = TEXT("prop_pipe_wrench");
+		HandLoc      = FVector(10.f, 3.f, 0.f);
+		HandRot      = FRotator(0.f, 12.f, 0.f);
+		BaseFPRLoc   = FVector(32.f, 25.f, -26.f);
+		BaseFPRRot   = FRotator(58.f, -42.f, -20.f);
+		BaseFPRScale = FVector(0.68f);
+		break;
+	case EPWRItem::Radio:
+		MeshName     = TEXT("prop_radio");
+		HandLoc      = FVector(8.f, 3.f, -2.f);
+		HandRot      = FRotator(8.f, 80.f, 0.f);
+		BaseFPRLoc   = FVector(34.f, 21.f, -19.f);
+		BaseFPRRot   = FRotator(8.f, 154.f, -8.f);
+		BaseFPRScale = FVector(0.82f);
+		break;
+	case EPWRItem::Geiger:
+		MeshName     = TEXT("prop_geiger");
+		HandLoc      = FVector(11.f, 3.f, -2.f);
+		HandRot      = FRotator(-6.f, 8.f, 0.f);
+		BaseFPRLoc   = FVector(34.f, 22.f, -20.f);
+		BaseFPRRot   = FRotator(14.f, -28.f, 10.f);
+		BaseFPRScale = FVector(0.76f);
+		break;
+	case EPWRItem::Keycard:
+		MeshName     = TEXT("prop_keycard");
+		HandLoc      = FVector(9.f, 2.f, 0.f);
+		HandRot      = FRotator(0.f, 0.f, 0.f);
+		BaseFPRLoc   = FVector(30.f, 18.f, -16.f);
+		BaseFPRRot   = FRotator(14.f, -38.f, 15.f);
+		BaseFPRScale = FVector(1.05f);
+		break;
+	case EPWRItem::Contraband:
+		MeshName     = TEXT("prop_contraband_case");
+		HandLoc      = FVector(10.f, 2.f, -2.f);
+		HandRot      = FRotator(0.f, 0.f, 0.f);
+		BaseFPRLoc   = FVector(44.f, 28.f, -22.f);
+		BaseFPRRot   = FRotator(4.f, -32.f, 0.f);
+		BaseFPRScale = FVector(0.66f);
+		break;
+	default:
+		break;
 	}
-	else if (EquippedItemMask & EPWRItem::Radio)
+
+	UStaticMesh* RightMesh = MeshName ? LoadCharMesh(MeshName) : nullptr;
+	if (HandProp)
 	{
-		HandProp->SetStaticMesh(Cube);
-		HandProp->SetRelativeLocation(FVector(8.f, 2.f, 0.f));
-		HandProp->SetRelativeScale3D(FVector(0.06f, 0.04f, 0.16f));
-		if (UMaterialInterface* Mat = LoadMat(TEXT("paint_black"))) HandProp->SetMaterial(0, Mat);
-		HandProp->SetVisibility(true);
+		if (M->DoesSocketExist(TEXT("hand_r")))
+		{
+			HandProp->AttachToComponent(M, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("hand_r"));
+		}
+		if (RightMesh)
+		{
+			HandProp->SetStaticMesh(RightMesh);
+			HandProp->SetRelativeLocation(HandLoc);
+			HandProp->SetRelativeRotation(HandRot);
+			HandProp->SetRelativeScale3D(HandScale);
+			HandProp->SetVisibility(true);
+			HandProp->SetOwnerNoSee(bFirstPerson);
+		}
+		else
+		{
+			HandProp->SetVisibility(false);
+		}
 	}
-	else
+	if (FPHandPropR)
 	{
-		HandProp->SetVisibility(false);
+		if (RightMesh)
+		{
+			FPHandPropR->SetStaticMesh(RightMesh);
+			FPHandPropR->SetRelativeLocation(BaseFPRLoc);
+			FPHandPropR->SetRelativeRotation(BaseFPRRot);
+			FPHandPropR->SetRelativeScale3D(BaseFPRScale);
+			FPHandPropR->SetVisibility(bFirstPerson && !bOnLadder);
+		}
+		else
+		{
+			FPHandPropR->SetVisibility(false);
+		}
+	}
+
+	// Left hand: Heavy Tactical LED Flashlight (visible in BOTH 1st & 3rd person whenever flashlight is ON!)
+	UStaticMesh* FlashMesh = LoadCharMesh(TEXT("prop_flashlight"));
+	if (HandPropL)
+	{
+		if (M->DoesSocketExist(TEXT("hand_l")))
+		{
+			HandPropL->AttachToComponent(M, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("hand_l"));
+		}
+		if (FlashMesh && bFlashlightOn)
+		{
+			HandPropL->SetStaticMesh(FlashMesh);
+			HandPropL->SetRelativeLocation(FVector(9.f, -2.f, 0.f));
+			HandPropL->SetRelativeRotation(FRotator(0.f, 0.f, 0.f));
+			HandPropL->SetRelativeScale3D(FVector(1.f));
+			HandPropL->SetVisibility(true);
+			HandPropL->SetOwnerNoSee(bFirstPerson);
+		}
+		else
+		{
+			HandPropL->SetVisibility(false);
+		}
+	}
+	if (FPHandPropL)
+	{
+		if (FlashMesh && bFlashlightOn)
+		{
+			FPHandPropL->SetStaticMesh(FlashMesh);
+			FPHandPropL->SetRelativeLocation(FVector(36.f, -20.f, -15.f));
+			FPHandPropL->SetRelativeRotation(FRotator(3.f, 7.f, 0.f));
+			FPHandPropL->SetRelativeScale3D(FVector(1.f));
+			FPHandPropL->SetVisibility(bFirstPerson && !bOnLadder);
+		}
+		else
+		{
+			FPHandPropL->SetVisibility(false);
+		}
+	}
+}
+
+void APWRCharacter::PlayFlashlightClick()
+{
+	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
+	constexpr int32 SR = 22050;
+	Wave->SetSampleRate(SR);
+	Wave->NumChannels = 1;
+	Wave->Duration = 0.06f;
+	const int32 N = int32(SR * 0.06f);
+	TArray<int16> Buf;
+	Buf.SetNumUninitialized(N);
+	for (int32 i = 0; i < N; ++i)
+	{
+		const float T = float(i) / float(SR);
+		const float Env = FMath::Exp(-T * 115.f);
+		const float S = (FMath::Sin(2.f * PI * 2400.f * T) * 0.55f + FMath::FRandRange(-0.45f, 0.45f)) * Env * 0.48f;
+		Buf[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
+	}
+	Wave->QueueAudio(reinterpret_cast<const uint8*>(Buf.GetData()), Buf.Num() * sizeof(int16));
+	UGameplayStatics::PlaySoundAtLocation(this, Wave, GetActorLocation());
+}
+
+void APWRCharacter::SetFlashlight(bool bEnable, bool bPlaySound)
+{
+	bFlashlightOn = bEnable;
+	if (Flashlight)
+	{
+		Flashlight->SetVisibility(bFlashlightOn);
+	}
+	UpdateHandPropVisual();
+	if (bPlaySound)
+	{
+		PlayFlashlightClick();
+	}
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 2.0f, bFlashlightOn ? FColor(255, 245, 195) : FColor(165, 175, 190),
+			bFlashlightOn ? TEXT("Flashlight: ON [T]") : TEXT("Flashlight: OFF [T]"));
+	}
+}
+
+void APWRCharacter::ToggleFlashlight()
+{
+	SetFlashlight(!bFlashlightOn, true);
+}
+
+void APWRCharacter::OnToggleFlashlight()
+{
+	ToggleFlashlight();
+}
+
+void APWRCharacter::OnTogglePause()
+{
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		if (APWRHUD* HUD = Cast<APWRHUD>(PC->GetHUD()))
+		{
+			HUD->TogglePauseMenu();
+		}
+	}
+}
+
+void APWRCharacter::DismissMenusForTeleport()
+{
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		if (APWRHUD* HUD = Cast<APWRHUD>(PC->GetHUD()))
+		{
+			if (HUD->IsMenuOpen())
+			{
+				HUD->CloseMenu();
+			}
+		}
 	}
 }
 
@@ -253,6 +729,7 @@ void APWRCharacter::ReceiveVehicleHit(float ImpactSpeedCms, const FVector& Impul
 	const float Dmg = FMath::Clamp(Mph * 2.4f, 8.f, 85.f);
 	PlayerHealth = FMath::Max(5.f, PlayerHealth - Dmg);
 	HealthRegenDelay = 8.f;
+	if (bOnLadder) ExitLadder(false);
 	if (bShoveOnly)
 	{
 		LaunchCharacter(Impulse, true, false);
@@ -275,20 +752,23 @@ void APWRCharacter::BuildInput()
 		return;
 	}
 	IMC = NewObject<UInputMappingContext>(this, TEXT("PWR_IMC"));
-	auto MakeAction = [this](const TCHAR* Name, EInputActionValueType Type) {
+	auto MakeAction = [this](const TCHAR* Name, EInputActionValueType Type, bool bWhenPaused = false) {
 		UInputAction* A = NewObject<UInputAction>(this, Name);
 		A->ValueType = Type;
+		A->bTriggerWhenPaused = bWhenPaused;
 		return A;
 	};
-	IA_Move = MakeAction(TEXT("PWR_Move"), EInputActionValueType::Axis2D);
-	IA_Look = MakeAction(TEXT("PWR_Look"), EInputActionValueType::Axis2D);
-	IA_Jump = MakeAction(TEXT("PWR_Jump"), EInputActionValueType::Boolean);
-	IA_Sprint = MakeAction(TEXT("PWR_Sprint"), EInputActionValueType::Boolean);
-	IA_Crouch = MakeAction(TEXT("PWR_Crouch"), EInputActionValueType::Boolean);
-	IA_Cam = MakeAction(TEXT("PWR_Cam"), EInputActionValueType::Boolean);
-	IA_Interact = MakeAction(TEXT("PWR_Interact"), EInputActionValueType::Boolean);
+	IA_Move       = MakeAction(TEXT("PWR_Move"),       EInputActionValueType::Axis2D);
+	IA_Look       = MakeAction(TEXT("PWR_Look"),       EInputActionValueType::Axis2D);
+	IA_Jump       = MakeAction(TEXT("PWR_Jump"),       EInputActionValueType::Boolean);
+	IA_Sprint     = MakeAction(TEXT("PWR_Sprint"),     EInputActionValueType::Boolean);
+	IA_Crouch     = MakeAction(TEXT("PWR_Crouch"),     EInputActionValueType::Boolean);
+	IA_Cam        = MakeAction(TEXT("PWR_Cam"),        EInputActionValueType::Boolean);
+	IA_Interact   = MakeAction(TEXT("PWR_Interact"),   EInputActionValueType::Boolean);
 	IA_Antagonize = MakeAction(TEXT("PWR_Antagonize"), EInputActionValueType::Boolean);
-	IA_Melee = MakeAction(TEXT("PWR_Melee"), EInputActionValueType::Boolean);
+	IA_Melee      = MakeAction(TEXT("PWR_Melee"),      EInputActionValueType::Boolean);
+	IA_Flashlight = MakeAction(TEXT("PWR_Flashlight"), EInputActionValueType::Boolean);
+	IA_Pause      = MakeAction(TEXT("PWR_Pause"),      EInputActionValueType::Boolean, true);
 
 	auto Swizzle = [this]() {
 		UInputModifierSwizzleAxis* S = NewObject<UInputModifierSwizzleAxis>(this);
@@ -302,7 +782,7 @@ void APWRCharacter::BuildInput()
 		N->bZ = false;
 		return N;
 	};
-	// WASD: X = right, Y = forward
+
 	IMC->MapKey(IA_Move, EKeys::W).Modifiers.Add(Swizzle());
 	{
 		FEnhancedActionKeyMapping& S = IMC->MapKey(IA_Move, EKeys::S);
@@ -312,10 +792,10 @@ void APWRCharacter::BuildInput()
 	IMC->MapKey(IA_Move, EKeys::D);
 	IMC->MapKey(IA_Move, EKeys::A).Modifiers.Add(Negate(true, true));
 	IMC->MapKey(IA_Move, EKeys::Gamepad_Left2D);
-	// look
+
 	IMC->MapKey(IA_Look, EKeys::Mouse2D).Modifiers.Add(Negate(false, true));
 	IMC->MapKey(IA_Look, EKeys::Gamepad_Right2D).Modifiers.Add(Negate(false, true));
-	// buttons
+
 	IMC->MapKey(IA_Jump, EKeys::SpaceBar);
 	IMC->MapKey(IA_Jump, EKeys::Gamepad_FaceButton_Bottom);
 	IMC->MapKey(IA_Sprint, EKeys::LeftShift);
@@ -329,6 +809,10 @@ void APWRCharacter::BuildInput()
 	IMC->MapKey(IA_Antagonize, EKeys::Q);
 	IMC->MapKey(IA_Melee, EKeys::F);
 	IMC->MapKey(IA_Melee, EKeys::LeftMouseButton);
+	IMC->MapKey(IA_Flashlight, EKeys::T);
+	IMC->MapKey(IA_Pause, EKeys::Escape);
+	IMC->MapKey(IA_Pause, EKeys::Tab);
+	IMC->MapKey(IA_Pause, EKeys::P);
 }
 
 void APWRCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -341,17 +825,19 @@ void APWRCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 		UE_LOG(LogPWRChar, Error, TEXT("Enhanced Input component missing"));
 		return;
 	}
-	E->BindAction(IA_Move, ETriggerEvent::Triggered, this, &APWRCharacter::OnMove);
-	E->BindAction(IA_Look, ETriggerEvent::Triggered, this, &APWRCharacter::OnLook);
-	E->BindAction(IA_Jump, ETriggerEvent::Started, this, &APWRCharacter::OnJumpPressed);
-	E->BindAction(IA_Jump, ETriggerEvent::Completed, this, &APWRCharacter::OnJumpReleased);
-	E->BindAction(IA_Sprint, ETriggerEvent::Started, this, &APWRCharacter::OnSprintOn);
-	E->BindAction(IA_Sprint, ETriggerEvent::Completed, this, &APWRCharacter::OnSprintOff);
-	E->BindAction(IA_Crouch, ETriggerEvent::Started, this, &APWRCharacter::OnCrouchPressed);
-	E->BindAction(IA_Cam, ETriggerEvent::Started, this, &APWRCharacter::OnToggleCamera);
-	E->BindAction(IA_Interact, ETriggerEvent::Started, this, &APWRCharacter::OnInteract);
-	E->BindAction(IA_Antagonize, ETriggerEvent::Started, this, &APWRCharacter::OnAntagonize);
-	E->BindAction(IA_Melee, ETriggerEvent::Started, this, &APWRCharacter::OnMelee);
+	E->BindAction(IA_Move,       ETriggerEvent::Triggered, this, &APWRCharacter::OnMove);
+	E->BindAction(IA_Look,       ETriggerEvent::Triggered, this, &APWRCharacter::OnLook);
+	E->BindAction(IA_Jump,       ETriggerEvent::Started,   this, &APWRCharacter::OnJumpPressed);
+	E->BindAction(IA_Jump,       ETriggerEvent::Completed, this, &APWRCharacter::OnJumpReleased);
+	E->BindAction(IA_Sprint,     ETriggerEvent::Started,   this, &APWRCharacter::OnSprintOn);
+	E->BindAction(IA_Sprint,     ETriggerEvent::Completed, this, &APWRCharacter::OnSprintOff);
+	E->BindAction(IA_Crouch,     ETriggerEvent::Started,   this, &APWRCharacter::OnCrouchPressed);
+	E->BindAction(IA_Cam,        ETriggerEvent::Started,   this, &APWRCharacter::OnToggleCamera);
+	E->BindAction(IA_Interact,   ETriggerEvent::Started,   this, &APWRCharacter::OnInteract);
+	E->BindAction(IA_Antagonize, ETriggerEvent::Started,   this, &APWRCharacter::OnAntagonize);
+	E->BindAction(IA_Melee,      ETriggerEvent::Started,   this, &APWRCharacter::OnMelee);
+	E->BindAction(IA_Flashlight, ETriggerEvent::Started,   this, &APWRCharacter::OnToggleFlashlight);
+	E->BindAction(IA_Pause,      ETriggerEvent::Started,   this, &APWRCharacter::OnTogglePause);
 }
 
 void APWRCharacter::PawnClientRestart()
@@ -375,6 +861,11 @@ void APWRCharacter::OnMove(const FInputActionValue& V)
 		return;
 	}
 	const FVector2D M = V.Get<FVector2D>();
+	if (bOnLadder)
+	{
+		LadderInputVert = M.Y;
+		return;
+	}
 	const FRotator Yaw(0, Controller->GetControlRotation().Yaw, 0);
 	if (bFlying)
 	{
@@ -392,11 +883,18 @@ void APWRCharacter::OnLook(const FInputActionValue& V)
 	const FVector2D L = V.Get<FVector2D>();
 	AddControllerYawInput(L.X);
 	AddControllerPitchInput(L.Y);
+	LookSwayX = FMath::Clamp(LookSwayX + L.X * 0.45f, -4.5f, 4.5f);
+	LookSwayY = FMath::Clamp(LookSwayY + L.Y * 0.35f, -3.5f, 3.5f);
 }
 
 void APWRCharacter::OnJumpPressed()
 {
 	bJumpHeld = true;
+	if (bOnLadder)
+	{
+		ExitLadder(false);
+		return;
+	}
 	if (bMantling || bFlying)
 	{
 		return;
@@ -415,18 +913,12 @@ void APWRCharacter::OnJumpReleased()
 
 void APWRCharacter::OnCrouchPressed()
 {
-	if (bMantling || bFlying)
+	if (bMantling || bFlying || bOnLadder)
 	{
 		return;
 	}
-	if (bIsCrouched)
-	{
-		UnCrouch();
-	}
-	else
-	{
-		Crouch();
-	}
+	if (bIsCrouched) UnCrouch();
+	else Crouch();
 }
 
 void APWRCharacter::OnToggleCamera()
@@ -442,22 +934,262 @@ void APWRCharacter::SetFirstPerson(bool bFirst)
 		Boom->TargetArmLength = 0.f;
 		Boom->SocketOffset = FVector::ZeroVector;
 		Boom->bEnableCameraLag = false;
-		Boom->SetRelativeLocation(FVector(10.f, 0, 62.f));
+		Boom->SetRelativeLocation(FVector(12.f, 0.f, 66.f));
 		GetMesh()->SetOwnerNoSee(true);
 		GetCharacterMovement()->bOrientRotationToMovement = false;
-		bUseControllerRotationYaw = true;
+		bUseControllerRotationYaw = !bOnLadder;
 	}
 	else
 	{
 		Boom->TargetArmLength = ThirdPersonArm;
-		Boom->SocketOffset = FVector(0, 55.f, 25.f);
+		Boom->SocketOffset = FVector(0.f, 52.f, 22.f);
 		Boom->bEnableCameraLag = true;
-		Boom->SetRelativeLocation(FVector(0, 0, 62.f));
+		Boom->SetRelativeLocation(FVector(0.f, 0.f, 64.f));
 		GetMesh()->SetOwnerNoSee(false);
-		GetCharacterMovement()->bOrientRotationToMovement = true;
+		GetCharacterMovement()->bOrientRotationToMovement = !bOnLadder;
 		bUseControllerRotationYaw = false;
 	}
+	// Sync owner visibility on all 3rd-person accessories & 1st-person view-model props
+	if (Hat)        Hat->SetOwnerNoSee(bFirst);
+	if (Hair)       Hair->SetOwnerNoSee(bFirst);
+	if (Vest)       Vest->SetOwnerNoSee(bFirst);
+	if (ChestBadge) ChestBadge->SetOwnerNoSee(bFirst);
+	if (HandProp)   HandProp->SetOwnerNoSee(bFirst);
+	if (HandPropL)  HandPropL->SetOwnerNoSee(bFirst);
+	UpdateHandPropVisual();
 }
+
+// ------------------------------------------------------------------ climbable ladders (APWRLadder)
+
+APWRLadder* APWRCharacter::FindReachableLadder() const
+{
+	if (!GetWorld() || bRagdoll || LadderCooldown > 0.f) return nullptr;
+	const FVector MyLoc = GetActorLocation();
+	APWRLadder* Best = nullptr;
+	float BestD = 165.f;
+	for (TActorIterator<APWRLadder> It(GetWorld()); It; ++It)
+	{
+		if (It->IsInClimbReach(MyLoc, 150.f))
+		{
+			const float D = FVector::Dist2D(MyLoc, It->GetActorLocation());
+			if (D < BestD)
+			{
+				BestD = D;
+				Best = *It;
+			}
+		}
+	}
+	return Best;
+}
+
+void APWRCharacter::StartLadderClimb(APWRLadder* Ladder)
+{
+	if (!Ladder || bOnLadder) return;
+	bOnLadder = true;
+	ActiveLadder = Ladder;
+	LadderRungAccum = 0.f;
+	LadderInputVert = 0.f;
+	UnCrouch();
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->SetMovementMode(MOVE_Flying);
+	GetCharacterMovement()->bOrientRotationToMovement = false;
+	bUseControllerRotationYaw = false;
+
+	// If boarding from upper platform, start just below the top lip so S climbs smoothly down
+	const float TopZ = Ladder->GetTopZ();
+	const float BotZ = Ladder->GetBottomZ();
+	LadderClimbZ = FMath::Clamp(GetActorLocation().Z, BotZ + 94.f, TopZ + 12.f);
+	if (GetActorLocation().Z - 92.f >= TopZ - 70.f)
+	{
+		LadderClimbZ = TopZ - 20.f;
+	}
+	SetActorLocation(Ladder->GetClimbLocationAtZ(LadderClimbZ), false, nullptr, ETeleportType::TeleportPhysics);
+	SetActorRotation(Ladder->GetClimbRotation());
+	UpdateHandPropVisual();
+	PlayFootstepSound(true);
+}
+
+void APWRCharacter::TickLadderClimb(float Dt)
+{
+	APWRLadder* Ladder = ActiveLadder.Get();
+	if (!Ladder)
+	{
+		ExitLadder(false);
+		return;
+	}
+	const float ClimbSpeed = bSprintHeld ? 245.f : 175.f;
+	const float DeltaZ = LadderInputVert * ClimbSpeed * Dt;
+	LadderClimbZ += DeltaZ;
+	LadderRungAccum += FMath::Abs(DeltaZ);
+	if (LadderRungAccum >= 30.f)
+	{
+		LadderRungAccum -= 30.f;
+		PlayFootstepSound(true);
+	}
+
+	// Step cleanly off top onto platform/catwalk
+	if (LadderInputVert > 0.1f && LadderClimbZ >= Ladder->GetTopZ() - 6.f)
+	{
+		ExitLadder(true);
+		return;
+	}
+	// Step cleanly off bottom onto ground
+	if (LadderInputVert < -0.1f && LadderClimbZ <= Ladder->GetBottomZ() + 96.f)
+	{
+		ExitLadder(false);
+		return;
+	}
+
+	const FVector Target = Ladder->GetClimbLocationAtZ(LadderClimbZ);
+	SetActorLocation(FMath::VInterpTo(GetActorLocation(), Target, Dt, 18.f), false, nullptr, ETeleportType::TeleportPhysics);
+	SetActorRotation(FMath::RInterpTo(GetActorRotation(), Ladder->GetClimbRotation(), Dt, 14.f));
+
+	// Subtle procedural rung-climbing shoulder sway on mannequin mesh
+	if (USkeletalMeshComponent* M = GetMesh())
+	{
+		const float RungWave = FMath::Sin(LadderClimbZ * 0.105f);
+		M->SetRelativeRotation(FRotator(RungWave * 3.5f, -90.f, RungWave * 2.2f));
+	}
+	LadderInputVert = 0.f;
+}
+
+void APWRCharacter::ExitLadder(bool bTopExit)
+{
+	APWRLadder* Ladder = ActiveLadder.Get();
+	bOnLadder = false;
+	ActiveLadder.Reset();
+	LadderCooldown = 0.45f;
+	LadderInputVert = 0.f;
+
+	if (Ladder)
+	{
+		const FVector ExitLoc = bTopExit ? Ladder->GetTopExitLocation() : Ladder->GetBottomExitLocation();
+		SetActorLocation(ExitLoc, false, nullptr, ETeleportType::TeleportPhysics);
+	}
+	if (USkeletalMeshComponent* M = GetMesh())
+	{
+		M->SetRelativeRotation(FRotator(0.f, -90.f, 0.f));
+	}
+	GetCharacterMovement()->Velocity = FVector::ZeroVector;
+	GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+	GetCharacterMovement()->bOrientRotationToMovement = !bFirstPerson;
+	bUseControllerRotationYaw = bFirstPerson;
+	UpdateHandPropVisual();
+}
+
+// ------------------------------------------------------------------ realistic procedural movement & audio
+
+void APWRCharacter::PlayFootstepSound(bool bMetalRung)
+{
+	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
+	constexpr int32 SR = 22050;
+	Wave->SetSampleRate(SR);
+	Wave->NumChannels = 1;
+	Wave->Duration = bMetalRung ? 0.11f : 0.085f;
+	const int32 N = int32(SR * Wave->Duration);
+	TArray<int16> Buf;
+	Buf.SetNumUninitialized(N);
+	const float PitchJitter = FMath::FRandRange(0.88f, 1.14f);
+	float Lp = 0.f;
+	for (int32 i = 0; i < N; ++i)
+	{
+		const float T = float(i) / float(SR);
+		float S = 0.f;
+		if (bMetalRung)
+		{
+			const float Env = FMath::Exp(-T * 36.f);
+			S = (FMath::Sin(2.f * PI * 420.f * PitchJitter * T) * 0.45f
+			   + FMath::Sin(2.f * PI * 1180.f * PitchJitter * T) * 0.25f
+			   + FMath::FRandRange(-0.25f, 0.25f)) * Env * 0.42f;
+		}
+		else
+		{
+			const float Env = FMath::Exp(-T * 52.f);
+			const float Raw = FMath::FRandRange(-1.f, 1.f);
+			Lp += 0.18f * (Raw - Lp);
+			S = (FMath::Sin(2.f * PI * 88.f * PitchJitter * T) * 0.55f + Lp * 0.65f) * Env * 0.30f;
+		}
+		Buf[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
+	}
+	Wave->QueueAudio(reinterpret_cast<const uint8*>(Buf.GetData()), Buf.Num() * sizeof(int16));
+	UGameplayStatics::PlaySoundAtLocation(this, Wave, GetActorLocation() - FVector(0.f, 0.f, 88.f));
+}
+
+void APWRCharacter::TickProceduralBodyMotion(float Dt)
+{
+	USkeletalMeshComponent* M = GetMesh();
+	UCharacterMovementComponent* Mv = GetCharacterMovement();
+	if (!M || !Mv || bOnLadder || bMantling || bRagdoll) return;
+
+	const FVector Vel = Mv->Velocity;
+	const float Speed2D = Vel.Size2D();
+	const float CurYaw = GetActorRotation().Yaw;
+	const float YawRate = FMath::FindDeltaAngleDegrees(PrevActorYaw, CurYaw) / FMath::Max(Dt, 0.001f);
+	PrevActorYaw = CurYaw;
+
+	// Natural banking into turns & subtle forward acceleration pitch (kills stiff robot locomotion!)
+	const float SpeedAlpha = FMath::Clamp(Speed2D / SprintSpeed, 0.f, 1.f);
+	const float TargetLean = FMath::Clamp(-YawRate * 0.022f * SpeedAlpha, -7.f, 7.f);
+	const float Accel = (Speed2D - PrevForwardSpeed) / FMath::Max(Dt, 0.001f);
+	PrevForwardSpeed = Speed2D;
+	const float TargetPitch = FMath::Clamp(SpeedAlpha * 3.8f + Accel * 0.003f, -4.5f, 6.5f);
+
+	SmoothedLeanRoll   = FMath::FInterpTo(SmoothedLeanRoll,   TargetLean,  Dt, 8.f);
+	SmoothedAccelPitch = FMath::FInterpTo(SmoothedAccelPitch, TargetPitch, Dt, 7.f);
+
+	const float Breath = FMath::Sin(GetWorld()->GetTimeSeconds() * 2.1f) * (1.f - SpeedAlpha * 0.7f);
+	// Mesh has -90 deg yaw: Mesh local Pitch rolls actor sideways, Mesh local Roll pitches actor forward/back!
+	M->SetRelativeRotation(FRotator(SmoothedLeanRoll, -90.f, -SmoothedAccelPitch + Breath * 0.45f));
+
+	// Smooth crouch eye offset
+	const float TargetBoomZ = bIsCrouched ? 38.f : (bFirstPerson ? 66.f : 64.f);
+	const FVector CurBoom = Boom->GetRelativeLocation();
+	Boom->SetRelativeLocation(FVector(CurBoom.X, CurBoom.Y, FMath::FInterpTo(CurBoom.Z, TargetBoomZ, Dt, 10.f)));
+
+	// Ground stride footsteps + subtle 1st-person head-bob
+	if (Mv->IsMovingOnGround() && Speed2D > 45.f)
+	{
+		const float StrideDist = bIsCrouched ? 105.f : (Speed2D > 480.f ? 155.f : 125.f);
+		FootstepAccum += Speed2D * Dt;
+		WalkBobPhase += (Speed2D / StrideDist) * PI * Dt;
+		if (FootstepAccum >= StrideDist)
+		{
+			FootstepAccum -= StrideDist;
+			PlayFootstepSound(false);
+		}
+	}
+	else
+	{
+		FootstepAccum = FMath::Min(FootstepAccum, 45.f);
+	}
+}
+
+void APWRCharacter::TickFirstPersonViewModel(float Dt)
+{
+	EquipRaiseAlpha = FMath::FInterpTo(EquipRaiseAlpha, 1.f, Dt, 9.f);
+	LookSwayX = FMath::FInterpTo(LookSwayX, 0.f, Dt, 10.f);
+	LookSwayY = FMath::FInterpTo(LookSwayY, 0.f, Dt, 10.f);
+	if (!bFirstPerson) return;
+
+	const float SpeedAlpha = FMath::Clamp(GetCharacterMovement()->Velocity.Size2D() / SprintSpeed, 0.f, 1.f);
+	const float BobX = FMath::Cos(WalkBobPhase) * 1.15f * SpeedAlpha;
+	const float BobZ = FMath::Abs(FMath::Sin(WalkBobPhase)) * 1.35f * SpeedAlpha;
+	const float IdleBreath = FMath::Sin(GetWorld()->GetTimeSeconds() * 2.1f) * 0.28f;
+	const float RaiseDrop = (1.f - EquipRaiseAlpha) * 14.f;
+
+	if (FPHandPropR && FPHandPropR->IsVisible())
+	{
+		FPHandPropR->SetRelativeLocation(BaseFPRLoc + FVector(0.f, BobX - LookSwayX * 0.35f, -BobZ + IdleBreath - RaiseDrop + LookSwayY * 0.25f));
+		FPHandPropR->SetRelativeRotation(BaseFPRRot + FRotator(LookSwayY * 1.2f - RaiseDrop * 1.8f, -LookSwayX * 1.4f, BobX * 1.5f));
+	}
+	if (FPHandPropL && FPHandPropL->IsVisible())
+	{
+		FPHandPropL->SetRelativeLocation(FVector(36.f, -20.f - BobX * 0.7f - LookSwayX * 0.3f, -15.f - BobZ * 0.8f + IdleBreath + LookSwayY * 0.25f));
+		FPHandPropL->SetRelativeRotation(FRotator(3.f + LookSwayY * 1.0f, 7.f - LookSwayX * 1.2f, 0.f));
+	}
+}
+
+// ------------------------------------------------------------------ vehicle / NPC / ladder interaction
 
 static bool FindNearestHISMCar(UWorld* W, const FVector& Loc, float MaxDist, UHierarchicalInstancedStaticMeshComponent*& OutComp, int32& OutInstIdx, FTransform& OutXF, FString& OutColor, FString& OutKind)
 {
@@ -493,11 +1225,19 @@ static bool FindNearestHISMCar(UWorld* W, const FVector& Loc, float MaxDist, UHi
 FString APWRCharacter::GetInteractPrompt() const
 {
 	if (bRagdoll || !GetWorld()) return FString();
+	if (bOnLadder)
+	{
+		return TEXT("[W / S] Climb Ladder   |   [Space / E] Dismount");
+	}
+	if (APWRLadder* L = FindReachableLadder())
+	{
+		return FString::Printf(TEXT("[E] Climb %s"), *L->LadderLabel);
+	}
+
 	const FVector MyLoc = GetActorLocation();
 	float BestD = 680.f;
 	FString Prompt;
 
-	// 1) Existing APWRVehicles (parked or moving AI)
 	for (TActorIterator<APWRVehicle> It(GetWorld()); It; ++It)
 	{
 		if (It->IsOccupied() || It->bWrecked) continue;
@@ -506,13 +1246,13 @@ FString APWRCharacter::GetInteractPrompt() const
 		if (D < Limit && D < BestD)
 		{
 			BestD = D;
+			const FString Label = It->Kind.Equals(TEXT("cart"), ESearchCase::IgnoreCase) ? TEXT("UTILITY CART") : It->Kind.ToUpper();
 			Prompt = It->IsMoving()
-				? FString::Printf(TEXT("[E] Hijack Moving %s"), *It->Kind.ToUpper())
-				: FString::Printf(TEXT("[E] Enter %s"), *It->Kind.ToUpper());
+				? FString::Printf(TEXT("[E] Hijack Moving %s"), *Label)
+				: FString::Printf(TEXT("[E] Drive %s"), *Label);
 		}
 	}
 
-	// 2) Moving highway/road traffic (APWRTraffic)
 	for (TActorIterator<APWRTraffic> It(GetWorld()); It; ++It)
 	{
 		int32 Idx = INDEX_NONE;
@@ -524,25 +1264,23 @@ FString APWRCharacter::GetInteractPrompt() const
 		}
 	}
 
-	// 3) Any static parked HISM car across the whole map
 	UHierarchicalInstancedStaticMeshComponent* HComp = nullptr;
 	int32 HIdx = INDEX_NONE; FTransform HXF; FString HColor, HKind;
 	if (FindNearestHISMCar(GetWorld(), MyLoc, FMath::Min(BestD, 480.f), HComp, HIdx, HXF, HColor, HKind))
 	{
 		BestD = FVector::Dist(HXF.GetLocation(), MyLoc);
-		Prompt = FString::Printf(TEXT("[E] Enter %s"), *HKind.ToUpper());
+		Prompt = FString::Printf(TEXT("[E] Drive %s"), *HKind.ToUpper());
 	}
 
 	if (!Prompt.IsEmpty()) return Prompt;
 
-	// 4) Nearby NPC (GTA multi-action prompt!)
 	for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
 	{
 		if (It->IsSeatedInCar() || It->IsRagdolling()) continue;
 		const float D = FVector::Dist(It->GetActorLocation(), MyLoc);
 		if (D < 340.f)
 		{
-			return FString::Printf(TEXT("[E] Talk to %s   |   [Q] Antagonize   |   [F] Punch"), *It->PersonName);
+			return FString::Printf(TEXT("[E] Talk to %s (%s)   |   [Q] Antagonize   |   [F] Punch"), *It->PersonName, *It->GetRoleTitle());
 		}
 	}
 	return FString();
@@ -550,21 +1288,26 @@ FString APWRCharacter::GetInteractPrompt() const
 
 void APWRCharacter::OnInteract()
 {
-	if (bRagdoll)
+	if (bRagdoll) return;
+
+	if (bOnLadder)
 	{
+		ExitLadder(false);
 		return;
 	}
+	if (APWRLadder* Ladder = FindReachableLadder())
+	{
+		StartLadderClimb(Ladder);
+		return;
+	}
+
 	const FVector MyLoc = GetActorLocation();
 
-	// Find closest car across ALL 3 sources: APWRVehicle, moving APWRTraffic, and static HISM parked cars!
 	APWRVehicle* BestCar = nullptr;
 	float BestD = 680.f;
 	for (TActorIterator<APWRVehicle> It(GetWorld()); It; ++It)
 	{
-		if (It->IsOccupied() || It->bWrecked)
-		{
-			continue;
-		}
+		if (It->IsOccupied() || It->bWrecked) continue;
 		const float Limit = It->IsMoving() ? 650.f : 480.f;
 		const float D = FVector::Dist(It->GetActorLocation(), MyLoc);
 		if (D < Limit && D < BestD)
@@ -574,7 +1317,6 @@ void APWRCharacter::OnInteract()
 		}
 	}
 
-	// Check moving highway/road traffic (GTA hijack!)
 	APWRTraffic* BestTraffic = nullptr;
 	int32 TrafficCarIdx = INDEX_NONE;
 	for (TActorIterator<APWRTraffic> It(GetWorld()); It; ++It)
@@ -590,7 +1332,6 @@ void APWRCharacter::OnInteract()
 		}
 	}
 
-	// Check static instanced parked cars (400+ cars across town & site!)
 	UHierarchicalInstancedStaticMeshComponent* BestHISM = nullptr;
 	int32 BestHISMIdx = INDEX_NONE;
 	FTransform BestHISMXF;
@@ -620,14 +1361,8 @@ void APWRCharacter::OnInteract()
 	}
 	if (BestCar)
 	{
-		if (BestCar->IsMoving())
-		{
-			BestCar->Hijack(this);
-		}
-		else
-		{
-			BestCar->Enter(this);
-		}
+		if (BestCar->IsMoving()) BestCar->Hijack(this);
+		else BestCar->Enter(this);
 		return;
 	}
 
@@ -676,7 +1411,7 @@ static void PlayPunchThud(AActor* Owner, const FVector& Loc)
 
 void APWRCharacter::OnAntagonize()
 {
-	if (bRagdoll || !GetWorld()) return;
+	if (bRagdoll || bOnLadder || !GetWorld()) return;
 	const FVector MyLoc = GetActorLocation();
 	APWRNPC* Best = nullptr;
 	float BestD = 380.f;
@@ -705,12 +1440,19 @@ void APWRCharacter::OnAntagonize()
 
 void APWRCharacter::OnMelee()
 {
-	if (bRagdoll || bMantling || MeleeCooldown > 0.f || !GetWorld()) return;
+	if (bRagdoll || bMantling || bOnLadder || MeleeCooldown > 0.f || !GetWorld()) return;
+	// Ignore mouse clicks while Pause/Main Menu is open!
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		if (APWRHUD* HUD = Cast<APWRHUD>(PC->GetHUD()))
+		{
+			if (HUD->IsMenuOpen()) return;
+		}
+	}
 	MeleeCooldown = 0.52f;
 
 	const FVector Fwd = Controller ? FRotator(0, Controller->GetControlRotation().Yaw, 0).Vector() : GetActorForwardVector();
 	SetActorRotation(FRotator(0, Fwd.Rotation().Yaw, 0));
-	// Quick GTA forward lunge!
 	LaunchCharacter(Fwd * 240.f + FVector(0, 0, 55.f), false, false);
 
 	const FVector MyLoc = GetActorLocation();
@@ -739,15 +1481,10 @@ void APWRCharacter::OnMelee()
 void APWRCharacter::ReceiveNPCMeleeHit(AActor* Attacker, const FVector& Impulse)
 {
 	if (bRagdoll) return;
+	if (bOnLadder) ExitLadder(false);
 	PlayPunchThud(this, GetActorLocation());
-	if (FMath::FRand() < 0.35f)
-	{
-		PWRRagdoll(Impulse * 1.15f, 2.2f);
-	}
-	else
-	{
-		LaunchCharacter(Impulse, true, false);
-	}
+	if (FMath::FRand() < 0.35f) PWRRagdoll(Impulse * 1.15f, 2.2f);
+	else LaunchCharacter(Impulse, true, false);
 	if (GEngine)
 	{
 		GEngine->AddOnScreenDebugMessage(-1, 2.5f, FColor(255, 95, 75), TEXT("You got punched!"));
@@ -756,10 +1493,8 @@ void APWRCharacter::ReceiveNPCMeleeHit(AActor* Attacker, const FVector& Impulse)
 
 void APWRCharacter::PWRRagdoll(FVector Impulse, float DurationSec)
 {
-	if (bRagdoll)
-	{
-		return;
-	}
+	if (bRagdoll) return;
+	if (bOnLadder) ExitLadder(false);
 	bRagdoll = true;
 	RagdollLeft = DurationSec;
 	GetCharacterMovement()->DisableMovement();
@@ -775,10 +1510,7 @@ void APWRCharacter::PWRRagdoll(FVector Impulse, float DurationSec)
 
 static void PWRRecoverRagdoll(ACharacter* C)
 {
-	if (!C)
-	{
-		return;
-	}
+	if (!C) return;
 	USkeletalMeshComponent* M = C->GetMesh();
 	FVector Loc = C->GetActorLocation();
 	if (M)
@@ -823,7 +1555,6 @@ bool APWRCharacter::FindLedge(FVector& OutTarget, float& OutHeight, FVector& Out
 	P.bReturnPhysicalMaterial = false;
 	const float Reach = R + 70.f;
 
-	// 1) find a near-vertical wall in front at one of several heights
 	FHitResult Wall;
 	bool bWall = false;
 	for (float H : {55.f, 110.f, 170.f, 230.f, MaxClimbHeight - 25.f})
@@ -838,32 +1569,18 @@ bool APWRCharacter::FindLedge(FVector& OutTarget, float& OutHeight, FVector& Out
 			break;
 		}
 	}
-	if (!bWall)
-	{
-		return false;
-	}
+	if (!bWall) return false;
 
-	// 2) find the top surface just past the wall face
 	const FVector Into = -Wall.ImpactNormal.GetSafeNormal2D();
 	const FVector Probe = Wall.ImpactPoint + Into * (R + 10.f);
 	const FVector Top0 = FVector(Probe.X, Probe.Y, Feet.Z + MaxClimbHeight + 40.f);
 	const FVector Top1 = FVector(Probe.X, Probe.Y, Feet.Z + 10.f);
 	FHitResult Up;
-	if (!GetWorld()->LineTraceSingleByChannel(Up, Top0, Top1, ECC_Visibility, P) || Up.bStartPenetrating)
-	{
-		return false;
-	}
-	if (Up.ImpactNormal.Z < 0.6f)
-	{
-		return false;
-	}
+	if (!GetWorld()->LineTraceSingleByChannel(Up, Top0, Top1, ECC_Visibility, P) || Up.bStartPenetrating) return false;
+	if (Up.ImpactNormal.Z < 0.6f) return false;
 	const float H = Up.ImpactPoint.Z - Feet.Z;
-	if (H < 45.f || H > MaxClimbHeight)
-	{
-		return false;
-	}
+	if (H < 45.f || H > MaxClimbHeight) return false;
 
-	// 3) room to stand on top
 	const FVector Stand(Up.ImpactPoint.X, Up.ImpactPoint.Y, Up.ImpactPoint.Z + HH + 3.f);
 	FCollisionQueryParams P2(SCENE_QUERY_STAT(PWRMantleStand), false, this);
 	if (GetWorld()->OverlapBlockingTestByChannel(Stand, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeCapsule(R - 2.f, HH - 2.f), P2))
@@ -878,16 +1595,10 @@ bool APWRCharacter::FindLedge(FVector& OutTarget, float& OutHeight, FVector& Out
 
 bool APWRCharacter::TryMantle()
 {
-	if (bMantling || MantleCooldown > 0.f || GetCharacterMovement()->IsFlying())
-	{
-		return false;
-	}
+	if (bMantling || bOnLadder || MantleCooldown > 0.f || GetCharacterMovement()->IsFlying()) return false;
 	FVector Target, Face;
 	float H;
-	if (!FindLedge(Target, H, Face))
-	{
-		return false;
-	}
+	if (!FindLedge(Target, H, Face)) return false;
 	bMantling = true;
 	MantleT = 0.f;
 	MantleDur = FMath::Clamp(0.42f + H / 520.f, 0.45f, 1.0f);
@@ -913,10 +1624,7 @@ void APWRCharacter::TickMantle(float Dt)
 	L.Z = FMath::Lerp(MantleStart.Z, MantleEnd.Z, ZA);
 	SetActorLocation(L, false, nullptr, ETeleportType::TeleportPhysics);
 	SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0, MantleFace.Yaw, 0), Dt, 14.f));
-	if (A >= 1.f)
-	{
-		EndMantle();
-	}
+	if (A >= 1.f) EndMantle();
 }
 
 void APWRCharacter::EndMantle()
@@ -932,20 +1640,22 @@ void APWRCharacter::Tick(float Dt)
 {
 	Super::Tick(Dt);
 	MantleCooldown = FMath::Max(0.f, MantleCooldown - Dt);
-	MeleeCooldown = FMath::Max(0.f, MeleeCooldown - Dt);
+	MeleeCooldown  = FMath::Max(0.f, MeleeCooldown - Dt);
+	LadderCooldown = FMath::Max(0.f, LadderCooldown - Dt);
 	if (HealthRegenDelay > 0.f) HealthRegenDelay -= Dt;
 	else if (PlayerHealth < 100.f) PlayerHealth = FMath::Min(100.f, PlayerHealth + 6.f * Dt);
 
-	// Keys 1-6: toggle carried/equipped items (Badge, Wrench, Radio, Geiger, MCR Keycard, Contraband)
+	// Keys 1-6: select / equip / stow realistic 3D tools
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{
-		if (PC->WasInputKeyJustPressed(EKeys::One))   ToggleItem(EPWRItem::Badge);
-		if (PC->WasInputKeyJustPressed(EKeys::Two))   ToggleItem(EPWRItem::Wrench);
-		if (PC->WasInputKeyJustPressed(EKeys::Three)) ToggleItem(EPWRItem::Radio);
-		if (PC->WasInputKeyJustPressed(EKeys::Four))  ToggleItem(EPWRItem::Geiger);
-		if (PC->WasInputKeyJustPressed(EKeys::Five))  ToggleItem(EPWRItem::Keycard);
-		if (PC->WasInputKeyJustPressed(EKeys::Six))   ToggleItem(EPWRItem::Contraband);
+		if (PC->WasInputKeyJustPressed(EKeys::One))   SelectOrToggleSlot(1);
+		if (PC->WasInputKeyJustPressed(EKeys::Two))   SelectOrToggleSlot(2);
+		if (PC->WasInputKeyJustPressed(EKeys::Three)) SelectOrToggleSlot(3);
+		if (PC->WasInputKeyJustPressed(EKeys::Four))  SelectOrToggleSlot(4);
+		if (PC->WasInputKeyJustPressed(EKeys::Five))  SelectOrToggleSlot(5);
+		if (PC->WasInputKeyJustPressed(EKeys::Six))   SelectOrToggleSlot(6);
 	}
+
 	if (bRagdoll)
 	{
 		RagdollLeft -= Dt;
@@ -956,13 +1666,18 @@ void APWRCharacter::Tick(float Dt)
 		}
 		return;
 	}
+	if (bOnLadder)
+	{
+		TickLadderClimb(Dt);
+		return;
+	}
 	if (bMantling)
 	{
 		TickMantle(Dt);
 		return;
 	}
+
 	UCharacterMovementComponent* Mv = GetCharacterMovement();
-	// speed selection
 	const bool bMovingIn = !GetLastMovementInputVector().IsNearlyZero();
 	const bool bWantSprint = bSprintHeld && bMovingIn && !bIsCrouched && !bFlying;
 	float Goal = bIsCrouched ? CrouchSpeed : (bWantSprint ? SprintSpeed : WalkSpeed);
@@ -972,27 +1687,32 @@ void APWRCharacter::Tick(float Dt)
 		Mv->MaxFlySpeed = Goal;
 	}
 	Mv->MaxWalkSpeed = FMath::FInterpTo(Mv->MaxWalkSpeed, Goal, Dt, 6.f);
-	// FOV kick when sprinting
-	TargetFov = bWantSprint && Mv->Velocity.Size2D() > WalkSpeed + 50.f ? 100.f : 90.f;
+
+	TargetFov = bWantSprint && Mv->Velocity.Size2D() > WalkSpeed + 50.f ? 98.f : 90.f;
 	Cam->SetFieldOfView(FMath::FInterpTo(Cam->FieldOfView, TargetFov, Dt, 5.f));
-	// airborne + jump held near a ledge -> grab it (lets you "jump walls")
+
 	if (!bFlying && Mv->IsFalling() && bJumpHeld && MantleCooldown <= 0.f)
 	{
 		TryMantle();
 	}
+
+	TickProceduralBodyMotion(Dt);
+	TickFirstPersonViewModel(Dt);
 }
 
 // ------------------------------------------------------------------ console helpers
 
 void APWRCharacter::PWRTp(float X, float Y, float Z)
 {
-	// Blender metres -> UE cm (x, -y, z)
+	DismissMenusForTeleport();
+	if (bOnLadder) ExitLadder(false);
 	SetActorLocation(FVector(X * 100.f, -Y * 100.f, Z * 100.f + 100.f), false, nullptr, ETeleportType::TeleportPhysics);
 	GetCharacterMovement()->Velocity = FVector::ZeroVector;
 }
 
 void APWRCharacter::PWRTpv(float X, float Y, float Z, float Yaw, float Pitch)
 {
+	DismissMenusForTeleport();
 	UE_LOG(LogPWRChar, Display, TEXT("PWRTpv %.1f %.1f %.1f yaw %.0f pitch %.0f (from %s)"), X, Y, Z, Yaw, Pitch, *GetActorLocation().ToString());
 	PWRTp(X, Y, Z);
 	PWRLook(Yaw, Pitch);
@@ -1009,28 +1729,33 @@ void APWRCharacter::PWRLook(float Yaw, float Pitch)
 
 void APWRCharacter::PWRGo(const FString& Place)
 {
+	DismissMenusForTeleport();
+	if (bOnLadder) ExitLadder(false);
 	struct FP { const TCHAR* N; float X, Y, Z, Yaw; };
 	static const FP Places[] = {
 		// Blender-frame metres (+x toward the Pacific, +y toward Unit 3); Yaw is UE yaw (= -Blender yaw)
-		{TEXT("gate"), -53.f, -178.f, 10.1f, -90.f},
-		{TEXT("saf"), -10.f, -166.f, 10.1f, -90.f},
-		{TEXT("safin"), -10.f, -148.f, 10.1f, -90.f},
-		{TEXT("yard"), -3.5f, -131.f, 10.1f, -90.f},
-		{TEXT("gsu"), 73.f, -9.8f, 10.1f, -90.f},
-		{TEXT("control"), -44.8f, 0.f, 22.1f, 0.f},          // MCR L2, inside security doors facing both Unit 2 & Unit 3 horseshoes
-		{TEXT("ctrlobby"), -60.5f, -2.2f, 10.1f, 20.f},
-		{TEXT("cont1"), -37.f, 65.88f, 12.5f, 0.f},
-		{TEXT("cont2"), -37.f, -65.88f, 12.5f, 0.f},
-		{TEXT("turb1"), 55.f, 45.f, 14.f, -90.f},
-		{TEXT("turb2"), 55.f, -45.f, 14.f, 90.f},
-		{TEXT("fuel1"), 10.f, 100.f, 12.f, -90.f},
-		{TEXT("fuel2"), 10.f, -100.f, 12.f, 90.f},
-		{TEXT("aux1"), 40.f, 65.88f, 12.f, 180.f},
-		{TEXT("aux2"), 40.f, -65.88f, 12.f, 180.f},
-		{TEXT("switchyard"), -104.f, 5.f, 31.5f, 180.f},
-		{TEXT("isfsi"), -3.f, -278.f, 9.f, 90.f},
-		{TEXT("beach"), 104.f, -172.f, 10.f, -130.f},
-		{TEXT("aerial"), -300.f, -260.f, 150.f, -41.f},
+		{TEXT("gate"),       -53.f, -178.f, 10.1f, -90.f},
+		{TEXT("saf"),        -10.f, -166.f, 10.1f, -90.f},
+		{TEXT("safin"),      -10.f, -148.f, 10.1f, -90.f},
+		{TEXT("yard"),        -3.5f, -131.f, 10.1f, -90.f},
+		{TEXT("carts"),      -55.f,  -18.f, 10.1f, -35.f},
+		{TEXT("rca2"),       -58.f, -67.35f, 10.1f,   0.f},
+		{TEXT("rca3"),       -58.f,  64.41f, 10.1f,   0.f},
+		{TEXT("gsu"),         73.f,   -9.8f, 10.1f, -90.f},
+		{TEXT("control"),    -44.8f,   0.f, 21.1f,   0.f},
+		{TEXT("ctrlobby"),   -43.0f, -22.5f, 10.1f, -90.f},
+		{TEXT("cont1"),      -37.f,   65.88f, 12.5f,  0.f},
+		{TEXT("cont2"),      -37.f,  -65.88f, 12.5f,  0.f},
+		{TEXT("turb1"),       55.f,   45.f, 14.f,  -90.f},
+		{TEXT("turb2"),       55.f,  -45.f, 14.f,   90.f},
+		{TEXT("fuel1"),       10.f,  100.f, 12.f,  -90.f},
+		{TEXT("fuel2"),       10.f, -100.f, 12.f,   90.f},
+		{TEXT("aux1"),        40.f,   65.88f, 12.f, 180.f},
+		{TEXT("aux2"),        40.f,  -65.88f, 12.f, 180.f},
+		{TEXT("switchyard"),-104.f,    5.f, 31.5f, 180.f},
+		{TEXT("isfsi"),       -3.f, -278.f,  9.f,   90.f},
+		{TEXT("beach"),      104.f, -172.f, 10.f, -130.f},
+		{TEXT("aerial"),    -300.f, -260.f,150.f,  -41.f},
 	};
 	for (const FP& P : Places)
 	{
@@ -1047,21 +1772,15 @@ void APWRCharacter::PWRGo(const FString& Place)
 	}
 	if (GEngine)
 	{
-		GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, TEXT("Unknown place. Try: gate control cont1 cont2 turb1 turb2 fuel1 fuel2 switchyard isfsi beach aerial"));
+		GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, TEXT("Unknown place. Try: gate saf carts control ctrlobby cont1 cont2 turb1 turb2 fuel1 fuel2 aux1 switchyard beach aerial"));
 	}
 }
 
-void APWRCharacter::PWRCam(int32 First)
-{
-	SetFirstPerson(First != 0);
-}
+void APWRCharacter::PWRCam(int32 First) { SetFirstPerson(First != 0); }
 
 static APWRWeather* FindWeather(UWorld* W)
 {
-	for (TActorIterator<APWRWeather> It(W); It; ++It)
-	{
-		return *It;
-	}
+	for (TActorIterator<APWRWeather> It(W); It; ++It) return *It;
 	return nullptr;
 }
 
@@ -1070,23 +1789,18 @@ void APWRCharacter::PWRTime(float Hours)
 	if (APWRWeather* W = FindWeather(GetWorld()))
 	{
 		W->TimeOfDay = FMath::Fmod(FMath::Max(0.f, Hours), 24.f);
+		W->SnapWeather();
 	}
 }
 
 void APWRCharacter::PWRTimeSpeed(float MinutesPerSecond)
 {
-	if (APWRWeather* W = FindWeather(GetWorld()))
-	{
-		W->TimeSpeed = MinutesPerSecond;
-	}
+	if (APWRWeather* W = FindWeather(GetWorld())) W->TimeSpeed = MinutesPerSecond;
 }
 
 void APWRCharacter::PWRWeather(const FString& Preset)
 {
-	if (APWRWeather* W = FindWeather(GetWorld()))
-	{
-		W->SetPreset(Preset);
-	}
+	if (APWRWeather* W = FindWeather(GetWorld())) W->SetPreset(Preset);
 }
 
 void APWRCharacter::PWRWeatherNow(const FString& Preset)
@@ -1112,10 +1826,7 @@ void APWRCharacter::PWRFly()
 {
 	bFlying = !bFlying;
 	GetCharacterMovement()->SetMovementMode(bFlying ? MOVE_Flying : MOVE_Falling);
-	if (GEngine)
-	{
-		GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Yellow, bFlying ? TEXT("Fly ON (Shift = fast)") : TEXT("Fly OFF"));
-	}
+	if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Yellow, bFlying ? TEXT("Fly ON (Shift = fast)") : TEXT("Fly OFF"));
 }
 
 void APWRCharacter::PWRCar(const FString& Kind)
@@ -1124,12 +1835,9 @@ void APWRCharacter::PWRCar(const FString& Kind)
 	static const TCHAR* Colors[] = {TEXT("car_red"), TEXT("car_blue"), TEXT("car_silver"), TEXT("car_black"), TEXT("car_white"), TEXT("car_green")};
 	const FVector Loc = GetActorLocation() + GetActorForwardVector() * 480.f + FVector(0, 0, 20.f);
 	const FTransform XF(FRotator(0, GetActorRotation().Yaw, 0), Loc, FVector::OneVector);
-	if (APWRVehicle* V = APWRVehicle::SpawnDrivableCar(GetWorld(), XF, Colors[FMath::RandHelper(6)], K))
+	if (APWRVehicle::SpawnDrivableCar(GetWorld(), XF, Colors[FMath::RandHelper(6)], K))
 	{
-		if (GEngine)
-		{
-			GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Green, FString::Printf(TEXT("Spawned %s — press E to drive"), *K));
-		}
+		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Green, FString::Printf(TEXT("Spawned %s — press E to drive"), *K));
 	}
 }
 
@@ -1158,11 +1866,32 @@ void APWRCharacter::PWRCrashTest(float SpeedCms)
 		const float D = FVector::Dist(It->GetActorLocation(), GetActorLocation());
 		if (D < BestD) { BestD = D; Best = *It; }
 	}
-	if (Best)
+	if (Best) Best->LaunchCrashTest(SpeedCms);
+}
+
+void APWRCharacter::PWRFlashlight() { ToggleFlashlight(); }
+
+void APWRCharacter::PWRRole(const FString& RoleName)
+{
+	for (const FPWRRoleDescriptor& D : PWRGetAllPlayerRoles())
 	{
-		Best->LaunchCrashTest(SpeedCms);
+		if (RoleName.Equals(D.ShortCode, ESearchCase::IgnoreCase) || FString(D.Title).Contains(RoleName))
+		{
+			ApplyPlayerRole(D.Role, true);
+			return;
+		}
 	}
 }
+
+void APWRCharacter::PWRMenu()
+{
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		if (APWRHUD* HUD = Cast<APWRHUD>(PC->GetHUD())) HUD->OpenMenu(false);
+	}
+}
+
+void APWRCharacter::PWRCloseMenu() { DismissMenusForTeleport(); }
 
 void APWRCharacter::PWRPos()
 {
