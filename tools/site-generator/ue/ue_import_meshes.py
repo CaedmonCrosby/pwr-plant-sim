@@ -64,14 +64,16 @@ try:
             mesh = unreal.load_asset(p)
             if not isinstance(mesh, unreal.StaticMesh):
                 log("  skip", p, type(mesh)); continue
-            sm = mesh.static_materials
+            sm = list(mesh.get_editor_property("static_materials"))
             slots = [str(s.material_slot_name) for s in sm]
             for i, s in enumerate(slots):
                 mi = get_mi(s)
                 if mi is None:
                     missing.add(s)
                 else:
-                    mesh.set_material(i, mi)
+                    sm[i].material_interface = mi
+            # Assign ALL material slots in ONE shot (1 distance-field build instead of 40x synchronous rebuilds!)
+            mesh.set_editor_property("static_materials", sm)
             # collision
             bs = mesh.get_editor_property("body_setup")
             if f["collision"] == "complex" and bs:

@@ -501,7 +501,7 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildEnvironmentTab()
 		{TEXT("09:30  Morning"),     9.50f},
 		{TEXT("13:00  Midday"),     13.00f},
 		{TEXT("17:45  Golden Hour"),17.75f},
-		{TEXT("19:35  Twilight"),   19.58f},
+		{TEXT("18:35  Twilight"),   18.58f},
 		{TEXT("22:30  Night Ops"),  22.50f},
 	};
 	for (int32 i = 0; i < 6; ++i)

@@ -32,6 +32,45 @@ def ang(deg):
     return math.radians(deg)
 
 
+def _highbay_pendant(mb, x, y, z_ceil, drop=1.4, mat_lens='lamp_mh'):
+    """3D industrial nuclear high-bay pendant luminaire: steel conduit stem, ballast box, conical reflector bell & glowing lens."""
+    z_bell = z_ceil - drop
+    cyl(mb, x, y, z_bell + 0.55, 0.03, max(0.25, drop - 0.55), 8, 'steel_dark', cap_top=True)
+    cyl(mb, x, y, z_bell + 0.30, 0.14, 0.28, 12, 'steel_dark', cap_top=True)
+    cyl(mb, x, y, z_bell + 0.04, 0.38, 0.28, 16, 'steel_galv', r_top=0.15, cap_top=True)
+    cyl(mb, x, y, z_bell,        0.34, 0.04, 16, mat_lens, cap_top=True)
+
+
+def _catwalk_platform(mb, x0, y0, x1, y1, z, rmat='paint_yellow', rails=('N', 'S', 'E', 'W')):
+    """Industrial steel diamond-plate maintenance catwalk with I-beam perimeter stringers, toe-boards & OSHA railings."""
+    box2(mb, x0, y0, x1, y1, z - 0.14, z, 'steel_dark', bottom=True)
+    box2(mb, x0 + 0.04, y0 + 0.04, x1 - 0.04, y1 - 0.04, z, z + 0.03, 'metal_plate', bottom=False)
+    # 12 cm steel kick-plate / toe-board + two-bar OSHA safety rail on requested edges
+    edges = {
+        'S': ((x0, y0 + 0.04), (x1, y0 + 0.04)),
+        'N': ((x0, y1 - 0.04), (x1, y1 - 0.04)),
+        'W': ((x0 + 0.04, y0), (x0 + 0.04, y1)),
+        'E': ((x1 - 0.04, y0), (x1 - 0.04, y1)),
+    }
+    for side in rails:
+        if side not in edges:
+            continue
+        p0, p1 = edges[side]
+        rail_line(mb, [p0, p1], z + 0.03, mat=rmat, h=1.08, post=1.8)
+        strut(mb, (p0[0], p0[1], z + 0.09), (p1[0], p1[1], z + 0.09), 0.055, rmat)
+
+
+def _ram_stand(mb, x, y, z, yaw_deg=0.0):
+    """Nuclear Radiation Area Monitor (RAM) pedestal with NEMA enclosure, digital readout & amber warning beacon."""
+    loc = MB("ram")
+    cyl(loc, 0.0, 0.0, 0.0, 0.18, 0.06, 12, 'steel_dark', cap_top=True)
+    cyl(loc, 0.0, 0.0, 0.06, 0.035, 1.55, 8, 'paint_yellow', cap_top=True)
+    box(loc, 0.04, 0.0, 1.05, 0.22, 0.34, 0.42, 'mcr_panel_sage')
+    box(loc, 0.155, 0.0, 1.24, 0.015, 0.22, 0.12, 'mcr_crt_green')
+    cyl(loc, 0.0, 0.0, 1.62, 0.07, 0.12, 10, 'mcr_led_amber', cap_top=True)
+    mb.merge(loc, x, y, z, math.radians(yaw_deg))
+
+
 def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
     """ext = exterior mesh builder; inn = interior (equipment, floors) builder."""
     unit_name = "UNIT 3" if mirror > 0 else "UNIT 2"
@@ -75,11 +114,12 @@ def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
     dome(ext, cx, cy, Z + SPRING, RO, SEG, 12, 'concrete', squash=0.55)
     dome(inn, cx, cy, Z + SPRING, RI, SEG, 12, 'cont_liner_blue', squash=0.55, inward=True)
     top = Z + SPRING + RO * 0.55
-    # Lightning rods + dome vent + aviation obstruction beacon
+    # Lightning rods + dome vent + glowing FAA red aviation obstruction beacons
     for dx, dy in ((0, 0), (3, 2), (-3, 2), (0, -4)):
         strut(ext, (cx + dx, cy + dy, top - 0.4), (cx + dx, cy + dy, top + 4.5), 0.06, 'steel')
+        cyl(ext, cx + dx, cy + dy, top + 4.5, 0.24, 0.34, 10, 'led_red_big', cap_top=True)
     cyl(ext, cx, cy, top - 0.6, 0.8, 1.0, 12, 'steel_dark')
-    cyl(ext, cx, cy, top + 4.5, 0.18, 0.24, 10, 'paint_red', cap_top=True)
+    light(cx, cy, top + 5.2, 1800.0, 1400.0, (1.0, 0.08, 0.06), night=True)
 
     # ---- Heavy Cylindrical Steel Personnel Airlock (West, 180 deg) — walkable bulkhead tunnel!
     al_x0 = cx - RO - 3.6
@@ -213,17 +253,60 @@ def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
     ):
         box2(inn, fx0, fy0, fx1, fy1, Z + 12.75, Z + 13.0, 'steel_galv', bottom=True)
 
-    # ---- Refueling Manipulator Bridge Crane on rails along the canal edge!
+    # ---- Refueling Manipulator Bridge Crane on rails along the canal edge (upgraded with glazed cab, winches & strobe!)
     for sy_r in (cy - 4.9, cy + 4.9):
         box(inn, cx, sy_r, Z + DECK + 0.04, 12.4, 0.14, 0.12, 'steel_dark')
     br_x = cx + 4.2
-    for dx_g in (-0.55, 0.55):
-        box(inn, br_x + dx_g, cy, Z + DECK + 0.45, 0.22, 10.2, 0.45, 'paint_yellow')
-    box(inn, br_x, cy, Z + DECK + 0.90, 1.45, 10.0, 0.08, 'metal_plate')
-    # Operator control pedestal & fuel-mast tube on refueling bridge
-    box(inn, br_x, cy - 1.8, Z + DECK + 0.98, 0.65, 0.85, 1.15, 'steel_paint_blue')
-    box(inn, br_x - 0.34, cy - 1.8, Z + DECK + 1.65, 0.04, 0.55, 0.35, 'mcr_crt_cyan')
-    cyl(inn, br_x, cy + 0.8, Z + DECK - 1.5, 0.18, 4.6, 12, 'steel_galv', cap_top=True)
+    for dx_g in (-0.65, 0.65):
+        box(inn, br_x + dx_g, cy, Z + DECK + 0.45, 0.24, 10.4, 0.52, 'paint_yellow')
+        # Wheel bogie trucks on both rails
+        for sy_r in (cy - 4.9, cy + 4.9):
+            box(inn, br_x + dx_g, sy_r, Z + DECK + 0.14, 0.58, 0.34, 0.34, 'steel_dark')
+    box(inn, br_x, cy, Z + DECK + 0.96, 1.55, 10.1, 0.08, 'metal_plate')
+    rail_line(inn, [(br_x - 0.78, cy - 4.7), (br_x - 0.78, cy + 4.7)], Z + DECK + 1.02, mat='paint_yellow', h=1.05)
+    rail_line(inn, [(br_x + 0.78, cy - 4.7), (br_x + 0.78, cy + 4.7)], Z + DECK + 1.02, mat='paint_yellow', h=1.05)
+    # Operator enclosed glazed control booth + winch drum + telemetry screen + amber safety beacon
+    box(inn, br_x, cy - 2.2, Z + DECK + 1.04, 1.35, 1.75, 1.05, 'steel_paint_blue')
+    box(inn, br_x, cy - 2.2, Z + DECK + 2.09, 1.30, 1.70, 1.10, 'glass')
+    box(inn, br_x, cy - 2.2, Z + DECK + 3.19, 1.42, 1.85, 0.12, 'steel_dark')
+    box(inn, br_x - 0.48, cy - 2.2, Z + DECK + 1.85, 0.06, 0.75, 0.42, 'mcr_crt_cyan')
+    cyl(inn, br_x, cy - 2.2, Z + DECK + 3.31, 0.09, 0.18, 10, 'mcr_led_amber', cap_top=True)
+    # Hoist drum & vertical stainless refueling mast with guide rollers
+    tube(inn, [(br_x - 0.45, cy + 0.8, Z + DECK + 1.55), (br_x + 0.45, cy + 0.8, Z + DECK + 1.55)], 0.36, 14, 'steel_dark')
+    cyl(inn, br_x, cy + 0.8, Z + DECK - 2.2, 0.20, 5.6, 14, 'steel_galv', cap_top=True)
+    cyl(inn, br_x, cy + 0.8, Z + DECK - 2.4, 0.28, 0.32, 14, 'paint_yellow', cap_top=True)
+
+    # ---- Submerged / Recessed Quartz Refueling Cavity Floodlights (dramatic blue-white glow on RPV flange!)
+    for (fx_q, fy_q) in ((cx - 4.46, cy - 2.0), (cx - 4.46, cy + 2.0), (cx + 4.46, cy - 2.0), (cx + 4.46, cy + 2.0)):
+        box(inn, fx_q, fy_q, Z + 16.5, 0.12, 0.48, 0.36, 'steel_dark')
+        box(inn, fx_q + (0.06 if fx_q < cx else -0.06), fy_q, Z + 16.55, 0.03, 0.38, 0.26, 'lamp_mh')
+
+    # ---- Multi-Level Structural Maintenance Catwalks (SG Manway Platforms, Pressurizer Top Deck & Loop Gallery!)
+    # 1) Steam Generator A (+Y) & B (-Y) Operating-Deck Maintenance Bridges & Valve Access Platforms
+    for (sx_, sy_), s_dir in zip(S, (1.0, -1.0)):
+        # Platform wrapping east/west side of each SG upper shell at Z + DECK - 1.5
+        _catwalk_platform(inn, sx_ - SGH + 0.2, sy_ - 1.4, sx_ - 3.65, sy_ + 1.4, Z + DECK - 0.1, rails=('N', 'S', 'E'))
+        _catwalk_platform(inn, sx_ + 3.65, sy_ - 1.4, sx_ + SGH - 0.2, sy_ + 1.4, Z + DECK - 0.1, rails=('N', 'S', 'W'))
+        # Mid-elevation SG manway & snubber service catwalk at Z + 15.8 (connected to crane wall)
+        _catwalk_platform(inn, sx_ - 5.2, sy_ - 1.2, sx_ - 2.6, sy_ + 1.2, Z + 15.8, rails=('N', 'S', 'W'))
+        # Support brackets down to crane wall
+        for dy_s in (-1.0, 1.0):
+            strut(inn, (sx_ - 5.0, sy_ + dy_s, Z + 13.6), (sx_ - 2.8, sy_ + dy_s, Z + 15.7), 0.10, 'steel_dark')
+    # 2) Pressurizer Upper Safety-Valve Inspection Catwalk at Z + 18.2 (wraps Pressurizer at cx-11.2, cy+1.0)
+    _catwalk_platform(inn, cx - 14.8, cy - 1.8, cx - 9.0, cy - 0.7, Z + 18.2, rails=('S', 'W', 'E'))
+    _catwalk_platform(inn, cx - 14.8, cy + 2.7, cx - 9.0, cy + 3.8, Z + 18.2, rails=('N', 'W', 'E'))
+    _catwalk_platform(inn, cx - 14.8, cy - 0.7, cx - 13.2, cy + 2.7, Z + 18.2, rails=('W',))
+    for cx_p in (cx - 14.6, cx - 9.2):
+        cyl(inn, cx_p, cy - 1.6, Z + 0.0, 0.16, 18.2, 8, 'steel_dark', cap_top=True)
+        cyl(inn, cx_p, cy + 3.6, Z + 0.0, 0.16, 18.2, 8, 'steel_dark', cap_top=True)
+    # Climbable caged ladder up to Pressurizer relief-valve catwalk!
+    register_ladder(inn, cx - 9.0, cy - 1.6, Z, Z + 18.2, yaw_deg=180.0, cage=True)
+
+    # 3) Hazard chevron striping & Radiation Area Monitor stands on Operating Deck & Annulus Entry
+    box(inn, cx - 16.75, cy, Z + 3.22, 0.12, 3.6, 0.24, 'hazard_stripe')
+    _ram_stand(inn, cx - 17.8, cy - 3.6, Z + 0.02, yaw_deg=180.0)
+    _ram_stand(inn, cx - 7.5,  cy - 4.8, Z + DECK + 0.02, yaw_deg=-45.0)
+    _ram_stand(inn, cx + 7.5,  cy + 4.8, Z + DECK + 0.02, yaw_deg=135.0)
 
     # ---- Unmistakable Operating Deck Equipment Identification Signs!
     sign(inn, "%s  REACTOR PRESSURE VESSEL & CRDM HEAD" % unit_name,
@@ -234,12 +317,26 @@ def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
     # ---- Combustion Engineering 2x4 NSSS (RPV + CRDM array + Lower Vessel, 2 SGs, 4 RCPs, Pressurizer, SITs)
     ce_nsss.build(inn, ext, cx, cy, Z, DECK, RI, mirror)
 
-    # ---- Containment Fan Coolers & Ductwork in Annulus Mezzanine
+    # ---- Annulus Tiered Galvanized Cable Tray Galleries & Auxiliary Stainless Pipe Runs along Crane Wall!
+    for z_ct in (Z + 4.4, Z + 8.8, Z + 14.5):
+        pts_ct = [(cx + (CR_OUT + 0.42) * math.cos(ang(a)), cy + (CR_OUT + 0.42) * math.sin(ang(a)), z_ct)
+                  for a in range(15, 238, 12)]
+        tube(inn, pts_ct, 0.14, 6, 'steel_galv', caps=False)
+        pts_cb = [(cx + (CR_OUT + 0.42) * math.cos(ang(a)), cy + (CR_OUT + 0.42) * math.sin(ang(a)), z_ct + 0.12)
+                  for a in range(15, 238, 12)]
+        tube(inn, pts_cb, 0.09, 6, 'cable', caps=False)
+
+    # ---- Containment Fan Coolers & Bolted HVAC Spiral/Rectangular Ductwork in Annulus Mezzanine
     for d in (60, 120, 200, 240, 20):
         a = ang(d)
         x_, y_ = cx + 19.5 * math.cos(a), cy + 19.5 * math.sin(a)
         box(inn, x_, y_, Z + MEZ + 0.2, 3.0, 2.2, 2.6, 'steel_paint_blue', rot=a + math.pi / 2)
         cyl(inn, x_, y_, Z + MEZ + 2.8, 0.9, 0.25, 14, 'steel_dark')
+        # Supply plenum duct dropping vertically with bolted flange collars!
+        xd, yd = cx + 21.4 * math.cos(a), cy + 21.4 * math.sin(a)
+        box(inn, xd, yd, Z + 3.0, 1.05, 1.05, MEZ - 0.5, 'steel_galv', rot=a)
+        for zf_d in (Z + 4.5, Z + 7.5, Z + 10.5):
+            box(inn, xd, yd, zf_d, 1.22, 1.22, 0.12, 'steel_dark', rot=a)
 
     # ---- Containment Spray Header Rings in the Upper Dome
     hr = Z + SPRING + 6.0
@@ -255,7 +352,6 @@ def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
     zc = Z + SPRING - 1.2
     runway = [(cx + 21.0 * math.cos(ang(a)), cy + 21.0 * math.sin(ang(a)), zc) for a in range(0, 361, 6)]
     tube(inn, runway, 0.35, 6, 'steel_dark', caps=False)
-    # Polar crane perimeter service catwalk ring + brackets
     for a in range(0, 360, 15):
         x_, y_ = cx + 21.5 * math.cos(ang(a)), cy + 21.5 * math.sin(ang(a))
         box(inn, x_, y_, zc - 1.2, 0.6, 0.6, 1.3, 'steel_dark', rot=ang(a))
@@ -269,44 +365,45 @@ def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
         ex, ey = cx + sgn * 21 * c_, cy + sgn * 21 * s_
         box(inn, ex, ey, zc - 0.3, 1.2, 4.0, 1.4, 'steel_dark', rot=ca + math.pi / 2)
     box(inn, cx + 3 * c_, cy + 3 * s_, zc + 1.2, 4.0, 3.6, 1.8, 'steel_paint_blue', rot=ca)
-    strut(inn, (cx + 3 * c_, cy + 3 * s_, zc + 1.2), (cx + 3 * c_, cy + 3 * s_, zc - 9.0), 0.1, 'steel_dark')
-    box(inn, cx + 3 * c_, cy + 3 * s_, zc - 10.0, 1.0, 0.7, 1.0, 'paint_yellow')
+    # Multi-cable sheave lines + heavy hazard-striped main hook block
+    for d_cb in (-0.32, 0.32):
+        strut(inn, (cx + 3 * c_ + d_cb * s_, cy + 3 * s_ - d_cb * c_, zc + 1.2),
+              (cx + 3 * c_ + d_cb * s_, cy + 3 * s_ - d_cb * c_, zc - 9.0), 0.05, 'steel_dark')
+    box(inn, cx + 3 * c_, cy + 3 * s_, zc - 10.0, 1.15, 0.85, 1.15, 'hazard_stripe', rot=ca)
     box(inn, cx - 17 * c_ + 1.6 * s_, cy - 17 * s_ + 1.6 * c_, zc - 2.5, 3.0, 3.0, 2.4, 'steel_paint_green', rot=ca)
     sign(inn, "450 TON POLAR CRANE  —  %s" % unit_name,
          cx - 2.5 * s_, cy + 2.5 * c_, zc + 0.45, 7.6, 0.65, math.degrees(ca) + 90.0,
          bg='paint_black', fg='paint_yellow', border='paint_yellow')
 
     # ---- Climbable Industrial Caged Ladders (Ground -> Mezzanine -> Operating Deck -> Polar Crane Catwalk!)
-    # Ladder 1: West Annulus Ground (Z) -> Mezzanine (Z+MEZ) at 215 deg
     la1 = ang(215)
     register_ladder(inn, cx + (CR_OUT + 0.16) * math.cos(la1), cy + (CR_OUT + 0.16) * math.sin(la1),
                     Z, Z + MEZ, 215.0, cage=True)
-    # Ladder 2: Mezzanine (Z+MEZ) -> Operating Deck (Z+DECK) at 145 deg
     la2 = ang(145)
     register_ladder(inn, cx + (CR_OUT + 0.16) * math.cos(la2), cy + (CR_OUT + 0.16) * math.sin(la2),
                     Z + MEZ, Z + DECK, 145.0, cage=True)
-    # Ladder 3: Operating Deck (Z+DECK) -> Polar Crane Runway (zc) along inner liner wall at 210 deg
     la3 = ang(210)
     register_ladder(inn, cx + (RI - 0.25) * math.cos(la3), cy + (RI - 0.25) * math.sin(la3),
                     Z + DECK, zc, 30.0, cage=True)
 
-    # ---- Balanced Industrial Lighting (high-contrast industrial warmth + cool reactor cavity glow, ZERO blowout!)
+    # ---- Balanced 3D High-Bay Industrial Luminaires (conical metal-halide bells + cool reactor cavity glow!)
     for a in range(0, 360, 45):
         x_, y_ = cx + 19.5 * math.cos(ang(a)), cy + 19.5 * math.sin(ang(a))
-        box(inn, x_, y_, Z + MEZ - 0.55, 0.7, 0.18, 0.10, 'lamp')
-        box(inn, x_, y_, Z + DECK - 0.50, 0.7, 0.18, 0.10, 'lamp')
+        _highbay_pendant(inn, x_, y_, Z + MEZ - 0.2, drop=0.85, mat_lens='lamp_mh')
+        _highbay_pendant(inn, x_, y_, Z + DECK - 0.2, drop=0.85, mat_lens='lamp_mh')
         if a % 90 == 0:
-            light(x_, y_, Z + MEZ - 1.1, 1400.0, 1050.0, (1.0, 0.94, 0.84))
-            light(x_, y_, Z + DECK - 1.1, 1600.0, 1150.0, (1.0, 0.95, 0.86))
-    # High-bay Operating Deck & Dome industrial pendants
-    for a in range(0, 360, 90):
-        x_, y_ = cx + 11.5 * math.cos(ang(a + 45)), cy + 11.5 * math.sin(ang(a + 45))
-        box(inn, x_, y_, Z + 38.0, 1.4, 0.30, 0.14, 'lamp')
-        light(x_, y_, Z + 36.5, 4200.0, 2600.0, (1.0, 0.96, 0.90))
-        light(x_, y_, Z + 16.5, 2600.0, 1400.0, (1.0, 0.94, 0.84))
-    # Hero lighting over RPV head & dramatic cool-blue accent down in the lower reactor cavity!
-    light(cx, cy, Z + DECK + 7.5, 4800.0, 2200.0, (1.0, 0.97, 0.92), shadow=True)
-    light(cx, cy, Z + 10.5, 2400.0, 1100.0, (0.35, 0.72, 1.0))   # cool industrial reactor-pit accent
-    light(cx - 19.0, cy - 1.4, Z + 3.2, 1500.0, 850.0, (1.0, 0.95, 0.86))
-    light(cx - 12.0, cy, Z + 6.5, 1900.0, 1200.0, (1.0, 0.94, 0.84))
+            light(x_, y_, Z + MEZ - 1.3, 1400.0, 1050.0, (1.0, 0.96, 0.90))
+            light(x_, y_, Z + DECK - 1.3, 1600.0, 1150.0, (1.0, 0.96, 0.90))
+    # High-bay Operating Deck & Dome industrial pendants hanging from polar-crane level
+    for a in range(0, 360, 60):
+        x_, y_ = cx + 12.2 * math.cos(ang(a + 30)), cy + 12.2 * math.sin(ang(a + 30))
+        _highbay_pendant(inn, x_, y_, Z + SPRING - 1.5, drop=4.2, mat_lens='lamp_mh')
+        if a % 120 == 0:
+            light(x_, y_, Z + 36.5, 4200.0, 2600.0, (0.98, 0.97, 0.94))
+            light(x_, y_, Z + 16.5, 2400.0, 1400.0, (1.0, 0.95, 0.88))
+    # Hero lighting over RPV head & dramatic cool-blue quartz floodlight down in the lower reactor cavity!
+    light(cx, cy, Z + DECK + 7.5, 4600.0, 2200.0, (0.98, 0.97, 0.94), shadow=True)
+    light(cx, cy, Z + 12.0, 2800.0, 1200.0, (0.28, 0.72, 1.0))   # dramatic reactor-cavity quartz blue glow!
+    light(cx - 19.0, cy - 1.4, Z + 3.2, 1500.0, 850.0, (1.0, 0.95, 0.88))
+    light(cx - 12.0, cy, Z + 6.5, 1900.0, 1200.0, (1.0, 0.94, 0.86))
     return dict(airlock=(cx - RI - 4.0, cy), top=top)

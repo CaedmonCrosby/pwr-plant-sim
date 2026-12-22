@@ -162,14 +162,15 @@ void APWRWeather::ApplySun()
 	{
 		if (UDirectionalLightComponent* C = Cast<UDirectionalLightComponent>(S->GetLightComponent()))
 		{
-			C->SetWorldRotation(FRotator(-FMath::Max(Elev, -12.f), LightYaw, 0.f));
-			// warm/orange near the horizon (Rayleigh reddening), white at noon
+			// Keep a grazing twilight angle near sunset so UE5 SkyAtmosphere produces a real deep indigo-violet & rose twilight sky (Image #8!)
+			const float PitchElev = FMath::Max(Elev, -2.5f);
+			C->SetWorldRotation(FRotator(-PitchElev, LightYaw, 0.f));
+			// warm/orange near the horizon (Rayleigh reddening), shifting to rose-gold at twilight, crisp white at noon
 			const float Warm = FMath::Clamp(1.f - Elev / 28.f, 0.f, 1.f);
-			C->SetLightColor(FLinearColor::LerpUsingHSV(FLinearColor(1.f, 0.96f, 0.90f), FLinearColor(1.f, 0.50f, 0.22f), Warm * Warm * 0.95f));
-			const float Air = FMath::Clamp(FMath::Sin(FMath::Max(Elev, 0.f) * Rad) * 2.2f, 0.12f, 1.f); // path-length dimming near horizon
-			// below the horizon the light points upward, so it lights no ground; a small intensity keeps the twilight sky glow (atmosphere scattering)
-			const float Twi = FMath::Clamp((Elev + 8.f) / 8.f, 0.f, 1.f);
-			C->SetIntensity(FMath::Max(SunIntensityNoon * Daylight * Clear * Air, 0.35f * Twi * Twi * Clear));
+			C->SetLightColor(FLinearColor::LerpUsingHSV(FLinearColor(1.f, 0.96f, 0.90f), FLinearColor(1.f, 0.44f, 0.24f), Warm * Warm * 0.95f));
+			const float Air = FMath::Clamp(FMath::Sin(FMath::Max(Elev, 0.f) * Rad) * 2.2f, 0.14f, 1.f);
+			const float Twi = FMath::Clamp((Elev + 7.5f) / 7.5f, 0.f, 1.f);
+			C->SetIntensity(FMath::Max(SunIntensityNoon * Daylight * Clear * Air, 1.45f * Twi * Twi * Clear));
 		}
 	}
 	const float TwiFactor = FMath::Clamp(1.f - FMath::Abs(Elev + 2.5f) / 10.f, 0.f, 1.f);
@@ -205,28 +206,30 @@ void APWRWeather::ApplySun()
 	if (APostProcessVolume* P = PPV.Get())
 	{
 		P->Settings.bOverride_AutoExposureBias = true;
-		P->Settings.AutoExposureBias = FMath::Lerp(0.35f, -0.35f, Night) - 1.2f * OC * Daylight - 0.5f * SmoothRain;
+		P->Settings.AutoExposureBias = FMath::Lerp(0.15f, -0.55f, Night) + 0.05f * TwiFactor - 1.2f * OC * Daylight - 0.5f * SmoothRain;
 		P->Settings.bOverride_AutoExposureMinBrightness = true;
 		P->Settings.bOverride_AutoExposureMaxBrightness = true;
 		// Balanced EV100 floor so sodium floodlights & domes glow richly against deep violet-indigo sky with ZERO white pavement clipping!
 		P->Settings.AutoExposureMinBrightness = FMath::Lerp(ExpMinDay, ExpMinNight, Night);
 		P->Settings.AutoExposureMaxBrightness = ExpMax;
-		// Subtle cinematic sodium-vapor bloom lift at dusk/night (matches dusk nuclear plant reference!)
+		// Cinematic sodium-vapor halation & bloom lift at dusk/night (Image #8 nuclear twilight photography bar!)
 		P->Settings.bOverride_BloomIntensity = true;
-		P->Settings.BloomIntensity = FMath::Lerp(0.20f, 0.42f, FMath::Max(Night, TwiFactor * 0.85f));
+		P->Settings.BloomIntensity = FMath::Lerp(0.18f, 0.48f, FMath::Max(Night, TwiFactor * 0.90f));
 	}
 	if (AExponentialHeightFog* F = HFog.Get())
 	{
 		if (UExponentialHeightFogComponent* C = F->GetComponent())
 		{
-			C->SetFogDensity(BaseFogDensity * (1.f + 14.f * SmoothFog * SmoothFog + 2.f * SmoothRain + 2.5f * Mar));
+			// Clean coastal twilight/night atmosphere: keeps starry midnight sky deep cobalt-indigo (zero sepia wash!)
+			const float DuskHaze = 1.f + 0.18f * FMath::Max(Night, TwiFactor);
+			C->SetFogDensity(BaseFogDensity * DuskHaze * (1.f + 14.f * SmoothFog * SmoothFog + 2.f * SmoothRain + 2.5f * Mar));
 			const FLinearColor DayFog(0.45f, 0.62f, 0.90f);
 			const FLinearColor GreyFog(0.55f, 0.58f, 0.62f);
-			const FLinearColor TwiFog(0.46f, 0.30f, 0.56f);    // warm-violet twilight horizon glow (Image #8)
-			const FLinearColor NightFog(0.055f, 0.075f, 0.15f); // deep Pacific midnight indigo (never muddy black!)
+			const FLinearColor TwiFog(0.38f, 0.22f, 0.54f);    // deep royal-violet & amethyst Pacific twilight (Image #8!)
+			const FLinearColor NightFog(0.025f, 0.055f, 0.165f); // crisp cobalt-indigo Pacific night sky (zero muddy brown!)
 			FLinearColor DayMix = FMath::Lerp(DayFog, GreyFog, FMath::Clamp(FMath::Max(OC, SmoothFog), 0.f, 1.f));
 			FLinearColor FinalFog = FMath::Lerp(NightFog, DayMix, Daylight);
-			FinalFog = FMath::Lerp(FinalFog, TwiFog, TwiFactor * 0.72f * (1.f - 0.5f * OC));
+			FinalFog = FMath::Lerp(FinalFog, TwiFog, TwiFactor * 0.78f * (1.f - 0.5f * OC));
 			C->SetFogInscatteringColor(FinalFog);
 		}
 	}
@@ -246,14 +249,14 @@ void APWRWeather::ApplySun()
 		const FQuat Spin(FVector::UpVector, FMath::DegreesToRadians(-15.f * TimeOfDay));
 		SD->SetActorRotation(Tilt * Spin);
 	}
-	// yard floodlights, dome uplights, street lamps & aviation lights: ramp up smoothly through dusk (elev < 6 deg)
-	const float Lamp = 1.f - FMath::Clamp((Elev - 0.f) / 7.f, 0.f, 1.f);
+	// yard floodlights, dome uplights, street lamps & aviation lights: come alive strongly through golden hour & blue-hour twilight (elev < 8 deg)
+	const float Lamp = 1.f - FMath::Clamp((Elev - 0.5f) / 7.5f, 0.f, 1.f);
 	for (int32 i = 0; i < NightComps.Num(); ++i)
 	{
 		if (ULightComponent* L = NightComps[i].Get())
 		{
 			L->SetVisibility(Lamp > 0.01f);
-			L->SetIntensity(NightBase[i] * FMath::Lerp(0.0f, 0.68f, Lamp));
+			L->SetIntensity(NightBase[i] * FMath::Lerp(0.0f, 0.56f, Lamp));
 		}
 	}
 }

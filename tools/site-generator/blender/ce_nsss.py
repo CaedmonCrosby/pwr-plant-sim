@@ -119,16 +119,34 @@ def build(inn, ext, cx, cy, Z, DECK, RI, mirror=1):
             cyl(ring_cl, 0, 0, -0.18, 0.59, 0.36, 20, 'steel_paint_blue', cap_top=False)
             equip.merge_axis(inn, ring_cl, (M[0], M[1], (S0[2] + Z + ZN) * 0.5), (0.0, 0.0, 1.0))
             cyl(inn, M[0], M[1], Z, 0.14, S0[2] - Z - 0.5, 10, 'steel_dark', cap_top=True)
-    # ---- pressurizer + surge line + spray / safety piping
+    # ---- pressurizer + surge line + spray / safety piping + spring safety valves & PORVs + heater conduits!
     pz = (cx - 11.2, cy + 1.0)
     equip.place(inn, equip.pressurizer(), pz[0], pz[1], Z)
     cyl(inn, pz[0], pz[1], Z + 14.5, 1.50, 0.34, 32, 'paint_red', cap_top=False)
     sign(inn, "PRESSURIZER", pz[0] + 1.56, pz[1], Z + 15.2, 2.6, 0.38, 0.0, bg='paint_black', fg='paint_yellow', border='paint_red')
     sign(inn, "PRESSURIZER", pz[0] - 1.56, pz[1], Z + 15.2, 2.6, 0.38, 180.0, bg='paint_black', fg='paint_yellow', border='paint_red')
+    # Top 3 Spring-Loaded Safety Valves & 2 Power-Operated Relief Valves (PORVs) with pneumatic diaphragm domes!
+    topz = Z + 4.5 + 12.85
+    for k_sv in range(3):
+        a_sv = k_sv * 2.0 * math.pi / 3.0 + 0.5
+        vx = pz[0] + 0.55 * math.cos(a_sv)
+        vy = pz[1] + 0.55 * math.sin(a_sv) - 0.2
+        cyl(inn, vx, vy, topz + 0.35, 0.14, 0.65, 12, 'paint_red', cap_top=True)
+        cyl(inn, vx, vy, topz + 1.00, 0.10, 0.45, 12, 'steel_galv', cap_top=True)
+        cyl(inn, vx, vy, topz + 1.45, 0.19, 0.16, 12, 'steel_dark', cap_top=True)
+    for sy_pv in (-0.45, 0.45):
+        cyl(inn, pz[0] + 0.85, pz[1] + sy_pv, topz + 0.55, 0.13, 0.55, 12, 'steel_paint_blue', cap_top=True)
+        cyl(inn, pz[0] + 0.85, pz[1] + sy_pv, topz + 1.12, 0.26, 0.18, 14, 'paint_yellow', cap_top=True)  # pneumatic dome
+    # Bottom electrical heater bank terminal boxes & armored power conduit drops
+    for k_hb in range(4):
+        a_hb = math.radians(35 + 90 * k_hb)
+        bx_h = pz[0] + 1.52 * math.cos(a_hb)
+        by_h = pz[1] + 1.52 * math.sin(a_hb)
+        box(inn, bx_h, by_h, Z + 2.8, 0.32, 0.42, 0.55, 'steel_dark', rot=a_hb)
+        tube(inn, [(bx_h, by_h, Z + 2.8), (bx_h + 0.35 * math.cos(a_hb), by_h + 0.35 * math.sin(a_hb), Z + 0.2)], 0.055, 8, 'cable')
     surge = [(pz[0], pz[1], Z + 3.1), (pz[0], cy + 4.8, Z + 3.1), (cx - 2.6, cy + 4.8, Z + 3.1), (cx - 2.6, cy + 4.8, Z + 5.0), (cx - 0.3, cy + 5.9, Z + 5.9)]
     equip.pipe(inn, surge, 0.2, bend=1.5, seg=16, lag=0.05)
     # safety/relief header off the top toward the quench tank
-    topz = Z + 4.5 + 12.85
     hdr = [(pz[0] + 0.55, pz[1] - 0.2, topz + 0.6), (pz[0] + 0.55, pz[1] - 0.2, topz + 1.6), (pz[0] - 3.5, pz[1] - 3.0, topz + 1.6), (pz[0] - 3.5, pz[1] - 3.0, Z + 12.0)]
     equip.pipe(inn, hdr, 0.2, bend=1.5, seg=16, lag=0.05)
     # quench tank (horizontal)

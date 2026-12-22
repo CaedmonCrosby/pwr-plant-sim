@@ -362,15 +362,22 @@ def _rca_vestibule(mb, cx, cy, rot_deg=0.0, label="UNIT 2 RCA ACCESS CONTROL"):
 
 
 def _floodlight_tower(mb, cx, cy):
-    """15 m Protected Area high-mast quad-LED/sodium security floodlight tower (NightLight tagged!)."""
+    """15 m Protected Area high-mast quad HPS sodium-vapor security floodlight tower (Image #8 warm amber halos!)."""
     box(mb, cx, cy, Z, 1.1, 1.1, 0.55, 'concrete')
     cyl(mb, cx, cy, Z + 0.55, 0.26, 14.5, 10, 'steel_galv', r_top=0.12)
-    box(mb, cx, cy, Z + 15.0, 2.2, 0.35, 0.28, 'steel_dark')
-    for ox in (-0.85, -0.28, 0.28, 0.85):
-        box(mb, cx + ox, cy, Z + 15.25, 0.42, 0.38, 0.34, 'steel_dark')
-        box(mb, cx + ox, cy + 0.18, Z + 15.25, 0.34, 0.06, 0.26, 'lamp')
-    # Warm industrial sodium-vapor + metal-halide mix matching real nuclear yard dusk/night glow (Image #8)!
-    light(cx, cy, Z + 14.4, 13000.0, 4800.0, (1.0, 0.86, 0.62), night=True)
+    # Crossarm & twin service ladder rungs near top
+    box(mb, cx, cy, Z + 15.0, 2.4, 0.36, 0.28, 'steel_dark')
+    # 4 directional sodium-vapor luminaire heads on both faces so they glow from every angle
+    for ox in (-0.90, -0.30, 0.30, 0.90):
+        box(mb, cx + ox, cy, Z + 15.25, 0.44, 0.42, 0.36, 'steel_dark')
+        box(mb, cx + ox, cy + 0.22, Z + 15.24, 0.36, 0.05, 0.28, 'lamp_sodium')
+        box(mb, cx + ox, cy - 0.22, Z + 15.24, 0.36, 0.05, 0.28, 'lamp_sodium')
+        box(mb, cx + ox, cy, Z + 15.05, 0.36, 0.32, 0.04, 'lamp_sodium')
+    # Top red obstruction beacon on high-mast crown
+    cyl(mb, cx, cy, Z + 15.55, 0.06, 0.45, 6, 'steel_dark')
+    cyl(mb, cx, cy, Z + 16.00, 0.14, 0.22, 10, 'led_red_big', cap_top=True)
+    # Warm 2100K industrial sodium-vapor glow matching real nuclear yard dusk/night photography (Image #8)!
+    light(cx, cy, Z + 14.4, 15500.0, 5200.0, (1.0, 0.78, 0.44), night=True)
 
 
 def _cable_trench(mb, x0, y0, x1, y1, w=1.15):

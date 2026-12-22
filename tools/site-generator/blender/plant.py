@@ -225,38 +225,57 @@ def build_fuel(mb, wmb, cx, cy, rng):
                         if rng.random() < 0.35:
                             box(mb, fx, fy, Z + 10.14, 0.14, 0.14, 0.04, 'mcr_led_blue')
 
-    # ---- Detailed Fuel Handling Bridge Machine spanning the Spent Fuel Pool!
+    # ---- Detailed Fuel Handling Bridge Machine spanning the Spent Fuel Pool (upgraded with glazed cab, festoons & guide rollers!)
     bx = cx - 0.5
-    # Elevated bridge rails along North & South pool curbs
     for ry in (py0 - 1.15, py1 + 1.15):
         box2(mb, px0 - 2.5, ry - 0.22, px1 + 8.5, ry + 0.22, Z + 14.0, Z + 14.35, 'steel_dark')
         box2(mb, px0 - 2.5, ry - 0.07, px1 + 8.5, ry + 0.07, Z + 14.35, Z + 14.48, 'steel')
-    # Twin safety-yellow box-girder bridge deck + operator walkway + railings + control console + telescoping mast
+    # Submerged stainless quartz pool niche floodlights along North & South pool walls (real Cherenkov lighting!)
+    for qx in (px0 + 3.0, cx, px1 - 3.0):
+        for qy, qd in ((py0 + 0.10, 1.0), (py1 - 0.10, -1.0)):
+            box(mb, qx, qy, Z + 12.6, 0.55, 0.10, 0.36, 'steel_dark')
+            box(mb, qx, qy + qd * 0.06, Z + 12.64, 0.44, 0.03, 0.26, 'mcr_led_blue')
+    # Twin safety-yellow box-girder bridge deck + operator walkway + railings + glazed operator booth + telescoping mast
     for ox in (-0.85, 0.85):
         box2(mb, bx + ox - 0.22, py0 - 1.35, bx + ox + 0.22, py1 + 1.35, Z + 15.2, Z + 16.0, 'paint_yellow')
         for ry in (py0 - 1.15, py1 + 1.15):
-            box(mb, bx + ox, ry, Z + 14.48, 0.55, 0.55, 0.72, 'steel_dark')  # bogie wheel truck
-    box2(mb, bx - 0.65, py0 - 1.2, bx + 0.65, py1 + 1.2, Z + 15.95, Z + 16.05, 'metal_plate')  # grated walkway
+            box(mb, bx + ox, ry, Z + 14.48, 0.58, 0.58, 0.72, 'steel_dark')
+    box2(mb, bx - 0.65, py0 - 1.2, bx + 0.65, py1 + 1.2, Z + 15.95, Z + 16.05, 'metal_plate')
     rail_line(mb, [(bx - 0.9, py0 - 1.1), (bx - 0.9, py1 + 1.1)], Z + 16.0, mat='paint_yellow', h=1.05)
     rail_line(mb, [(bx + 0.9, py0 - 1.1), (bx + 0.9, py1 + 1.1)], Z + 16.0, mat='paint_yellow', h=1.05)
-    # Trolley hoist carriage + operator control desk + vertical telescoping grapple mast into pool
+    # Trolley hoist carriage + glazed operator control booth + glowing X/Y coordinate console + amber beacon
     box(mb, bx, cy + 0.5, Z + 16.05, 1.5, 2.2, 1.35, 'steel_paint_blue')
-    box(mb, bx - 0.4, cy - 1.4, Z + 16.05, 0.65, 1.10, 1.15, 'mcr_bench_dark')
-    box(mb, bx - 0.4, cy - 1.4, Z + 17.20, 0.55, 0.85, 0.35, 'mcr_crt_cyan')
-    cyl(mb, bx, cy + 0.5, Z + 10.6, 0.16, 8.8, 12, 'steel_galv', cap_top=True)
-    cyl(mb, bx, cy + 0.5, Z + 10.2, 0.24, 0.5, 12, 'paint_yellow', cap_top=True)
+    box(mb, bx - 0.15, cy - 1.65, Z + 16.05, 1.35, 1.55, 1.05, 'mcr_panel_sage')
+    box(mb, bx - 0.15, cy - 1.65, Z + 17.10, 1.28, 1.48, 1.05, 'glass')
+    box(mb, bx - 0.15, cy - 1.65, Z + 18.15, 1.42, 1.62, 0.10, 'steel_dark')
+    box(mb, bx - 0.48, cy - 1.65, Z + 17.15, 0.08, 0.85, 0.40, 'mcr_crt_cyan')
+    cyl(mb, bx - 0.15, cy - 1.65, Z + 18.25, 0.09, 0.16, 10, 'mcr_led_amber', cap_top=True)
+    cyl(mb, bx, cy + 0.5, Z + 10.6, 0.17, 8.8, 12, 'steel_galv', cap_top=True)
+    cyl(mb, bx, cy + 0.5, Z + 10.2, 0.28, 0.55, 12, 'paint_yellow', cap_top=True)
 
-    # ---- Dry Cask Loading Pit (East of SFP) + Heavy Spent Fuel Transfer Cask on Rail Dolly!
+    # ---- Dry Cask Loading Pit (East of SFP) + Finned HI-TRAC Spent Fuel Transfer Cask + Rigging Spreader Beam!
     cx_pit = cx + 11.75
     box2(mb, cx + 9.0, cy - 3.5, cx + 14.5, cy + 3.5, Z + 9.0, Z + 9.2, 'steel_galv')
     box2(mb, cx + 9.0, cy - 3.5, cx + 14.5, cy - 3.3, Z + 9.0, Z + 14.2, 'concrete')
     box2(mb, cx + 9.0, cy + 3.3, cx + 14.5, cy + 3.5, Z + 9.0, Z + 14.2, 'concrete')
     box2(mb, cx + 14.3, cy - 3.5, cx + 14.5, cy + 3.5, Z + 9.0, Z + 14.2, 'concrete')
-    box2(mb, cx + 7.0, cy - 1.2, cx + 9.0, cy + 1.2, Z + 9.0, Z + 14.0, 'steel_galv')  # transfer slot gate
-    # Massive cylindrical stainless transfer cask sitting in loading pit
-    cyl(mb, cx_pit, cy, Z + 9.2, 1.35, 5.2, 24, 'steel', cap_top=True)
-    cyl(mb, cx_pit, cy, Z + 14.4, 1.48, 0.28, 24, 'steel_dark', cap_top=True)  # bolted cask lid
+    box2(mb, cx + 7.0, cy - 1.2, cx + 9.0, cy + 1.2, Z + 9.0, Z + 14.0, 'steel_galv')
+    # Massive finned cylindrical HI-TRAC stainless transfer cask with lifting trunnions & bolted shield lid!
+    cyl(mb, cx_pit, cy, Z + 9.2, 1.38, 5.2, 24, 'steel', cap_top=True)
+    for z_fin in (Z + 10.0, Z + 11.0, Z + 12.0, Z + 13.0, Z + 13.8):
+        cyl(mb, cx_pit, cy, z_fin, 1.50, 0.14, 24, 'steel_dark', cap_top=True)
+    cyl(mb, cx_pit, cy, Z + 14.4, 1.52, 0.30, 24, 'steel_galv', cap_top=True)
+    for sg_t in (-1.0, 1.0):
+        tube(mb, [(cx_pit, cy + sg_t * 1.35, Z + 13.8), (cx_pit, cy + sg_t * 1.72, Z + 13.8)], 0.16, 12, 'paint_yellow')
     rail_line(mb, [(cx + 8.6, cy - 3.9), (cx + 14.9, cy - 3.9), (cx + 14.9, cy + 3.9), (cx + 8.6, cy + 3.9)], Z + 14.0, closed=True)
+
+    # Contamination Area Step-Off Pad, Portable HEPA Filter Cart & Radiation Area Monitor on Operating Deck!
+    box(mb, cx - 10.5, cy - 8.2, Z + 14.01, 2.2, 1.4, 0.02, 'hazard_stripe')
+    box(mb, cx - 14.2, cy + 8.4, Z + 14.0, 1.6, 0.9, 1.45, 'steel_paint_green')  # portable HEPA filter cart
+    cyl(mb, cx - 14.2, cy + 8.4, Z + 15.45, 0.24, 0.45, 10, 'steel_galv', cap_top=True)
+    # Wall-mounted Radiation Area Monitor (RAM) with glowing amber strobe
+    box(mb, cx - 9.8, py1 + 2.6, Z + 15.2, 0.45, 0.28, 0.55, 'mcr_panel_sage')
+    cyl(mb, cx - 9.8, py1 + 2.6, Z + 15.80, 0.08, 0.14, 10, 'mcr_led_amber', cap_top=True)
 
     # Fuel Transfer Canal (west toward containment) + New Fuel Storage Vault + Radiation Monitors
     box2(mb, px0 - 1.8 - 6.5, cy - 1.1, px0 - 1.8, cy + 1.1, Z + 12.2, Z + 14.35, 'concrete')
@@ -264,17 +283,21 @@ def build_fuel(mb, wmb, cx, cy, rng):
         box(mb, x1 - 4.2, y0 + 2.8 + k * 1.45, Z + 14.0, 3.2, 0.65, 1.6, 'steel_paint_green')
     sign(mb, "SPENT FUEL POOL — DEPTH 12m", cx, py1 + 2.2, Z + 16.5, 8.0, 0.55, -90.0, bg='paint_yellow', fg='paint_black', border='paint_black')
 
-    # Overhead 125-ton Fuel Cask Crane + Steel Roof Trusses + Climbable Crane Access Ladder!
+    # Overhead 125-ton Fuel Cask Crane + Steel Roof Trusses + 3D High-Bay Pendant Bells + Climbable Ladder!
     crane_bridge(mb, x0 + 1.5, x1 - 1.5, y0 + 3.0, y1 - 3.0, Z + 24.5, hook=True)
     for k in range(7):
         tx = x0 + 4.0 + k * 6.3
         box(mb, tx, cy, Z + H - 0.85, 0.30, sy - 2.0, 0.65, 'steel_dark')
+        for py_l in (cy - 9.5, cy, cy + 9.5):
+            cyl(mb, tx, py_l, Z + H - 1.8, 0.03, 0.95, 6, 'steel_dark')
+            cyl(mb, tx, py_l, Z + H - 2.15, 0.36, 0.35, 12, 'steel_galv', r_top=0.14, cap_top=True)
+            cyl(mb, tx, py_l, Z + H - 2.20, 0.32, 0.05, 12, 'lamp_mh', cap_top=True)
     register_ladder(mb, x1 - 1.2, y1 - 3.2, Z + 14.0, Z + 24.5, yaw_deg=0.0, cage=True)
 
-    # Pool perimeter guardrails & crisp balanced lighting (including subtle underwater Cherenkov blue glow!)
+    # Pool perimeter guardrails & crisp balanced lighting (including vivid Cherenkov blue glow!)
     rail_line(mb, [(px0 - 2.4, py0 - 2.4), (px1 + 2.4, py0 - 2.4), (px1 + 2.4, py1 + 2.4), (px0 - 2.4, py1 + 2.4)], Z + 14.0, closed=True)
-    ceiling_lights(mb, x0 + 2.5, y0 + 2.5, x1 - 2.5, y1 - 2.5, Z + 28.8, 5, 3, i=2800.0, r=2000.0, every=2)
-    light(cx, cy, Z + 13.4, 1800.0, 1200.0, (0.35, 0.72, 1.0))   # authentic underwater Cherenkov blue glow!
+    ceiling_lights(mb, x0 + 2.5, y0 + 2.5, x1 - 2.5, y1 - 2.5, Z + 28.4, 5, 3, i=2600.0, r=2000.0, every=2)
+    light(cx, cy, Z + 13.4, 2400.0, 1400.0, (0.22, 0.68, 1.0))   # vivid underwater Cherenkov blue glow!
     light(cx, cy, Z + 6.5,  1400.0, 1000.0, (1.0, 0.96, 0.90))
     return (x0, y0, x1, y1)
 
@@ -387,10 +410,21 @@ def build_control(mb, cx, cy, rng):
 
 
 def turbine_set(mb, x, cy, zc, rng, mirror=1):
-    """High-detail Tandem-Compound 1100 MWe Turbine-Generator set on operating deck (HP + 3 LP + Generator + Exciter)."""
+    """High-detail Tandem-Compound 1100 MWe Turbine-Generator set on operating deck (HP + 3 LP + Generator + Exciter + Iso-Phase Bus)."""
     xs0 = x
+    # ---- Front-Standard Turbine Governor Pedestal & Local Vibration/Speed Gauge Board
+    box(mb, xs0 - 1.35, cy, zc - 1.55, 2.1, 2.6, 2.9, 'steel_dark')
+    box(mb, xs0 - 2.42, cy, zc + 0.15, 0.12, 1.85, 1.15, 'mcr_panel_sage')
+    box(mb, xs0 - 2.49, cy - 0.35, zc + 0.42, 0.03, 0.65, 0.45, 'mcr_crt_cyan')
+    for gi in range(3):
+        cyl(mb, xs0 - 2.49, cy + 0.25 + gi * 0.24, zc + 0.55, 0.09, 0.03, 12, 'paint_white', cap_top=True)
+    box(mb, xs0 - 2.49, cy + 0.55, zc + 0.15, 0.06, 0.18, 0.18, 'paint_red')  # manual emergency trip latch
+
     # ---- High-Pressure (HP) Turbine Casing with bolted horizontal split flange & main steam stop/control valve chests
     tube(mb, [(xs0, cy, zc), (xs0 + 8.4, cy, zc)], 1.55, 24, 'steel_paint_blue')
+    # Acoustic lagging banding rings on HP casing
+    for b_i in range(4):
+        tube(mb, [(xs0 + 1.2 + b_i * 2.0, cy, zc), (xs0 + 1.36 + b_i * 2.0, cy, zc)], 1.62, 24, 'steel_dark')
     box(mb, xs0 + 4.2, cy, zc - 0.14, 8.6, 3.6, 0.28, 'steel_dark')  # bolted horizontal split flange
     for sgn in (-1, 1):
         # Twin steam throttle/governor valve chests flanking HP turbine
@@ -409,12 +443,12 @@ def turbine_set(mb, x, cy, zc, rng, mirror=1):
         tube(mb, [(xx, cy, zc), (xx + 8.4, cy, zc)], 2.95, 28, 'steel_paint_blue')
         box(mb, xx + 4.2, cy, zc - 0.18, 8.8, 6.4, 0.34, 'steel_dark')  # bolted LP split flange
         for r_k in range(5):
-            cyl(mb, xx + 0.8 + r_k * 1.7, cy, zc - 3.6, 0.14, 0.14, 8, 'steel_dark') if False else None
             box(mb, xx + 0.8 + r_k * 1.7, cy, zc - 3.6, 0.28, 7.6, 3.6, 'steel_dark')  # vertical exhaust hood stiffener ribs
         box2(mb, xx - 0.1, cy - 3.65, xx + 8.5, cy + 3.65, zc - 3.6, zc - 0.2, 'steel_paint_blue')
-        # Top rupture-disc blowout diaphragms on LP hood
+        # Top rupture-disc blowout diaphragms & manway hatches on LP hood
         for sgn in (-1, 1):
             cyl(mb, xx + 4.2, cy + sgn * 1.4, zc + 2.75, 0.52, 0.35, 14, 'steel', cap_top=True)
+            cyl(mb, xx + 2.0, cy + sgn * 1.8, zc + 2.35, 0.36, 0.22, 12, 'steel_dark', cap_top=True)
         lp.append(xx + 4.2)
         # Coupling & bearing pedestal
         box(mb, xx + 9.5, cy, zc - 1.5, 1.5, 2.2, 2.5, 'steel_dark')
@@ -429,6 +463,23 @@ def turbine_set(mb, x, cy, zc, rng, mirror=1):
     for sgn in (-1, 1):
         box(mb, xx + 6.8, cy + sgn * 2.45, zc - 1.2, 10.4, 0.85, 2.8, 'steel')
     box(mb, xx + 6.8, cy, zc + 2.4, 10.8, 2.6, 0.95, 'steel_dark')  # upper bus/cooler enclosure
+    # ---- 3 Massive Cylindrical Aluminum Isolated-Phase Bus Ducts (22 kV, 30,000 A) exiting Generator toward GSU Wall!
+    bus_dir = -1.0 if mirror > 0 else 1.0
+    for ph in (-1, 0, 1):
+        bx_p = xx + 6.8 + ph * 1.45
+        tube(mb, [
+            (bx_p, cy + bus_dir * 1.1, zc + 2.85),
+            (bx_p, cy + bus_dir * 1.1, zc + 4.45),
+            (bx_p, cy + bus_dir * 20.6, zc + 4.45),
+        ], 0.50, 16, 'steel_insulation')
+        # Flanged expansion bellows rings every 4 m along iso-phase bus
+        for d_m in (5.0, 10.0, 15.0, 19.5):
+            tube(mb, [(bx_p, cy + bus_dir * d_m, zc + 4.45), (bx_p, cy + bus_dir * (d_m + 0.18), zc + 4.45)], 0.58, 16, 'steel_dark')
+    # Structural steel trapeze hanger frames supporting the 3 iso-phase bus ducts
+    for d_m in (7.5, 14.5):
+        box(mb, xx + 6.8, cy + bus_dir * d_m, zc + 3.72, 4.4, 0.24, 0.24, 'steel_dark')
+        for s_x in (-2.0, 2.0):
+            box(mb, xx + 6.8 + s_x, cy + bus_dir * d_m, zc - 2.6, 0.20, 0.20, 6.4, 'steel_dark')
     # Brushless Exciter + acoustic hood
     box(mb, xx + 15.6, cy, zc - 1.35, 4.2, 2.8, 2.9, 'steel')
     tube(mb, [(xx + 13.6, cy, zc), (xx + 17.8, cy, zc)], 1.25, 20, 'steel_dark')
@@ -574,24 +625,93 @@ def build_turbine(mb, cx, cy, rng, mirror=1, steam=True):
         tube(mb, [(lx + 4.8, cy + 5.2, Z + 2.6), (lx + 4.8, cy + 12.0, Z + 2.6), (lx + 4.8, cy + 17.5, Z + 1.8)], 1.15, 16, 'steel_dark')
 
     # ---- Moisture Separator Reheaters (MSRs) + Crossover Steam Pipes + Inspection Catwalks + Climbable Ladders!
+    # ---- Moisture Separator Reheaters (MSRs) + Crossover Steam Pipes + Top Inspection Catwalks + Climbable Ladders!
     for sy_ in (-10.2, 10.2):
         tube(mb, [(mx0 + 13.0, cy + sy_, zc + 0.6), (mx0 + 45.0, cy + sy_, zc + 0.6)], 2.15, 24, 'steel_insulation')
+        # Aluminum lagging seam bands every 4 m on massive MSR vessel
+        for b_k in range(8):
+            tube(mb, [(mx0 + 14.5 + b_k * 4.0, cy + sy_, zc + 0.6), (mx0 + 14.68 + b_k * 4.0, cy + sy_, zc + 0.6)], 2.22, 24, 'steel_dark')
         for k in range(5):
             box(mb, mx0 + 15.5 + k * 7.0, cy + sy_, Z + dz, 1.4, 3.6, 2.5, 'steel_dark')
             cyl(mb, mx0 + 16.5 + k * 6.5, cy + sy_, zc + 2.75, 0.22, 0.75, 10, 'steel', cap_top=True)  # safety relief valves
         for lx in lp:
             tube(mb, [(lx, cy + sy_ * 0.92, zc + 2.5), (lx, cy + 2.2 * (1 if sy_ > 0 else -1), zc + 3.6), (lx, cy + 1.6 * (1 if sy_ > 0 else -1), zc + 1.8)], 0.72, 14, 'steel_insulation')
-    register_ladder(mb, mx0 + 14.0, cy - 12.6, Z + dz, zc + 2.4, yaw_deg=90.0)
-    register_ladder(mb, mx0 + 14.0, cy + 12.6, Z + dz, zc + 2.4, yaw_deg=-90.0)
+            # Bolted pipe flange collar on crossover elbow
+            cyl(mb, lx, cy + sy_ * 0.92, zc + 2.68, 0.84, 0.14, 14, 'steel_dark', cap_top=True)
+        # Top Diamond-Plate Inspection Catwalk along outer side of each MSR vessel (reachable from climbable ladder!)
+        cw_y = cy + sy_ + (2.35 if sy_ > 0 else -2.35)
+        cw_z = zc + 2.45
+        box2(mb, mx0 + 13.5, cw_y - 0.55, mx0 + 44.5, cw_y + 0.55, cw_z - 0.10, cw_z, 'metal_plate')
+        # Structural steel support brackets down to operating deck
+        for b_i in range(6):
+            bx_c = mx0 + 15.0 + b_i * 5.6
+            box(mb, bx_c, cw_y, Z + dz, 0.14, 0.14, cw_z - (Z + dz), 'steel_dark')
+        # Safety-yellow handrail along catwalk outer edge & ends
+        out_y = cw_y + (0.52 if sy_ > 0 else -0.52)
+        in_y  = cw_y - (0.52 if sy_ > 0 else -0.52)
+        rail_line(mb, [(mx0 + 13.5, in_y), (mx0 + 13.5, out_y), (mx0 + 44.5, out_y), (mx0 + 44.5, in_y)], cw_z, mat='paint_yellow', h=1.05)
+    register_ladder(mb, mx0 + 14.0, cy - 13.1, Z + dz, zc + 2.45, yaw_deg=90.0)
+    register_ladder(mb, mx0 + 14.0, cy + 13.1, Z + dz, zc + 2.45, yaw_deg=-90.0)
 
-    # Feedwater Heaters + Deaerator + Turbine Local Control Console on Deck
+    # ---- Feedwater Heaters + Deaerator + Lube-Oil Purifier Skid + Hazard Laydown Pad
     for k in range(4):
         tank_h(mb, x1 - 18.0 - k * 9.0, y0 + 7.2, Z + dz, 1.15, 8.0, 0.0, 'steel')
         tank_h(mb, x1 - 18.0 - k * 9.0, y1 - 7.2, Z + dz, 1.15, 8.0, 0.0, 'steel')
     tank_h(mb, mx0 + 8.0, y0 + 5.2, Z + dz + 0.2, 1.85, 18.0, 0.0, 'steel')
-    # Turbine Local Control Panel
-    box(mb, x0 + 18.0, cy - 16.5, Z + dz, 4.2, 1.1, 2.1, 'mcr_panel_sage')
-    box(mb, x0 + 18.0, cy - 15.9, Z + dz + 1.1, 3.6, 0.05, 0.7, 'mcr_crt_cyan')
+
+    # Hazard-striped Turbine Rotor & Casing Maintenance Laydown Pad on West Deck (x0+3.5..11.5, cy-4.5..+4.5)
+    box2(mb, x0 + 3.2, cy - 4.8, x0 + 11.4, cy + 4.8, Z + dz, Z + dz + 0.02, 'hazard_stripe')
+    box2(mb, x0 + 3.6, cy - 4.4, x0 + 11.0, cy + 4.4, Z + dz + 0.02, Z + dz + 0.04, 'metal_plate')
+    # Steel rotor maintenance saddle cradles on laydown pad
+    for sx_c in (x0 + 5.2, x0 + 9.4):
+        box(mb, sx_c, cy, Z + dz + 0.04, 0.55, 3.2, 0.85, 'paint_yellow')
+        box(mb, sx_c, cy - 1.1, Z + dz + 0.89, 0.55, 0.75, 0.45, 'steel_dark')
+        box(mb, sx_c, cy + 1.1, Z + dz + 0.89, 0.55, 0.75, 0.45, 'steel_dark')
+
+    # Lube-Oil Purifier & Hydrogen Seal-Oil Conditioning Skid (North Deck)
+    box2(mb, x0 + 16.0, cy + 15.2, x0 + 23.0, cy + 19.2, Z + dz, Z + dz + 0.14, 'steel_dark')
+    for ci in range(2):
+        cyl(mb, x0 + 17.8 + ci * 2.4, cy + 17.2, Z + dz + 0.14, 0.68, 2.35, 16, 'steel_paint_green', cap_top=True)
+        cyl(mb, x0 + 17.8 + ci * 2.4, cy + 17.2, Z + dz + 2.49, 0.34, 0.45, 12, 'steel_dark', cap_top=True)
+    box(mb, x0 + 21.8, cy + 17.2, Z + dz + 0.14, 0.95, 1.8, 2.1, 'mcr_panel_sage')
+    box(mb, x0 + 21.3, cy + 17.2, Z + dz + 1.25, 0.04, 0.65, 0.45, 'mcr_crt_green')
+
+    # ---- Glass-Walled Turbine Operating Deck Local Control Booth (South Deck, looking out over Turbine Train!)
+    bx0, bx1 = x0 + 15.5, x0 + 23.5
+    by0, by1 = cy - 19.6, cy - 14.8
+    bh = 3.2
+    # Solid lower wainscot + roof slab + corner steel posts + wrap-around panoramic observation glass
+    box2(mb, bx0, by0, bx1, by1, Z + dz, Z + dz + 0.05, 'tile_floor')
+    box2(mb, bx0, by0, bx1, by1, Z + dz + bh, Z + dz + bh + 0.22, 'steel_dark')
+    # Back south wall (solid sage enamel)
+    box2(mb, bx0, by0, bx1, by0 + 0.18, Z + dz + 0.05, Z + dz + bh, 'mcr_panel_sage')
+    # Lower knee wall along North, West, East (leave East doorway open!)
+    box2(mb, bx0, by1 - 0.16, bx1, by1, Z + dz + 0.05, Z + dz + 1.05, 'mcr_panel_sage')
+    box2(mb, bx0, by0, bx0 + 0.16, by1, Z + dz + 0.05, Z + dz + 1.05, 'mcr_panel_sage')
+    box2(mb, bx1 - 0.16, by0, bx1, by0 + 2.4, Z + dz + 0.05, Z + dz + 1.05, 'mcr_panel_sage')
+    # Panoramic observation glass + dark aluminum mullions on North & West walls
+    box2(mb, bx0 + 0.18, by1 - 0.10, bx1 - 0.18, by1 - 0.04, Z + dz + 1.05, Z + dz + bh - 0.12, 'glass_blue')
+    box2(mb, bx0 + 0.04, by0 + 0.18, bx0 + 0.10, by1 - 0.18, Z + dz + 1.05, Z + dz + bh - 0.12, 'glass_blue')
+    for mx_b in (bx0, bx0 + 2.65, bx0 + 5.30, bx1):
+        box(mb, mx_b, by1 - 0.08, Z + dz + 0.05, 0.12, 0.14, bh, 'steel_dark')
+    box(mb, bx0 + 0.08, by0 + 2.4, Z + dz + 0.05, 0.14, 0.12, bh, 'steel_dark')
+    # Interior SCADA desk, triple glowing monitors & annunciator bar inside the Control Booth
+    box(mb, (bx0 + bx1) * 0.5, by1 - 0.95, Z + dz + 0.05, 5.6, 0.95, 0.85, 'mcr_bench_dark')
+    box(mb, (bx0 + bx1) * 0.5, by1 - 0.95, Z + dz + 0.90, 5.7, 1.02, 0.05, 'mcr_desk_walnut')
+    for mi, mcol in enumerate(('mcr_crt_cyan', 'mcr_crt_green', 'mcr_crt_amber')):
+        mx_s = bx0 + 2.2 + mi * 1.8
+        box(mb, mx_s, by1 - 0.72, Z + dz + 0.95, 0.82, 0.06, 0.52, 'paint_black')
+        box(mb, mx_s, by1 - 0.76, Z + dz + 0.99, 0.74, 0.02, 0.44, mcol)
+    box(mb, (bx0 + bx1) * 0.5, by0 + 0.25, Z + dz + 1.75, 4.8, 0.18, 0.85, 'mcr_panel_sage')
+    box(mb, (bx0 + bx1) * 0.5, by0 + 0.36, Z + dz + 1.85, 4.4, 0.02, 0.55, 'mcr_tile_amber')
+    box(mb, (bx0 + bx1) * 0.5, (by0 + by1) * 0.5, Z + dz + bh - 0.06, 2.2, 0.55, 0.04, 'lamp')
+    light((bx0 + bx1) * 0.5, (by0 + by1) * 0.5, Z + dz + bh - 0.35, 950.0, 750.0, (1.0, 0.97, 0.90))
+    sign(mb, "TURBINE OPERATING DECK — LOCAL CONTROL BOOTH", (bx0 + bx1) * 0.5, by1 + 0.04, Z + dz + bh + 0.12, 6.4, 0.34, 90.0, bg='paint_black', fg='paint_yellow', border='paint_yellow')
+
+    # Fire cabinets & deck safety signage
+    fire_cabinet(mb, x0 + 0.8, cy - 8.5, Z + dz + 1.05, yaw_deg=0.0)
+    fire_cabinet(mb, x1 - 0.8, cy + 8.5, Z + dz + 1.05, yaw_deg=180.0)
+    sign(mb, "TURBINE OPERATING DECK  |  HEARING PROTECTION REQUIRED", x0 + 0.75, cy, Z + dz + 4.4, 8.2, 0.52, 0.0, bg='paint_black', fg='paint_yellow', border='paint_yellow')
 
     # Ground-floor Main Feedwater Pumps + Vertical Condensate Pumps
     for k in range(2):
@@ -616,8 +736,18 @@ def build_turbine(mb, cx, cy, rng, mirror=1, steam=True):
     crane_bridge(mb, x0 + 2.0, x1 - 2.0, y0 + 2.0, y1 - 2.0, Z + 25.0, span_mat='paint_yellow')
     register_ladder(mb, x0 + 3.0, y0 + 2.1, Z + dz, Z + 25.0, yaw_deg=-90.0, cage=True)
 
-    # Balanced high-bay industrial lighting (clean, bright, zero white blowout!)
-    ceiling_lights(mb, x0 + 6.0, y0 + 5.0, x1 - 6.0, y1 - 5.0, Z + H - 1.2, 10, 3, strip=False, i=4200.0, r=2600.0, every=3)
+    # 3D Hanging Metal-Halide High-Bay Luminaire Bells suspended below the 13 Warren roof trusses!
+    for ix_l in range(10):
+        lx_b = x0 + 8.5 + ix_l * ((sx - 17.0) / 9.0)
+        for iy_l in (-13.5, 0.0, 13.5):
+            ly_b = cy + iy_l
+            zl_b = Z + H - 1.35
+            cyl(mb, lx_b, ly_b, zl_b + 0.55, 0.04, 0.95, 6, 'steel_dark')
+            cyl(mb, lx_b, ly_b, zl_b + 0.30, 0.24, 0.28, 10, 'steel_dark', cap_top=True)
+            cyl(mb, lx_b, ly_b, zl_b, 0.52, 0.32, 14, 'steel_galv', r_top=0.22, cap_top=False)
+            cyl(mb, lx_b, ly_b, zl_b - 0.03, 0.44, 0.06, 14, 'lamp_mh', cap_top=True)
+    # Balanced high-bay industrial lighting (clean, rich contrast, zero wall blowout!)
+    ceiling_lights(mb, x0 + 6.0, y0 + 5.0, x1 - 6.0, y1 - 5.0, Z + H - 1.6, 10, 3, strip=False, i=2200.0, r=2400.0, every=3)
     ceiling_lights(mb, x0 + 6.0, y0 + 5.0, x1 - 6.0, y1 - 5.0, Z + 11.8, 8, 3, strip=True, i=1500.0, r=1200.0, every=3)
     pipe_rack_run(mb, x0 + 2.0, y0 + 2.0, x1 - 2.0, y0 + 2.0, Z + 6.0, 3, 0.8, 0.28)
     pipe_rack_run(mb, x0 + 2.0, y1 - 2.0, x1 - 2.0, y1 - 2.0, Z + 6.0, 3, 0.8, 0.28)

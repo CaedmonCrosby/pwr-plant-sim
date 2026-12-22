@@ -294,18 +294,51 @@ for (pname_, hh, dxx, ii, rr) in (('lamp_post', 8.9, 1.8, 2600.0, 3600.0), ('lam
     for (lx, ly, lz, lrot, ls) in INST.get(pname_, []):
         r_ = math.radians(lrot)
         nlight(lx + dxx * math.cos(r_), ly + dxx * math.sin(r_), lz + hh, ii, rr, spot=(-90.0, 0.0, 78.0))
-# containment dome floodlights (up-lighting ring, as on the real domes)
+# containment dome floodlights (up-lighting ring with physical concrete pedestals + glowing HPS flood heads!)
 for (ccx, ccy) in (C1, C2):
     for k in range(8):
         a_ = math.radians(k * 45.0 + 22.5)
-        nlight(ccx + 27.0 * math.cos(a_), ccy + 27.0 * math.sin(a_), Z + 0.8, 16000.0, 9500.0, (1.0, 0.84, 0.62), spot=(60.0, math.degrees(a_) + 180.0, 40.0))
-# switchyard bench floodlights
+        fx_, fy_ = ccx + 26.8 * math.cos(a_), ccy + 26.8 * math.sin(a_)
+        # Physical concrete bollard pedestal + angled sodium floodlight housing pointing at dome!
+        box(CM, fx_, fy_, Z, 0.85, 0.85, 0.55, 'concrete', rot=a_)
+        box(CM, fx_, fy_, Z + 0.55, 0.68, 0.52, 0.42, 'steel_dark', rot=a_)
+        box(CM, fx_, fy_, Z + 0.96, 0.56, 0.40, 0.06, 'lamp_sodium', rot=a_)
+        nlight(fx_, fy_, Z + 1.15, 22000.0, 10500.0, (1.0, 0.78, 0.46), spot=(58.0, math.degrees(a_) + 180.0, 44.0))
+# switchyard bench floodlights + warm HPS yard wash
 for gx in (-156.0, -129.0, -104.0):
     for gy in range(-130, 141, 30):
-        nlight(gx, float(gy), hf.PAD2['z'] + 9.0, 3800.0, 4800.0, (1.0, 0.86, 0.66), spot=(-90.0, 0.0, 85.0))
-# turbine hall + aux wall packs along the plant's inland side road
+        nlight(gx, float(gy), hf.PAD2['z'] + 9.0, 4400.0, 5200.0, (1.0, 0.82, 0.54), spot=(-90.0, 0.0, 85.0))
+# turbine hall + aux wall packs (physical hooded HPS fixtures + warm grazing lights along inland road!)
 for gy in range(-130, 131, 26):
-    nlight(52.0, float(gy), Z + 9.0, 3000.0, 3600.0, (1.0, 0.86, 0.66), spot=(-70.0, 0.0, 70.0))
+    box(CM, 50.6, float(gy), Z + 9.3, 0.55, 0.75, 0.42, 'steel_dark')
+    box(CM, 50.6, float(gy), Z + 9.26, 0.42, 0.62, 0.05, 'lamp_sodium')
+    nlight(52.0, float(gy), Z + 8.9, 3800.0, 4200.0, (1.0, 0.80, 0.50), spot=(-70.0, 0.0, 72.0))
+
+# ---- Layered Animated Translucent Steam Plumes rising from Turbine Hall Roof Exhaust Vents (in WT mesh -> pwr_water!)
+def _add_steam_plume(mb_w, px, py, pz0, h=22.0, w0=2.4, w1=9.5, drift_x=5.5, drift_y=2.0):
+    """Crossed double-sided curved vertical vapor ribbons using MI_steam_plume (animated rising translucent steam)."""
+    segs = 6
+    for ang_deg in (0.0, 62.0, 124.0):
+        ca, sa = math.cos(math.radians(ang_deg)), math.sin(math.radians(ang_deg))
+        for i in range(segs):
+            t0, t1 = i / segs, (i + 1) / segs
+            z0_p, z1_p = pz0 + h * t0, pz0 + h * t1
+            r0 = 0.5 * (w0 + (w1 - w0) * (t0 ** 0.75))
+            r1 = 0.5 * (w0 + (w1 - w0) * (t1 ** 0.75))
+            cx0, cy0 = px + drift_x * (t0 ** 1.4), py + drift_y * (t0 ** 1.4)
+            cx1, cy1 = px + drift_x * (t1 ** 1.4), py + drift_y * (t1 ** 1.4)
+            p00 = (cx0 - r0 * ca, cy0 - r0 * sa, z0_p)
+            p01 = (cx0 + r0 * ca, cy0 + r0 * sa, z0_p)
+            p11 = (cx1 + r1 * ca, cy1 + r1 * sa, z1_p)
+            p10 = (cx1 - r1 * ca, cy1 - r1 * sa, z1_p)
+            uv = [(0.0, t0), (1.0, t0), (1.0, t1), (0.0, t1)]
+            mb_w.face([p00, p01, p11, p10], 'steam_plume', smooth=True, uvs=uv)
+            mb_w.face([p01, p00, p10, p11], 'steam_plume', smooth=True, uvs=uv)
+
+for sg_p in (-1, 1):
+    # Turbine Hall condenser air-ejector & gland-seal steam vents rising above ridge monitor (Image #8 warm backlit plumes!)
+    _add_steam_plume(WT, HX - 8.5, sg_p * (DY - 26.0), Z + 35.8, h=24.0, w0=2.2, w1=10.5, drift_x=-6.0, drift_y=sg_p * 3.5)
+    _add_steam_plume(WT, HX + 8.5, sg_p * (DY + 14.0), Z + 35.8, h=19.0, w0=1.8, w1=8.2,  drift_x=-4.5, drift_y=sg_p * 2.5)
 log("night lights", sum(1 for L in LIGHTS if L.get('n')))
 # ================================================================ EXPORT
 def to_objs(mbs):

@@ -117,11 +117,13 @@ try:
             n_shadow_lights += 1
         c.set_cast_shadows(cast_s)
         c.set_editor_property("use_inverse_squared_falloff", True)
-        c.set_editor_property("source_radius", 14.0)
-        c.set_editor_property("soft_source_radius", 14.0)
+        c.set_editor_property("source_radius", 28.0 if is_night else 14.0)
+        c.set_editor_property("soft_source_radius", 24.0 if is_night else 14.0)
         c.set_editor_property("source_length", 0.0)
-        # Smart draw-distance culling: interior lights cull at ~55 m, night yard/dome floodlights visible up to 380 m!
-        draw_d = max(16000.0, att * 5.0) if is_night else min(9500.0, max(4500.0, att * 4.5))
+        # Volumetric fog scattering: localized golden sodium-vapor halos outdoors (no sepia sky wash!), crisp clean interiors!
+        sp(c, "volumetric_scattering_intensity", (1.35 if float(L["i"]) >= 10000.0 else 0.85) if is_night else 0.18)
+        # Smart draw-distance culling: interior lights cull at ~55 m, night yard/dome floodlights visible up to 420 m!
+        draw_d = max(22000.0, att * 5.5) if is_night else min(9500.0, max(4500.0, att * 4.5))
         c.set_editor_property("max_draw_distance", draw_d)
         c.set_editor_property("max_distance_fade_range", draw_d * 0.20)
         if is_night:
@@ -236,7 +238,15 @@ try:
     tcc.set_static_mesh(unreal.load_asset("/Engine/BasicShapes/Cube"))
     tcc.set_material(0, unreal.load_asset(MATS + "M_StarPoint"))
     tc.set_actor_scale3d(unreal.Vector(0.3, 0.3, 0.3))
-    spawn(unreal.SkyAtmosphere, label="SkyAtmosphere", folder="Sky")
+    sky_atmo = spawn(unreal.SkyAtmosphere, label="SkyAtmosphere", folder="Sky")
+    try:
+        ac = sky_atmo.get_component_by_class(unreal.SkyAtmosphereComponent)
+        sp(ac, "multi_scattering_factor", 1.15)
+        sp(ac, "mie_scattering_scale", 0.0055)
+        sp(ac, "mie_anisotropy", 0.82)
+        sp(ac, "rayleigh_exponential_distribution", 8.0)
+    except Exception:
+        pass
     sk = spawn(unreal.SkyLight, V(0, 0, 100), label="SkyLight", folder="Sky")
     skc = sk.get_component_by_class(unreal.SkyLightComponent)
     skc.set_mobility(unreal.ComponentMobility.MOVABLE)
@@ -259,8 +269,9 @@ try:
     for k in ("enable_volumetric_fog", "volumetric_fog"):
         try: fc.set_editor_property(k, True); log("vfog via", k); break
         except Exception: pass
-    sp(fc, "volumetric_fog_distance", 60000.0)
-    sp(fc, "volumetric_fog_scattering_distribution", 0.35)
+    sp(fc, "volumetric_fog_distance", 75000.0)
+    sp(fc, "volumetric_fog_scattering_distribution", 0.55)
+    sp(fc, "volumetric_fog_extinction_scale", 0.72)
 
     # post process: max-quality Lumen, VSM, camera feel
     pp = spawn(unreal.PostProcessVolume, label="PostProcess", folder="Sky")
@@ -282,10 +293,12 @@ try:
     ov("lumen_max_trace_distance", 30000.0)
     ov("lumen_final_gather_lighting_update_speed", 1.5)
     ov("lumen_reflection_quality", 1.5)
-    ov("auto_exposure_bias", 0.35)
+    ov("auto_exposure_bias", 0.25)
     ov("auto_exposure_speed_up", 4.5)
     ov("auto_exposure_speed_down", 2.5)
     ov("bloom_intensity", 0.22)
+    ov("bloom_threshold", 0.85)
+    ov("bloom_size_scale", 5.2)
     ov("ambient_occlusion_intensity", 0.45)
     ov("ambient_occlusion_radius", 75.0)
     ov("motion_blur_amount", 0.15)
