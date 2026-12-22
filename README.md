@@ -17,6 +17,7 @@ A pressurised-water-reactor (PWR) simulator project: control room, plant model a
 Map: `/Game/PWRSite/PWRSite`. Open with `unreal/PWRControlRoom/Play-PWRSite.bat` (first launch compiles shaders and takes a few minutes), or open `PWRControlRoom.uproject` in UE 5.8 and load the map.
 
 ![Main Menu](docs/screenshots/site-menu.png)
+![Multiplayer Shift](docs/screenshots/site-multiplayer.png)
 ![Site overview](docs/screenshots/site-overview.png)
 ![Coastal twilight](docs/screenshots/site-twilight.png)
 ![Main Control Room](docs/screenshots/site-mcr.png)
@@ -43,7 +44,16 @@ Spawn is in the north parking lot by the access road, facing the Unit 2 dome.
 | C / Ctrl | Crouch |
 | V | Toggle first / third person |
 | E | Talk to the nearest worker |
-| `  ` | Console: `PWRGo gate/control/cont1/cont2/turb1/turb2/fuel1/fuel2/switchyard/isfsi/beach/aerial`, `PWRTp x y z` (plant-frame metres), `PWRTpv x y z yaw pitch`, `PWRCam 0/1`, `PWRFly`, `PWRPos` |
+| Enter | Station Radio chat (multiplayer text chat) |
+| `  ` | Console: `PWRGo gate/control/cont1/cont2/turb1/turb2/fuel1/fuel2/switchyard/isfsi/beach/aerial`, `PWRHost`, `PWRJoin ip:7777`, `PWRChat msg`, `PWRTp x y z` (plant-frame metres), `PWRTpv x y z yaw pitch`, `PWRCam 0/1`, `PWRFly`, `PWRPos` |
+
+### Multiplayer (Zero-Backend)
+
+Open **MULTIPLAYER** from the Title Screen or Pause Menu (`Esc`):
+- **Host Shift**: Starts a native Unreal Engine 5.8 Listen Server on UDP `7777` (up to 16 crew) and broadcasts on LAN (UDP `7788`) — zero external servers, accounts, or backend hosting needed.
+- **Auto-Discovered LAN Shifts**: Anyone on the same Wi-Fi/LAN (or two windows on the same PC) sees your live shift automatically and joins in one click.
+- **Direct IP Connect**: Join over the internet using Tailscale, ZeroTier, Hamachi, or router port-forward `7777/UDP` by entering `<IP>:7777`.
+- **Synced World**: Replicated player uniforms, hardhats, held 3D tools, flashlights, overhead `[ROLE] Callsign` nameplates, vehicles, NPCs, SAF security portals, time-of-day/weather, and `[Enter]` Station Radio chat.
 
 ### Workers
 

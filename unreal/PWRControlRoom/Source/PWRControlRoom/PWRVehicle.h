@@ -118,6 +118,7 @@ public:
 	virtual void SetupPlayerInputComponent(UInputComponent* Input) override;
 	virtual void PawnClientRestart() override;
 	virtual void BeginPlay() override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	// ---- components
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UStaticMeshComponent> Body;
@@ -170,17 +171,25 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|AI") bool bWorkStopDuty = false;
 
 	// ---- runtime telemetry & damage state
-	UPROPERTY(BlueprintReadOnly, Category = "PWR|State") int32 CurrentGear = 1; // -1=R, 0=N, 1..6
-	UPROPERTY(BlueprintReadOnly, Category = "PWR|State") float EngineRPM = 820.f;
-	UPROPERTY(BlueprintReadOnly, Category = "PWR|State") float EngineHealth = 1.f;
-	UPROPERTY(BlueprintReadOnly, Category = "PWR|State") float BodyHealth = 1.f;
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|State") int32 CurrentGear = 1; // -1=R, 0=N, 1..6
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|State") float EngineRPM = 820.f;
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|State") float EngineHealth = 1.f;
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|State") float BodyHealth = 1.f;
 	float ZoneDamage[4] = {0.f, 0.f, 0.f, 0.f}; // 0=Front,1=Rear,2=Left,3=Right
-	UPROPERTY(BlueprintReadOnly, Category = "PWR|State") bool bOnFire = false;
-	UPROPERTY(BlueprintReadOnly, Category = "PWR|State") bool bWrecked = false;
-	UPROPERTY(BlueprintReadOnly, Category = "PWR|State") bool bHeadlightsOn = false;
-	UPROPERTY(BlueprintReadOnly, Category = "PWR|State") bool bBraking = false;
-	UPROPERTY(BlueprintReadOnly, Category = "PWR|State") bool bHandbraking = false;
-	UPROPERTY(BlueprintReadOnly, Category = "PWR|State") EPWRCarAction ActionState = EPWRCarAction::None;
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|State") bool bOnFire = false;
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|State") bool bWrecked = false;
+	UPROPERTY(ReplicatedUsing = OnRep_Headlights, BlueprintReadOnly, Category = "PWR|State") bool bHeadlightsOn = false;
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|State") bool bBraking = false;
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|State") bool bHandbraking = false;
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|State") EPWRCarAction ActionState = EPWRCarAction::None;
+
+	UFUNCTION() void OnRep_Headlights();
+	UFUNCTION(Server, Unreliable) void ServerSetVehicleInput(float InThrottle, float InSteer, float InHandbrake);
+	UFUNCTION(Server, Reliable) void ServerToggleHeadlights();
+	UFUNCTION(Server, Reliable) void ServerHonkHorn();
+	UFUNCTION(NetMulticast, Unreliable) void MulticastPlayHorn();
+	UFUNCTION(Server, Reliable) void ServerFlipVehicle();
+	UFUNCTION(Server, Reliable) void ServerExitVehicle();
 
 	UFUNCTION(BlueprintCallable, Category = "PWR") void Enter(APawn* Driver);
 	UFUNCTION(BlueprintCallable, Category = "PWR") void Hijack(APawn* Hijacker);
@@ -264,7 +273,7 @@ protected:
 
 	void ApplyPedestrianHit(AActor* Other, const FVector& ImpactVel, const FVector& ContactPt);
 
-	UPROPERTY() TObjectPtr<APawn> DriverPawn;
+	UPROPERTY(Replicated) TObjectPtr<APawn> DriverPawn;
 	UPROPERTY() TObjectPtr<APWRNPC> SeatedNPCDriver;
 	UPROPERTY() TObjectPtr<APWRNPC> HijackVictim;
 	UPROPERTY() TArray<FPWRWheel> Wheels;
@@ -290,7 +299,7 @@ protected:
 	FVector HullHalfExtents = FVector(240.f, 94.f, 58.f);
 	FVector DoorHingeLocal = FVector(93.f, -91.f, 0.f);
 	float DoorAngleDeg = 0.f;
-	float DoorTargetDeg = 0.f;
+	UPROPERTY(Replicated) float DoorTargetDeg = 0.f;
 	float DoorAngVel = 0.f;
 	float DoorAutoCloseTimer = 0.f;
 
@@ -302,7 +311,7 @@ protected:
 	float SteerIn = 0.f;
 	float HandbrakeIn = 0.f;
 
-	FVector Velocity = FVector::ZeroVector;
+	UPROPERTY(Replicated) FVector Velocity = FVector::ZeroVector;
 	FVector AngularVel = FVector::ZeroVector;
 	float CrashCooldown = 0.f;
 	float ShiftCooldown = 0.f;
@@ -316,7 +325,7 @@ protected:
 	int32 CamMode = 0; // 0=close chase, 1=far chase, 2=1st-person interior cabin view
 	float CabinLookYaw = 0.f;
 	float CabinLookPitch = -4.f;
-	float CurrentSteerVisual = 0.f;
+	UPROPERTY(Replicated) float CurrentSteerVisual = 0.f;
 	float ReverseBeepTimer = 0.f;
 
 	// Purposeful Utility Cart work-stop state (worker steps out, inspects equipment, boards & drives on!)

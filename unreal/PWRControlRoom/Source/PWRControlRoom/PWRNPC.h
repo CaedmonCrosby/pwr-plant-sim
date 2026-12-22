@@ -72,6 +72,7 @@ public:
 	virtual void Tick(float Dt) override;
 	virtual void BeginPlay() override;
 	virtual void PostInitializeComponents() override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR") EPWRRole JobRole = EPWRRole::FieldOperator;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR") FString PersonName = TEXT("Worker");
@@ -82,11 +83,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR") int32 SkinTone = -1;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR") int32 HairStyle = -1;
 
-	UPROPERTY(BlueprintReadOnly, Category = "PWR") EPWRNPCState State = EPWRNPCState::Routine;
-	UPROPERTY(BlueprintReadOnly, Category = "PWR") float Health = 100.f;
+	UPROPERTY(ReplicatedUsing = OnRep_NPCState, BlueprintReadOnly, Category = "PWR") EPWRNPCState State = EPWRNPCState::Routine;
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR") float Health = 100.f;
 	UPROPERTY(BlueprintReadOnly, Category = "PWR") bool bBrave = false;
 	/** Bitmask of EPWRItem flags carried/equipped by this NPC (scanned by SAF portals!). */
 	uint32 CarriedItems = 0;
+
+	UFUNCTION() void OnRep_NPCState();
 
 	UFUNCTION(BlueprintPure, Category = "PWR") FString GetSpeech() const;
 	UFUNCTION(BlueprintPure, Category = "PWR") FString GetRoleTitle() const;
@@ -177,7 +180,7 @@ protected:
 	float StuckT = 0.f;
 	FVector LastPos = FVector::ZeroVector;
 
-	bool bRagdoll = false;
+	UPROPERTY(Replicated) bool bRagdoll = false;
 	float RagdollLeft = 0.f;
 
 	float StateTimer = 0.f;

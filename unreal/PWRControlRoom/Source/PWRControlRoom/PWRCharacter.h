@@ -11,7 +11,10 @@ class USpotLightComponent;
 class UInputMappingContext;
 class UInputAction;
 class UStaticMeshComponent;
+class UTextRenderComponent;
 class APWRLadder;
+class APWRVehicle;
+class APWRNPC;
 struct FInputActionValue;
 
 /** Applies the shared mannequin mesh + animation blueprint to a character (player and NPCs). */
@@ -80,6 +83,7 @@ public:
 	virtual void PostInitializeComponents() override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void PawnClientRestart() override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	// ---- tunables
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Movement") float WalkSpeed = 325.f;
@@ -103,6 +107,29 @@ public:
 	/** Apply one of the 7 nuclear plant job roles (uniform, gear, clearance, optional teleport to work station). */
 	UFUNCTION(BlueprintCallable, Category = "PWR") void ApplyPlayerRole(EPWRPlayerRole NewRole, bool bTeleportToSpawn = true);
 	UFUNCTION(BlueprintPure, Category = "PWR") EPWRPlayerRole GetPlayerRole() const { return CurrentRole; }
+	UFUNCTION(BlueprintPure, Category = "PWR") FString GetPlayerCallsign() const { return PlayerCallsign; }
+	UFUNCTION(BlueprintCallable, Category = "PWR") void SetPlayerCallsign(const FString& NewCallsign);
+	void UpdateOverheadNameTag();
+
+	// ---- Multiplayer Server RPCs (zero-backend Listen Server sync)
+	UFUNCTION(Server, Reliable) void ServerSetPlayerRole(EPWRPlayerRole NewRole, bool bTeleportToSpawn);
+	UFUNCTION(Server, Reliable) void ServerSetPlayerCallsign(const FString& NewCallsign);
+	UFUNCTION(Server, Reliable) void ServerSelectOrToggleSlot(int32 Slot1To6);
+	UFUNCTION(Server, Reliable) void ServerToggleItem(uint32 ItemBit);
+	UFUNCTION(Server, Reliable) void ServerSetFlashlight(bool bEnable);
+	UFUNCTION(Server, Reliable) void ServerTeleportToPlace(const FString& Place);
+	UFUNCTION(Server, Reliable) void ServerRequestEnterVehicle(APWRVehicle* Vehicle, bool bHijack);
+	UFUNCTION(Server, Reliable) void ServerInteractNPC(APWRNPC* NPC, int32 ActionType, FVector Impulse);
+	UFUNCTION(Server, Reliable) void ServerSendChat(const FString& Message);
+	UFUNCTION(Server, Reliable) void ServerSetTimeOfDay(float Hours);
+	UFUNCTION(Server, Reliable) void ServerSetTimeSpeed(float MinutesPerSecond);
+	UFUNCTION(Server, Reliable) void ServerSetWeatherPreset(const FString& Preset, bool bSnap);
+	UFUNCTION(Server, Reliable) void ServerSpawnCar(const FString& Kind);
+
+	UFUNCTION() void OnRep_PlayerRole();
+	UFUNCTION() void OnRep_EquippedState();
+	UFUNCTION() void OnRep_Flashlight();
+	UFUNCTION() void OnRep_PlayerCallsign();
 
 	/** Knock the player into a physics ragdoll for DurationSec, then recover standing. */
 	UFUNCTION(BlueprintCallable, Category = "PWR") void PWRRagdoll(FVector Impulse, float DurationSec = 6.f);
@@ -145,6 +172,10 @@ public:
 	UFUNCTION(Exec) void PWRCloseMenu();
 	UFUNCTION(Exec) void PWRHideHands(int32 Hide = 1);
 	UFUNCTION(Exec) void PWRHideHUD(int32 Hide = 1);
+	UFUNCTION(Exec) void PWRHost(const FString& SessionName = TEXT("San Onofre Shift"));
+	UFUNCTION(Exec) void PWRJoin(const FString& Address = TEXT("127.0.0.1:7777"));
+	UFUNCTION(Exec) void PWRLeave();
+	UFUNCTION(Exec) void PWRChat(const FString& Message);
 
 	/** Prompt shown on HUD when near any ladder, enterable/hijackable car, or talkable NPC. */
 	FString GetInteractPrompt() const;
@@ -198,16 +229,18 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> HandPropL;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> FPHandPropR;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> FPHandPropL;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UTextRenderComponent> OverheadNameTag;
 
 	void ApplyPlayerLook();
 	void UpdateHandPropVisual();
 	void DismissMenusForTeleport();
 
-	EPWRPlayerRole CurrentRole = EPWRPlayerRole::FieldOperator;
-	uint32 EquippedItemMask = 0;
-	int32 ActiveItemSlot = 2; // 1..6, 0=none
-	bool bFlashlightOn = false;
-	float PlayerHealth = 100.f;
+	UPROPERTY(ReplicatedUsing = OnRep_PlayerRole) EPWRPlayerRole CurrentRole = EPWRPlayerRole::FieldOperator;
+	UPROPERTY(ReplicatedUsing = OnRep_EquippedState) uint32 EquippedItemMask = 0;
+	UPROPERTY(ReplicatedUsing = OnRep_EquippedState) int32 ActiveItemSlot = 2; // 1..6, 0=none
+	UPROPERTY(ReplicatedUsing = OnRep_Flashlight) bool bFlashlightOn = false;
+	UPROPERTY(Replicated) float PlayerHealth = 100.f;
+	UPROPERTY(ReplicatedUsing = OnRep_PlayerCallsign) FString PlayerCallsign = TEXT("Operator");
 	float HealthRegenDelay = 0.f;
 
 	UPROPERTY() TObjectPtr<UInputMappingContext> IMC;
@@ -238,7 +271,7 @@ protected:
 	float TargetFov = 90.f;
 
 	// Ladder state
-	bool bOnLadder = false;
+	UPROPERTY(Replicated) bool bOnLadder = false;
 	TWeakObjectPtr<APWRLadder> ActiveLadder;
 	float LadderClimbZ = 0.f;
 	float LadderInputVert = 0.f;

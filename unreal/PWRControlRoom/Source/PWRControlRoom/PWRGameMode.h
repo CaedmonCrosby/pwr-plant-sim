@@ -11,4 +11,13 @@ class PWRCONTROLROOM_API APWRGameMode : public AGameModeBase
 	GENERATED_BODY()
 public:
 	APWRGameMode();
+
+	virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
+	virtual void PostLogin(APlayerController* NewPlayer) override;
+	virtual void Logout(AController* Exiting) override;
+	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
+	virtual APawn* SpawnDefaultPawnAtTransform_Implementation(AController* NewPlayer, const FTransform& SpawnTransform) override;
+
+private:
+	int32 NextSpawnSlot = 0;
 };

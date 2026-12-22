@@ -17,10 +17,14 @@
 #include "Components/LightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Net/UnrealNetwork.h"
 
 APWRWeather::APWRWeather()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	bReplicates = true;
+	bAlwaysRelevant = true;
+	SetNetUpdateFrequency(4.f);
 	USceneComponent* R = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(R);
 	RainISM = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Rain"));
@@ -314,13 +318,28 @@ void APWRWeather::TickRain(float Dt)
 	RainISM->BatchUpdateInstancesTransforms(0, Tf, true, true, true);
 }
 
+void APWRWeather::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(APWRWeather, TimeOfDay);
+	DOREPLIFETIME(APWRWeather, TimeSpeed);
+	DOREPLIFETIME(APWRWeather, Overcast);
+	DOREPLIFETIME(APWRWeather, Rain);
+	DOREPLIFETIME(APWRWeather, Fog);
+	DOREPLIFETIME(APWRWeather, Wind);
+	DOREPLIFETIME(APWRWeather, MarineLayer);
+}
+
 void APWRWeather::Tick(float Dt)
 {
 	Super::Tick(Dt);
-	TimeOfDay += TimeSpeed * Dt / 60.f;
-	if (TimeOfDay >= 24.f)
+	if (HasAuthority())
 	{
-		TimeOfDay -= 24.f;
+		TimeOfDay += TimeSpeed * Dt / 60.f;
+		if (TimeOfDay >= 24.f)
+		{
+			TimeOfDay -= 24.f;
+		}
 	}
 	SmoothOvercast = FMath::FInterpTo(SmoothOvercast, Overcast, Dt, 0.4f);
 	SmoothRain = FMath::FInterpTo(SmoothRain, Rain, Dt, 0.5f);

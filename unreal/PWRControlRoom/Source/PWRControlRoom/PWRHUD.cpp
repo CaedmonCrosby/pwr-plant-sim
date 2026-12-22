@@ -6,6 +6,8 @@
 #include "PWRNPC.h"
 #include "PWRWeather.h"
 #include "PWRSecurityPortal.h"
+#include "PWRMultiplayer.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
@@ -13,13 +15,21 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "EngineUtils.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Sound/SoundWaveProcedural.h"
+#include "Styling/CoreStyle.h"
 #include "UnrealClient.h"
+#include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/SOverlay.h"
 #include "Widgets/SWeakWidget.h"
+#include "Widgets/Text/STextBlock.h"
 
 namespace PWRMenuCams
 {
@@ -86,9 +96,22 @@ APWRHUD::APWRHUD()
 void APWRHUD::BeginPlay()
 {
 	Super::BeginPlay();
-	// Open the full-screen live 3D Title Screen on startup unless -nomenu or automated screenshot flags were passed
+	// Skip the Title Screen if we just launched/joined a Multiplayer shift, or if -nomenu / ExecCmds were passed
+	bool bSkipFromMultiplayer = false;
+	if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(GetGameInstance()))
+	{
+		if (GI->bSkipTitleMenuNextLoad)
+		{
+			GI->bSkipTitleMenuNextLoad = false;
+			bSkipFromMultiplayer = true;
+		}
+	}
+	if (GetWorld() && GetWorld()->GetNetMode() == NM_Client)
+	{
+		bSkipFromMultiplayer = true;
+	}
 	const TCHAR* Cmd = FCommandLine::Get();
-	const bool bSkipMenu = FParse::Param(Cmd, TEXT("nomenu")) || FString(Cmd).Contains(TEXT("ExecCmds="));
+	const bool bSkipMenu = bSkipFromMultiplayer || FParse::Param(Cmd, TEXT("nomenu")) || FString(Cmd).Contains(TEXT("ExecCmds="));
 	if (!bSkipMenu)
 	{
 		OpenMenu(true);
@@ -97,6 +120,7 @@ void APWRHUD::BeginPlay()
 
 void APWRHUD::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	CloseChatInput();
 	CloseMenu();
 	if (MenuCamera && IsValid(MenuCamera))
 	{
@@ -259,6 +283,7 @@ void APWRHUD::PlayMenuSound(bool bConfirm)
 void APWRHUD::OpenMenu(bool bMainMenu)
 {
 	if (!GEngine || !GEngine->GameViewport || !PlayerOwner) return;
+	CloseChatInput();
 
 	bShowingMainMenu = bMainMenu;
 	if (!MenuWidget.IsValid())
@@ -299,8 +324,17 @@ void APWRHUD::OpenMenu(bool bMainMenu)
 	}
 	else
 	{
-		// Pause Menu: truly freeze gameplay simulation beneath the frosted left rail
-		UGameplayStatics::SetGamePaused(GetWorld(), true);
+		// Pause Menu: freeze simulation in Solo, keep world live in Multiplayer (just lock local movement!)
+		const bool bIsMultiplayer = GetWorld() && (GetWorld()->GetNetMode() != NM_Standalone);
+		if (bIsMultiplayer)
+		{
+			PlayerOwner->SetIgnoreMoveInput(true);
+			PlayerOwner->SetIgnoreLookInput(true);
+		}
+		else
+		{
+			UGameplayStatics::SetGamePaused(GetWorld(), true);
+		}
 	}
 
 	PlayerOwner->SetShowMouseCursor(true);
@@ -364,6 +398,11 @@ void APWRHUD::OpenMenuDrawer(int32 DrawerId)
 
 void APWRHUD::TogglePauseMenu()
 {
+	if (bChatOpen)
+	{
+		CloseChatInput();
+		return;
+	}
 	if (bMenuVisible)
 	{
 		if (!bShowingMainMenu)
@@ -376,6 +415,113 @@ void APWRHUD::TogglePauseMenu()
 	{
 		PlayMenuSound(false);
 		OpenMenu(false);
+	}
+}
+
+void APWRHUD::OpenChatInput()
+{
+	if (bChatOpen || bMenuVisible || !GEngine || !GEngine->GameViewport || !PlayerOwner) return;
+
+	static FSlateRoundedBoxBrush ChatBgBrush(FLinearColor::White, 6.f, FLinearColor(0.24f, 0.78f, 0.98f, 0.65f), 1.2f);
+	TWeakObjectPtr<APWRHUD> WeakThis(this);
+
+	TSharedRef<SWidget> ChatOverlay =
+		SNew(SOverlay)
+		+ SOverlay::Slot()
+		.HAlign(HAlign_Left)
+		.VAlign(VAlign_Bottom)
+		.Padding(FMargin(22.f, 0.f, 0.f, 96.f))
+		[
+			SNew(SBox)
+			.WidthOverride(480.f)
+			[
+				SNew(SBorder)
+				.BorderImage(&ChatBgBrush)
+				.BorderBackgroundColor(FLinearColor(0.012f, 0.020f, 0.034f, 0.92f))
+				.Padding(FMargin(12.f, 8.f))
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 10.f, 0.f))
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(TEXT("RADIO:")))
+						.Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
+						.ColorAndOpacity(FLinearColor(0.18f, 0.78f, 0.98f, 1.f))
+					]
+					+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+					[
+						SAssignNew(ChatInputBox, SEditableTextBox)
+						.HintText(FText::FromString(TEXT("Type message to station crew  (Enter to send, Esc to cancel)")))
+						.Font(FCoreStyle::GetDefaultFontStyle("Regular", 10))
+						.ClearKeyboardFocusOnCommit(true)
+						.OnTextCommitted_Lambda([WeakThis](const FText& Text, ETextCommit::Type CommitType)
+						{
+							APWRHUD* Self = WeakThis.Get();
+							if (!Self) return;
+							if (CommitType == ETextCommit::OnEnter)
+							{
+								const FString Msg = Text.ToString().TrimStartAndEnd();
+								if (!Msg.IsEmpty() && Self->PlayerOwner)
+								{
+									if (APWRCharacter* Ch = Cast<APWRCharacter>(Self->PlayerOwner->GetPawn()))
+									{
+										Ch->ServerSendChat(Msg);
+									}
+									else if (UWorld* W = Self->GetWorld())
+									{
+										for (TActorIterator<APWRCharacter> It(W); It; ++It)
+										{
+											if (It->IsLocallyControlled())
+											{
+												It->ServerSendChat(Msg);
+												break;
+											}
+										}
+									}
+								}
+							}
+							Self->CloseChatInput();
+						})
+					]
+				]
+			]
+		];
+
+	ChatViewportContainer = ChatOverlay;
+	GEngine->GameViewport->AddViewportWidgetContent(ChatViewportContainer.ToSharedRef(), 45);
+	bChatOpen = true;
+
+	PlayerOwner->SetIgnoreMoveInput(true);
+	PlayerOwner->SetIgnoreLookInput(true);
+	PlayerOwner->SetShowMouseCursor(false);
+	FInputModeUIOnly UIOnly;
+	UIOnly.SetWidgetToFocus(ChatInputBox);
+	UIOnly.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	PlayerOwner->SetInputMode(UIOnly);
+	if (FSlateApplication::IsInitialized() && ChatInputBox.IsValid())
+	{
+		FSlateApplication::Get().SetKeyboardFocus(ChatInputBox, EFocusCause::SetDirectly);
+	}
+}
+
+void APWRHUD::CloseChatInput()
+{
+	if (!bChatOpen) return;
+	if (GEngine && GEngine->GameViewport && ChatViewportContainer.IsValid())
+	{
+		GEngine->GameViewport->RemoveViewportWidgetContent(ChatViewportContainer.ToSharedRef());
+	}
+	ChatViewportContainer.Reset();
+	ChatInputBox.Reset();
+	bChatOpen = false;
+
+	if (PlayerOwner && !bMenuVisible)
+	{
+		PlayerOwner->SetIgnoreMoveInput(false);
+		PlayerOwner->SetIgnoreLookInput(false);
+		PlayerOwner->SetShowMouseCursor(false);
+		FInputModeGameOnly GameMode;
+		PlayerOwner->SetInputMode(GameMode);
 	}
 }
 
@@ -409,14 +555,73 @@ void APWRHUD::DrawHUD()
 	{
 		const FPWRRoleDescriptor& RD = PWRGetRoleDescriptor(ActiveChar->GetPlayerRole());
 		const bool bLight = ActiveChar->IsFlashlightOn();
-		const float BX = 22.f, BY = 20.f, BW = 340.f, BH = 44.f;
+		const float BX = 22.f, BY = 20.f, BW = 368.f, BH = 44.f;
 		DrawRect(FLinearColor(0.03f, 0.045f, 0.07f, 0.78f), BX, BY, BW, BH);
 		DrawRect(FLinearColor(0.18f, 0.76f, 0.96f, 0.90f), BX, BY, 3.f, BH);
 		DrawText(FString::Printf(TEXT("%s   |   %s"), RD.ShortCode, *ClockStr),
 			FLinearColor(0.95f, 0.97f, 1.f, 1.f), BX + 12.f, BY + 6.f, Font, 0.88f);
-		DrawText(FString::Printf(TEXT("[T] Flashlight: %s   |   [Esc] Pause / Menu"), bLight ? TEXT("ON") : TEXT("OFF")),
+		DrawText(FString::Printf(TEXT("[T] Light: %s   |   [Enter] Radio   |   [Esc] Menu"), bLight ? TEXT("ON") : TEXT("OFF")),
 			bLight ? FLinearColor(1.f, 0.92f, 0.55f, 1.f) : FLinearColor(0.65f, 0.73f, 0.82f, 0.95f),
-			BX + 12.f, BY + 24.f, Font, 0.78f);
+			BX + 12.f, BY + 24.f, Font, 0.76f);
+
+		// Compact Multiplayer Session Pill directly beneath telemetry badge when hosting or joined!
+		if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(GetGameInstance()))
+		{
+			if (GI->IsInMultiplayer())
+			{
+				const int32 Players = GI->GetConnectedPlayerCount();
+				const bool bHosting = GI->IsHostingListenServer();
+				const FString MpLine = bHosting
+					? FString::Printf(TEXT("HOST LIVE  •  %d / 16 CREW  •  %s:7777"), Players, *GI->GetLocalLanIP())
+					: FString::Printf(TEXT("MULTIPLAYER  •  %d / 16 CREW ONLINE"), Players);
+				const float MY = BY + BH + 6.f;
+				DrawRect(FLinearColor(0.025f, 0.055f, 0.070f, 0.82f), BX, MY, BW, 24.f);
+				DrawRect(bHosting ? FLinearColor(0.12f, 0.86f, 0.48f, 0.95f) : FLinearColor(0.20f, 0.78f, 0.98f, 0.95f), BX, MY, 3.f, 24.f);
+				DrawText(MpLine, FLinearColor(0.86f, 0.96f, 1.f, 1.f), BX + 12.f, MY + 5.f, Font, 0.78f);
+			}
+		}
+	}
+
+	// ---- Station Radio / Multiplayer Chat Feed (bottom-left above equipment bar)
+	if (APWRGameState* GS = GetWorld() ? GetWorld()->GetGameState<APWRGameState>() : nullptr)
+	{
+		const TArray<FPWRChatEntry>& History = GS->GetChatHistory();
+		if (History.Num() > 0)
+		{
+			const double Now = FPlatformTime::Seconds();
+			TArray<const FPWRChatEntry*> Visible;
+			for (int32 i = History.Num() - 1; i >= 0 && Visible.Num() < 6; --i)
+			{
+				const FPWRChatEntry& E = History[i];
+				if (bChatOpen || (Now - E.ReceivedTime) < 16.0)
+				{
+					Visible.Insert(&E, 0);
+				}
+			}
+			if (Visible.Num() > 0)
+			{
+				const float LineH = 20.f;
+				const float BoxH = Visible.Num() * LineH + 10.f;
+				const float BoxW = 480.f;
+				const float CX = 22.f;
+				const float CY = H - (bChatOpen ? 148.f : 110.f) - BoxH;
+				DrawRect(FLinearColor(0.02f, 0.032f, 0.052f, 0.72f), CX, CY, BoxW, BoxH);
+				DrawRect(FLinearColor(0.16f, 0.74f, 0.96f, 0.85f), CX, CY, 3.f, BoxH);
+				for (int32 i = 0; i < Visible.Num(); ++i)
+				{
+					const FPWRChatEntry& E = *Visible[i];
+					const float Age = static_cast<float>(Now - E.ReceivedTime);
+					const float Alpha = bChatOpen ? 1.f : FMath::Clamp(1.f - FMath::Max(0.f, Age - 12.f) / 4.f, 0.f, 1.f);
+					const FLinearColor Col = E.bSystem
+						? FLinearColor(0.98f, 0.80f, 0.28f, Alpha)
+						: FLinearColor(0.92f, 0.96f, 1.0f, Alpha);
+					const FString Line = E.bSystem
+						? FString::Printf(TEXT("[STATION] %s"), *E.Message)
+						: FString::Printf(TEXT("[%s] %s: %s"), *E.RoleCode, *E.Sender, *E.Message);
+					DrawText(Line, Col, CX + 10.f, CY + 5.f + i * LineH, Font, 0.82f);
+				}
+			}
+		}
 	}
 
 	// ---- Top-right Plant Security Alert Stars

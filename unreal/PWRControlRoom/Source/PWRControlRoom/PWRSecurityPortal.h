@@ -55,6 +55,9 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|SAF") int32 LaneIndex = 0;
 
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastPortalFeedback(int32 Mode, float Duration);
+
 protected:
 	void ScanActor(AActor* Actor, uint32 ItemMask, const FString& ActorName, bool bIsPlayer);
 	void PlayPortalTone(int32 Mode); // 0=clear chime, 1=badge buzz, 2=metal triple-beep, 3=contraband siren

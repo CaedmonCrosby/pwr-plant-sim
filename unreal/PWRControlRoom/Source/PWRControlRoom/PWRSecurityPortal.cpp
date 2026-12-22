@@ -46,6 +46,7 @@ FString PWRListMetalItems(uint32 Mask)
 APWRSecurityPortal::APWRSecurityPortal()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	bReplicates = true;
 
 	USceneComponent* Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(Root);
@@ -69,7 +70,7 @@ APWRSecurityPortal::APWRSecurityPortal()
 
 void APWRSecurityPortal::EnsureSAFPortalsSpawned(UWorld* World)
 {
-	if (!World) return;
+	if (!World || World->GetNetMode() == NM_Client) return;
 	for (TActorIterator<APWRSecurityPortal> It(World); It; ++It)
 	{
 		return; // Already spawned
@@ -146,9 +147,16 @@ void APWRSecurityPortal::PlayPortalTone(int32 Mode)
 	AlarmAudio->Play();
 }
 
+void APWRSecurityPortal::MulticastPortalFeedback_Implementation(int32 Mode, float Duration)
+{
+	BeaconState = (Mode == 3) ? 3 : (Mode == 0 ? 1 : 2);
+	BeaconTimer = Duration;
+	PlayPortalTone(Mode);
+}
+
 void APWRSecurityPortal::ScanActor(AActor* Actor, uint32 ItemMask, const FString& ActorName, bool bIsPlayer)
 {
-	if (!Actor) return;
+	if (!Actor || !HasAuthority()) return;
 	if (ScanCooldowns.Contains(Actor)) return;
 	ScanCooldowns.Add(Actor, 3.2f);
 
@@ -159,9 +167,7 @@ void APWRSecurityPortal::ScanActor(AActor* Actor, uint32 ItemMask, const FString
 
 	if (bProhibited)
 	{
-		BeaconState = 3;
-		BeaconTimer = 4.5f;
-		PlayPortalTone(3);
+		MulticastPortalFeedback(3, 4.5f);
 		if (bIsPlayer && GEngine)
 		{
 			GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor(255, 50, 40),
@@ -184,9 +190,7 @@ void APWRSecurityPortal::ScanActor(AActor* Actor, uint32 ItemMask, const FString
 
 	if (bMetal)
 	{
-		BeaconState = 2;
-		BeaconTimer = 3.0f;
-		PlayPortalTone(2);
+		MulticastPortalFeedback(2, 3.0f);
 		const FString MetalStr = PWRListMetalItems(ItemMask);
 		if (bIsPlayer && GEngine)
 		{
@@ -209,9 +213,7 @@ void APWRSecurityPortal::ScanActor(AActor* Actor, uint32 ItemMask, const FString
 
 	if (!bHasBadge)
 	{
-		BeaconState = 2;
-		BeaconTimer = 2.5f;
-		PlayPortalTone(1);
+		MulticastPortalFeedback(1, 2.5f);
 		if (bIsPlayer && GEngine)
 		{
 			GEngine->AddOnScreenDebugMessage(-1, 4.f, FColor(255, 160, 60),
@@ -235,9 +237,7 @@ void APWRSecurityPortal::ScanActor(AActor* Actor, uint32 ItemMask, const FString
 	}
 
 	// Clean passage!
-	BeaconState = 1;
-	BeaconTimer = 2.0f;
-	PlayPortalTone(0);
+	MulticastPortalFeedback(0, 2.0f);
 	if (bIsPlayer && GEngine)
 	{
 		GEngine->AddOnScreenDebugMessage(-1, 2.5f, FColor(85, 240, 120),
@@ -287,17 +287,20 @@ void APWRSecurityPortal::Tick(float Dt)
 		}
 	}
 
-	// Scan player & NPCs walking through the arch opening (within ~85 cm X/Y and 240 cm Z)
+	// Scan all players & NPCs walking through the arch opening on the server
+	if (!HasAuthority()) return;
 	UWorld* W = GetWorld();
 	if (!W) return;
 	const FVector Pos = GetActorLocation();
 
-	if (APWRCharacter* PC = Cast<APWRCharacter>(UGameplayStatics::GetPlayerPawn(this, 0)))
+	for (TActorIterator<APWRCharacter> It(W); It; ++It)
 	{
+		APWRCharacter* PC = *It;
+		if (!PC || PC->IsHidden()) continue;
 		const FVector D = PC->GetActorLocation() - Pos;
 		if (FMath::Abs(D.X) < 75.f && FMath::Abs(D.Y) < 80.f && D.Z > -40.f && D.Z < 240.f)
 		{
-			ScanActor(PC, PC->GetEquippedItemMask(), TEXT("Player"), true);
+			ScanActor(PC, PC->GetEquippedItemMask(), PC->GetPlayerCallsign(), true);
 		}
 	}
 

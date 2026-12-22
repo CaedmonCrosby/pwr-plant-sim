@@ -23,6 +23,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Sound/SoundWave.h"
 #include "Engine/Engine.h"
+#include "Net/UnrealNetwork.h"
 
 static int32 GSecurityAlert = 0;
 static float GSecurityDecayTimer = 0.f;
@@ -122,6 +123,9 @@ void APWRNPC::TickGlobalAlert(float Dt, bool bSecuritySeesPlayer)
 APWRNPC::APWRNPC()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	bReplicates = true;
+	SetReplicateMovement(true);
+	SetNetUpdateFrequency(20.f);
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	AIControllerClass = AAIController::StaticClass();
 	GetCapsuleComponent()->InitCapsuleSize(36.f, 92.f);
@@ -201,6 +205,19 @@ APWRNPC::APWRNPC()
 	VoiceAudio->AttenuationOverrides.bSpatialize = true;
 	VoiceAudio->AttenuationOverrides.AttenuationShapeExtents = FVector(220.f);
 	VoiceAudio->AttenuationOverrides.FalloffDistance = 1850.f;
+}
+
+void APWRNPC::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(APWRNPC, State);
+	DOREPLIFETIME(APWRNPC, Health);
+	DOREPLIFETIME(APWRNPC, bRagdoll);
+}
+
+void APWRNPC::OnRep_NPCState()
+{
+	UpdateTag();
 }
 
 void APWRNPC::PostInitializeComponents()
@@ -1339,6 +1356,11 @@ void APWRNPC::Tick(float Dt)
 			ToCam.Z = 0.f;
 			if (!ToCam.IsNearlyZero()) Tag->SetWorldRotation(ToCam.Rotation());
 		}
+	}
+
+	if (!HasAuthority())
+	{
+		return; // AI, patrol, dodging & combat run authoritatively on the Listen Server
 	}
 
 	if (bRagdoll)

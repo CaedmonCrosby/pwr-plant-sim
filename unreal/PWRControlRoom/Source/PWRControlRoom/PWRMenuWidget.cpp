@@ -5,13 +5,16 @@
 #include "PWRVehicle.h"
 #include "PWRWeather.h"
 #include "PWRSecurityPortal.h"
+#include "PWRMultiplayer.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/PlatformApplicationMisc.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SSlider.h"
 #include "Widgets/Layout/SBackgroundBlur.h"
 #include "Widgets/Layout/SBorder.h"
@@ -128,6 +131,12 @@ static APWRWeather* FindMenuWeatherActor(APWRHUD* HUD)
 	return nullptr;
 }
 
+static UPWRGameInstance* FindMenuGameInstance(APWRHUD* HUD)
+{
+	if (!HUD || !HUD->GetWorld()) return nullptr;
+	return Cast<UPWRGameInstance>(HUD->GetWorld()->GetGameInstance());
+}
+
 void SPWRMenuWidget::Construct(const FArguments& InArgs)
 {
 	OwnerHUD = InArgs._OwnerHUD;
@@ -167,8 +176,22 @@ void SPWRMenuWidget::RefreshMode(bool bMainMenu)
 
 void SPWRMenuWidget::SetActiveDrawer(int32 DrawerId)
 {
-	ActiveDrawer = FMath::Clamp(DrawerId, 0, 5);
+	ActiveDrawer = FMath::Clamp(DrawerId, 0, 6);
 	RebuildAll();
+}
+
+void SPWRMenuWidget::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)
+{
+	SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
+	if (ActiveDrawer == 6)
+	{
+		MpRefreshAccum += InDeltaTime;
+		if (MpRefreshAccum >= 1.1f)
+		{
+			MpRefreshAccum = 0.f;
+			RefreshMultiplayerLists();
+		}
+	}
 }
 
 void SPWRMenuWidget::RebuildAll()
@@ -213,6 +236,19 @@ FReply SPWRMenuWidget::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& I
 
 FText SPWRMenuWidget::GetLiveStatusText() const
 {
+	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
+	{
+		if (GI->IsHostingListenServer())
+		{
+			return FText::FromString(FString::Printf(TEXT("HOST LIVE  •  %d / 16 CREW  •  %s:7777"),
+				GI->GetConnectedPlayerCount(), *GI->GetLocalLanIP()));
+		}
+		if (GI->IsConnectedClient())
+		{
+			return FText::FromString(FString::Printf(TEXT("MULTIPLAYER  •  %d / 16 CREW ONLINE"),
+				GI->GetConnectedPlayerCount()));
+		}
+	}
 	if (APWRWeather* W = FindMenuWeatherActor(OwnerHUD.Get()))
 	{
 		const int32 TotalMin = FMath::FloorToInt(FMath::Fmod(W->TimeOfDay + 24.f, 24.f) * 60.f);
@@ -221,6 +257,27 @@ FText SPWRMenuWidget::GetLiveStatusText() const
 		return FText::FromString(FString::Printf(TEXT("ONLINE  •  2,254 MWe  •  %02d:%02d %s"), (TotalMin / 60) % 24, TotalMin % 60, WStr));
 	}
 	return FText::FromString(TEXT("ONLINE  •  2,254 MWe  •  UNIT 2 & 3"));
+}
+
+FText SPWRMenuWidget::GetMultiplayerHintText() const
+{
+	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
+	{
+		if (GI->IsHostingListenServer())
+		{
+			return FText::FromString(FString::Printf(TEXT("HOST %d/16"), GI->GetConnectedPlayerCount()));
+		}
+		if (GI->IsConnectedClient())
+		{
+			return FText::FromString(FString::Printf(TEXT("LIVE %d/16"), GI->GetConnectedPlayerCount()));
+		}
+		const int32 LanCount = GI->GetDiscoveredLanSessions().Num();
+		if (LanCount > 0)
+		{
+			return FText::FromString(FString::Printf(TEXT("%d LAN"), LanCount));
+		}
+	}
+	return FText::FromString(TEXT("HOST / LAN"));
 }
 
 FText SPWRMenuWidget::GetShortClockText() const
@@ -566,7 +623,11 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildLeftRail()
 						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 20.f))
 						[
 							SNew(STextBlock)
-							.Text(FText::FromString(bIsMainMenu ? TEXT("UNITS 2 & 3  —  NUCLEAR GENERATING STATION") : TEXT("SIMULATION SUSPENDED")))
+							.Text(FText::FromString(bIsMainMenu
+								? TEXT("UNITS 2 & 3  —  NUCLEAR GENERATING STATION")
+								: ((FindMenuGameInstance(OwnerHUD.Get()) && FindMenuGameInstance(OwnerHUD.Get())->IsInMultiplayer())
+									? TEXT("LIVE MULTIPLAYER SHIFT  (WORLD ACTIVE)")
+									: TEXT("SIMULATION SUSPENDED"))))
 							.Font(PWRUI::Font(9, false))
 							.ColorAndOpacity(PWRUI::TextMuted)
 						]
@@ -612,6 +673,10 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildLeftRail()
 						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
 						[
 							MakeNavRow(1, TEXT("ASSIGNMENT & ROLES"), FText::FromString(RoleDesc.ShortCode))
+						]
+						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
+						[
+							MakeNavRow(6, TEXT("MULTIPLAYER"), TAttribute<FText>(this, &SPWRMenuWidget::GetMultiplayerHintText))
 						]
 						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
 						[
@@ -697,6 +762,11 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildDrawerShell()
 		Title = TEXT("CONTROLS & FIELD GUIDE");
 		Sub   = TEXT("On-foot plant operations, 3D survey tools, ladders & vehicles");
 		Body  = BuildControlsDrawer();
+		break;
+	case 6:
+		Title = TEXT("MULTIPLAYER SHIFT");
+		Sub   = TEXT("Zero-backend Listen Server — host up to 16 crew, auto-discover LAN shifts, or direct IP connect");
+		Body  = BuildMultiplayerDrawer();
 		break;
 	default:
 		break;
@@ -1377,6 +1447,7 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildControlsDrawer()
 	AddKeyRow(Box, TEXT("1 - 6"),     TEXT("Equip 3D Tools (Badge, Wrench, Radio, Ludlum Geiger, MCR Key, Case)"));
 	AddKeyRow(Box, TEXT("T"),         TEXT("Toggle Tactical LED Flashlight"));
 	AddKeyRow(Box, TEXT("Q / F"),     TEXT("Antagonize NPC / Shove"));
+	AddKeyRow(Box, TEXT("ENTER"),     TEXT("Station Radio Chat (Transmit to Multiplayer Crew)"));
 
 	AddSection(Box, TEXT("VEHICLES & ELECTRIC UTILITY CARTS"));
 	AddKeyRow(Box, TEXT("W / S"),     TEXT("Throttle / Brake & Reverse"));
@@ -1387,6 +1458,487 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildControlsDrawer()
 	AddKeyRow(Box, TEXT("E"),         TEXT("Step Out of Vehicle"));
 
 	return SNew(SScrollBox) + SScrollBox::Slot().Padding(FMargin(0.f, 0.f, 6.f, 0.f))[ Box ];
+}
+
+// =========================================================================
+// Drawer 6: Zero-Backend Multiplayer (Host Listen Server, LAN & Direct IP)
+// =========================================================================
+
+TSharedRef<SWidget> SPWRMenuWidget::BuildMultiplayerDrawer()
+{
+	UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get());
+	const bool bHosting = GI && GI->IsHostingListenServer();
+	const bool bClient  = GI && GI->IsConnectedClient();
+	const bool bOnline  = bHosting || bClient;
+	const FString Callsign = (GI && !GI->PlayerCallsign.IsEmpty()) ? GI->PlayerCallsign : TEXT("Operator");
+	const FString SessionTitle = (GI && !GI->HostSessionTitle.IsEmpty()) ? GI->HostSessionTitle : TEXT("San Onofre Shift");
+	const FString JoinAddr = (GI && !GI->LastJoinAddress.IsEmpty()) ? GI->LastJoinAddress : TEXT("127.0.0.1:7777");
+	const FString LanIP = GI ? GI->GetLocalLanIP() : TEXT("127.0.0.1");
+
+	auto MakeSectionHeader = [](const TCHAR* Text) -> TSharedRef<SWidget>
+	{
+		return SNew(STextBlock)
+			.Text(FText::FromString(Text))
+			.Font(PWRUI::Font(9, true))
+			.ColorAndOpacity(PWRUI::Gold);
+	};
+
+	TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
+
+	// 1) Operator Callsign Card
+	Box->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 12.f))
+	[
+		SNew(SBorder)
+		.BorderImage(PWRUI::Rounded8Outlined())
+		.BorderBackgroundColor(PWRUI::Surface)
+		.Padding(FMargin(16.f, 12.f))
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
+			[
+				MakeSectionHeader(TEXT("OPERATOR CALLSIGN  (VISIBLE ABOVE YOUR CHARACTER & IN RADIO CHAT)"))
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SAssignNew(CallsignBox, SEditableTextBox)
+				.Text(FText::FromString(Callsign))
+				.HintText(FText::FromString(TEXT("Enter your operator name...")))
+				.Font(PWRUI::Font(11, true))
+				.OnTextCommitted_Lambda([this](const FText& NewText, ETextCommit::Type)
+				{
+					const FString Clean = NewText.ToString().TrimStartAndEnd().Left(24);
+					if (Clean.IsEmpty()) return;
+					if (UPWRGameInstance* Inst = FindMenuGameInstance(OwnerHUD.Get()))
+					{
+						Inst->PlayerCallsign = Clean;
+					}
+					if (APWRCharacter* Ch = FindMenuPlayerChar(OwnerHUD.Get()))
+					{
+						Ch->SetPlayerCallsign(Clean);
+					}
+				})
+			]
+		]
+	];
+
+	// 2) Active Session / Host Listen Server Card
+	if (bOnline)
+	{
+		TSharedPtr<SButton> LeaveBtn;
+		SAssignNew(LeaveBtn, SButton)
+			.ButtonStyle(&PWRUI::NoBorderBtn())
+			.ContentPadding(FMargin(0.f))
+			.OnClicked(this, &SPWRMenuWidget::OnLeaveMultiplayerClicked);
+		TWeakPtr<SButton> WLeave = LeaveBtn;
+
+		LeaveBtn->SetContent(
+			SNew(SBorder)
+			.BorderImage(PWRUI::Rounded8Outlined())
+			.BorderBackgroundColor_Lambda([WLeave]() {
+				return PWRUI::IsBtnHovered(WLeave) ? FLinearColor(0.38f, 0.06f, 0.05f, 0.96f) : FLinearColor(0.20f, 0.04f, 0.04f, 0.88f);
+			})
+			.Padding(FMargin(16.f, 11.f))
+			.HAlign(HAlign_Center)
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(bHosting ? TEXT("END HOST SHIFT & RETURN TO SOLO") : TEXT("DISCONNECT & RETURN TO SOLO")))
+				.Font(PWRUI::Font(10, true))
+				.ColorAndOpacity(FLinearColor(1.f, 0.80f, 0.76f, 1.f))
+			]
+		);
+
+		TSharedRef<SVerticalBox> OnlineCard = SNew(SVerticalBox);
+		OnlineCard->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+			[
+				SNew(SBox).WidthOverride(8.f).HeightOverride(8.f)
+				[
+					SNew(SBorder).BorderImage(PWRUI::Dot()).BorderBackgroundColor(bHosting ? PWRUI::Emerald : PWRUI::Cyan)
+				]
+			]
+			+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(bHosting ? TEXT("HOSTING LIVE LISTEN SERVER  (UDP 7777)") : TEXT("CONNECTED TO MULTIPLAYER SHIFT")))
+				.Font(PWRUI::Font(11, true))
+				.ColorAndOpacity(bHosting ? PWRUI::Emerald : PWRUI::Cyan)
+			]
+		];
+
+		if (bHosting)
+		{
+			TSharedPtr<SButton> CopyBtn;
+			SAssignNew(CopyBtn, SButton)
+				.ButtonStyle(&PWRUI::NoBorderBtn())
+				.ContentPadding(FMargin(0.f))
+				.OnClicked(this, &SPWRMenuWidget::OnCopyLanAddressClicked);
+			TWeakPtr<SButton> WCopy = CopyBtn;
+
+			CopyBtn->SetContent(
+				SNew(SBorder)
+				.BorderImage(PWRUI::Rounded4())
+				.BorderBackgroundColor_Lambda([WCopy]() {
+					return PWRUI::IsBtnHovered(WCopy) ? PWRUI::PrimaryHover : PWRUI::PrimaryBg;
+				})
+				.Padding(FMargin(12.f, 6.f))
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(bCopiedAddressFlash ? TEXT("COPIED!") : TEXT("COPY IP")))
+					.Font(PWRUI::Font(8, true))
+					.ColorAndOpacity(PWRUI::TextPrimary)
+				]
+			);
+
+			OnlineCard->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 10.f))
+			[
+				SNew(SBorder)
+				.BorderImage(PWRUI::Rounded4())
+				.BorderBackgroundColor(FLinearColor(0.01f, 0.03f, 0.05f, 0.92f))
+				.Padding(FMargin(12.f, 8.f))
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(FString::Printf(TEXT("LAN / Direct IP:   %s:7777"), *LanIP)))
+						.Font(PWRUI::Font(10, true))
+						.ColorAndOpacity(PWRUI::TextPrimary)
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[
+						CopyBtn.ToSharedRef()
+					]
+				]
+			];
+		}
+
+		OnlineCard->AddSlot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 6.f))
+		[
+			MakeSectionHeader(TEXT("ACTIVE CREW ROSTER"))
+		];
+		OnlineCard->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 12.f))
+		[
+			SAssignNew(CrewRosterBox, SVerticalBox)
+		];
+		OnlineCard->AddSlot().AutoHeight()
+		[
+			LeaveBtn.ToSharedRef()
+		];
+
+		Box->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 14.f))
+		[
+			SNew(SBorder)
+			.BorderImage(PWRUI::Rounded8Selected())
+			.BorderBackgroundColor(PWRUI::SurfaceSelected)
+			.Padding(FMargin(16.f, 14.f))
+			[
+				OnlineCard
+			]
+		];
+	}
+	else
+	{
+		TSharedPtr<SButton> HostBtn;
+		SAssignNew(HostBtn, SButton)
+			.ButtonStyle(&PWRUI::NoBorderBtn())
+			.ContentPadding(FMargin(0.f))
+			.OnClicked(this, &SPWRMenuWidget::OnHostShiftClicked);
+		TWeakPtr<SButton> WHost = HostBtn;
+
+		HostBtn->SetContent(
+			SNew(SBorder)
+			.BorderImage(PWRUI::Rounded8Selected())
+			.BorderBackgroundColor_Lambda([WHost]() {
+				return PWRUI::IsBtnHovered(WHost) ? PWRUI::PrimaryHover : PWRUI::PrimaryBg;
+			})
+			.Padding(FMargin(18.f, 13.f))
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(TEXT("HOST MULTIPLAYER SHIFT")))
+						.Font(PWRUI::Font(12, true))
+						.ColorAndOpacity(PWRUI::TextPrimary)
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(FString::Printf(TEXT("Listen Server on %s:7777  •  Auto-broadcasts on LAN  •  Up to 16 Crew"), *LanIP)))
+						.Font(PWRUI::Font(8, false))
+						.ColorAndOpacity(PWRUI::TextSecondary)
+					]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(TEXT("HOST  >")))
+					.Font(PWRUI::Font(10, true))
+					.ColorAndOpacity(PWRUI::Cyan)
+				]
+			]
+		);
+
+		Box->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 14.f))
+		[
+			SNew(SBorder)
+			.BorderImage(PWRUI::Rounded8Outlined())
+			.BorderBackgroundColor(PWRUI::Surface)
+			.Padding(FMargin(16.f, 14.f))
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
+				[
+					MakeSectionHeader(TEXT("HOST A ZERO-BACKEND SHIFT"))
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 10.f))
+				[
+					SAssignNew(SessionTitleBox, SEditableTextBox)
+					.Text(FText::FromString(SessionTitle))
+					.HintText(FText::FromString(TEXT("Shift / server name...")))
+					.Font(PWRUI::Font(10, false))
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					HostBtn.ToSharedRef()
+				]
+			]
+		];
+	}
+
+	// 3) Auto-Discovered LAN Shifts
+	Box->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 14.f))
+	[
+		SNew(SBorder)
+		.BorderImage(PWRUI::Rounded8Outlined())
+		.BorderBackgroundColor(PWRUI::Surface)
+		.Padding(FMargin(16.f, 14.f))
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
+			[
+				MakeSectionHeader(TEXT("LOCAL NETWORK (LAN) SHIFTS  —  AUTO-DISCOVERED"))
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SAssignNew(LanSessionsBox, SVerticalBox)
+			]
+		]
+	];
+
+	// 4) Direct IP Connect (LAN, Tailscale, ZeroTier, Port-Forward)
+	TSharedPtr<SButton> ConnectBtn;
+	SAssignNew(ConnectBtn, SButton)
+		.ButtonStyle(&PWRUI::NoBorderBtn())
+		.ContentPadding(FMargin(0.f))
+		.OnClicked(this, &SPWRMenuWidget::OnDirectJoinClicked);
+	TWeakPtr<SButton> WConn = ConnectBtn;
+
+	ConnectBtn->SetContent(
+		SNew(SBorder)
+		.BorderImage(PWRUI::Rounded8Selected())
+		.BorderBackgroundColor_Lambda([WConn]() {
+			return PWRUI::IsBtnHovered(WConn) ? PWRUI::PrimaryHover : PWRUI::PrimaryBg;
+		})
+		.Padding(FMargin(18.f, 9.f))
+		[
+			SNew(STextBlock)
+			.Text(FText::FromString(TEXT("CONNECT")))
+			.Font(PWRUI::Font(10, true))
+			.ColorAndOpacity(PWRUI::TextPrimary)
+		]
+	);
+
+	Box->AddSlot().AutoHeight()
+	[
+		SNew(SBorder)
+		.BorderImage(PWRUI::Rounded8Outlined())
+		.BorderBackgroundColor(PWRUI::Surface)
+		.Padding(FMargin(16.f, 14.f))
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
+			[
+				MakeSectionHeader(TEXT("DIRECT IP CONNECT  (LAN  •  TAILSCALE  •  ZEROTIER  •  PORT 7777)"))
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(TEXT("Enter your friend's LAN, Tailscale, or public IP address (default port 7777).")))
+				.Font(PWRUI::Font(8, false))
+				.ColorAndOpacity(PWRUI::TextMuted)
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 10.f, 0.f))
+				[
+					SAssignNew(DirectJoinBox, SEditableTextBox)
+					.Text(FText::FromString(JoinAddr))
+					.HintText(FText::FromString(TEXT("192.168.1.42:7777")))
+					.Font(PWRUI::Font(10, true))
+					.OnTextCommitted_Lambda([this](const FText&, ETextCommit::Type CommitType)
+					{
+						if (CommitType == ETextCommit::OnEnter) OnDirectJoinClicked();
+					})
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					ConnectBtn.ToSharedRef()
+				]
+			]
+		]
+	];
+
+	RefreshMultiplayerLists();
+	return SNew(SScrollBox) + SScrollBox::Slot().Padding(FMargin(0.f, 0.f, 6.f, 0.f))[ Box ];
+}
+
+void SPWRMenuWidget::RefreshMultiplayerLists()
+{
+	UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get());
+
+	if (CrewRosterBox.IsValid())
+	{
+		CrewRosterBox->ClearChildren();
+		if (APWRHUD* HUD = OwnerHUD.Get())
+		{
+			if (UWorld* W = HUD->GetWorld())
+			{
+				int32 Count = 0;
+				for (TActorIterator<APWRCharacter> It(W); It; ++It)
+				{
+					const FPWRRoleDescriptor& RD = PWRGetRoleDescriptor(It->GetPlayerRole());
+					const bool bMe = It->IsLocallyControlled();
+					CrewRosterBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 4.f))
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+						[
+							SNew(SBorder)
+							.BorderImage(PWRUI::Rounded4())
+							.BorderBackgroundColor(FLinearColor(0.08f, 0.24f, 0.34f, 0.92f))
+							.Padding(FMargin(6.f, 2.f))
+							[
+								SNew(STextBlock)
+								.Text(FText::FromString(RD.ShortCode))
+								.Font(PWRUI::Font(8, true))
+								.ColorAndOpacity(PWRUI::Cyan)
+							]
+						]
+						+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(bMe ? FString::Printf(TEXT("%s  (You)"), *It->GetPlayerCallsign()) : It->GetPlayerCallsign()))
+							.Font(PWRUI::Font(9, bMe))
+							.ColorAndOpacity(bMe ? PWRUI::TextPrimary : PWRUI::TextSecondary)
+						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(RD.Title))
+							.Font(PWRUI::Font(8, false))
+							.ColorAndOpacity(PWRUI::TextMuted)
+						]
+					];
+					++Count;
+				}
+				if (Count == 0)
+				{
+					CrewRosterBox->AddSlot().AutoHeight()
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(TEXT("Loading crew manifest...")))
+						.Font(PWRUI::Font(9, false))
+						.ColorAndOpacity(PWRUI::TextMuted)
+					];
+				}
+			}
+		}
+	}
+
+	if (LanSessionsBox.IsValid())
+	{
+		LanSessionsBox->ClearChildren();
+		const TArray<FPWRLanSessionInfo> Sessions = GI ? GI->GetDiscoveredLanSessions() : TArray<FPWRLanSessionInfo>();
+		if (Sessions.Num() == 0)
+		{
+			LanSessionsBox->AddSlot().AutoHeight()
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(TEXT("Scanning Wi-Fi / LAN (UDP 7788) for active San Onofre shifts...")))
+				.Font(PWRUI::Font(9, false))
+				.ColorAndOpacity(PWRUI::TextMuted)
+			];
+		}
+		else
+		{
+			for (const FPWRLanSessionInfo& S : Sessions)
+			{
+				const FString Addr = FString::Printf(TEXT("%s:%d"), *S.Address, S.Port);
+				TSharedPtr<SButton> JoinBtn;
+				SAssignNew(JoinBtn, SButton)
+					.ButtonStyle(&PWRUI::NoBorderBtn())
+					.ContentPadding(FMargin(0.f))
+					.OnClicked_Lambda([this, Addr]() { return OnJoinLanSessionClicked(Addr); });
+				TWeakPtr<SButton> WJoin = JoinBtn;
+
+				JoinBtn->SetContent(
+					SNew(SBorder)
+					.BorderImage(PWRUI::Rounded4())
+					.BorderBackgroundColor_Lambda([WJoin]() {
+						return PWRUI::IsBtnHovered(WJoin) ? PWRUI::PrimaryHover : PWRUI::PrimaryBg;
+					})
+					.Padding(FMargin(14.f, 7.f))
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(TEXT("JOIN")))
+						.Font(PWRUI::Font(9, true))
+						.ColorAndOpacity(PWRUI::TextPrimary)
+					]
+				);
+
+				LanSessionsBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
+				[
+					SNew(SBorder)
+					.BorderImage(PWRUI::Rounded4())
+					.BorderBackgroundColor(FLinearColor(0.012f, 0.028f, 0.046f, 0.92f))
+					.Padding(FMargin(12.f, 9.f))
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+						[
+							SNew(SVerticalBox)
+							+ SVerticalBox::Slot().AutoHeight()
+							[
+								SNew(STextBlock)
+								.Text(FText::FromString(S.SessionName))
+								.Font(PWRUI::Font(10, true))
+								.ColorAndOpacity(PWRUI::TextPrimary)
+							]
+							+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
+							[
+								SNew(STextBlock)
+								.Text(FText::FromString(FString::Printf(TEXT("Host: %s   •   %d / %d Crew   •   %s"),
+									*S.HostName, S.PlayerCount, S.MaxPlayers, *Addr)))
+								.Font(PWRUI::Font(8, false))
+								.ColorAndOpacity(PWRUI::TextSecondary)
+							]
+						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+						[
+							JoinBtn.ToSharedRef()
+						]
+					]
+				];
+			}
+		}
+	}
 }
 
 // =========================================================================
@@ -1532,6 +2084,83 @@ FReply SPWRMenuWidget::OnQuitClicked()
 	return FReply::Handled();
 }
 
+FReply SPWRMenuWidget::OnHostShiftClicked()
+{
+	PlayClick(true);
+	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
+	{
+		if (CallsignBox.IsValid())
+		{
+			const FString Name = CallsignBox->GetText().ToString().TrimStartAndEnd();
+			if (!Name.IsEmpty()) GI->PlayerCallsign = Name;
+		}
+		GI->PreferredRoleIdx = static_cast<int32>(SelectedRole);
+		const FString Title = SessionTitleBox.IsValid()
+			? SessionTitleBox->GetText().ToString().TrimStartAndEnd()
+			: GI->HostSessionTitle;
+		GI->HostShift(Title);
+	}
+	return FReply::Handled();
+}
+
+FReply SPWRMenuWidget::OnDirectJoinClicked()
+{
+	PlayClick(true);
+	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
+	{
+		if (CallsignBox.IsValid())
+		{
+			const FString Name = CallsignBox->GetText().ToString().TrimStartAndEnd();
+			if (!Name.IsEmpty()) GI->PlayerCallsign = Name;
+		}
+		GI->PreferredRoleIdx = static_cast<int32>(SelectedRole);
+		const FString Addr = DirectJoinBox.IsValid()
+			? DirectJoinBox->GetText().ToString().TrimStartAndEnd()
+			: GI->LastJoinAddress;
+		GI->JoinShift(Addr);
+	}
+	return FReply::Handled();
+}
+
+FReply SPWRMenuWidget::OnJoinLanSessionClicked(FString Address)
+{
+	PlayClick(true);
+	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
+	{
+		if (CallsignBox.IsValid())
+		{
+			const FString Name = CallsignBox->GetText().ToString().TrimStartAndEnd();
+			if (!Name.IsEmpty()) GI->PlayerCallsign = Name;
+		}
+		GI->PreferredRoleIdx = static_cast<int32>(SelectedRole);
+		GI->JoinShift(Address);
+	}
+	return FReply::Handled();
+}
+
+FReply SPWRMenuWidget::OnLeaveMultiplayerClicked()
+{
+	PlayClick(false);
+	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
+	{
+		GI->LeaveMultiplayerToSolo();
+	}
+	return FReply::Handled();
+}
+
+FReply SPWRMenuWidget::OnCopyLanAddressClicked()
+{
+	PlayClick(false);
+	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
+	{
+		const FString Addr = FString::Printf(TEXT("%s:7777"), *GI->GetLocalLanIP());
+		FPlatformApplicationMisc::ClipboardCopy(*Addr);
+		bCopiedAddressFlash = true;
+		RebuildAll();
+	}
+	return FReply::Handled();
+}
+
 FReply SPWRMenuWidget::OnTravelClicked(FString PlaceCode)
 {
 	PlayClick(true);
@@ -1555,9 +2184,14 @@ FReply SPWRMenuWidget::OnTravelClicked(FString PlaceCode)
 
 void SPWRMenuWidget::OnTimeSliderChanged(float Norm01)
 {
-	if (APWRWeather* W = FindMenuWeatherActor(OwnerHUD.Get()))
+	const float Hours = FMath::Clamp(Norm01, 0.f, 0.999f) * 24.f;
+	if (APWRCharacter* C = FindMenuPlayerChar(OwnerHUD.Get()))
 	{
-		W->TimeOfDay = FMath::Clamp(Norm01, 0.f, 0.999f) * 24.f;
+		C->PWRTime(Hours);
+	}
+	else if (APWRWeather* W = FindMenuWeatherActor(OwnerHUD.Get()))
+	{
+		W->TimeOfDay = Hours;
 	}
 }
 
@@ -1585,7 +2219,11 @@ void SPWRMenuWidget::OnResScaleSliderChanged(float Norm01)
 FReply SPWRMenuWidget::OnTimeClicked(float Hours)
 {
 	PlayClick(false);
-	if (APWRWeather* W = FindMenuWeatherActor(OwnerHUD.Get()))
+	if (APWRCharacter* C = FindMenuPlayerChar(OwnerHUD.Get()))
+	{
+		C->PWRTime(Hours);
+	}
+	else if (APWRWeather* W = FindMenuWeatherActor(OwnerHUD.Get()))
 	{
 		W->TimeOfDay = Hours;
 	}
@@ -1596,7 +2234,11 @@ FReply SPWRMenuWidget::OnTimeSpeedClicked(float Speed)
 {
 	PlayClick(false);
 	ActiveTimeSpeed = Speed;
-	if (APWRWeather* W = FindMenuWeatherActor(OwnerHUD.Get()))
+	if (APWRCharacter* C = FindMenuPlayerChar(OwnerHUD.Get()))
+	{
+		C->PWRTimeSpeed(Speed);
+	}
+	else if (APWRWeather* W = FindMenuWeatherActor(OwnerHUD.Get()))
 	{
 		W->TimeSpeed = Speed;
 	}
@@ -1608,7 +2250,11 @@ FReply SPWRMenuWidget::OnWeatherClicked(FString Preset)
 {
 	PlayClick(false);
 	ActiveWeatherPreset = Preset;
-	if (APWRWeather* W = FindMenuWeatherActor(OwnerHUD.Get()))
+	if (APWRCharacter* C = FindMenuPlayerChar(OwnerHUD.Get()))
+	{
+		C->PWRWeatherNow(Preset);
+	}
+	else if (APWRWeather* W = FindMenuWeatherActor(OwnerHUD.Get()))
 	{
 		W->SetPreset(Preset);
 		W->SnapWeather();

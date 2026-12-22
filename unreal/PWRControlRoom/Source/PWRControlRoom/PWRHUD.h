@@ -7,6 +7,7 @@
 
 class SPWRMenuWidget;
 class SWidget;
+class SEditableTextBox;
 class ACameraActor;
 
 /**
@@ -38,6 +39,11 @@ public:
 	bool IsMenuOpen() const { return bMenuVisible; }
 	bool IsMainMenuOpen() const { return bMenuVisible && bShowingMainMenu; }
 
+	// In-game Station Radio / Multiplayer Chat bar ([Enter] to transmit)
+	void OpenChatInput();
+	void CloseChatInput();
+	bool IsChatInputOpen() const { return bChatOpen; }
+
 	// Live Main Menu cinematic camera tour controls
 	void NextMenuCamera();
 	void PrevMenuCamera();
@@ -60,12 +66,15 @@ private:
 
 	TSharedPtr<SPWRMenuWidget> MenuWidget;
 	TSharedPtr<SWidget> MenuViewportContainer;
+	TSharedPtr<SWidget> ChatViewportContainer;
+	TSharedPtr<SEditableTextBox> ChatInputBox;
 
 	UPROPERTY(Transient)
 	TObjectPtr<ACameraActor> MenuCamera;
 
 	bool bMenuVisible = false;
 	bool bShowingMainMenu = false;
+	bool bChatOpen = false;
 	bool bHideHUD = false;
 	int32 MenuCameraIndex = 0;
 	float MenuCameraShotTime = 0.f;

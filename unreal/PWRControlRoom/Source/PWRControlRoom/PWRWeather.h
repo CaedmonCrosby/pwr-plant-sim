@@ -24,18 +24,19 @@ public:
 	APWRWeather();
 	virtual void BeginPlay() override;
 	virtual void Tick(float Dt) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	/** Hours 0..24 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float TimeOfDay = 10.5f;
+	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float TimeOfDay = 10.5f;
 	/** Game minutes per real second (0 = frozen) */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float TimeSpeed = 0.5f;
+	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float TimeSpeed = 0.5f;
 	/** Compass heading of the sun's path (degrees) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float SunYawOffset = 0.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather", meta = (ClampMin = "0", ClampMax = "1")) float Overcast = 0.15f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather", meta = (ClampMin = "0", ClampMax = "1")) float Rain = 0.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather", meta = (ClampMin = "0", ClampMax = "1")) float Fog = 0.f;
+	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather", meta = (ClampMin = "0", ClampMax = "1")) float Overcast = 0.15f;
+	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather", meta = (ClampMin = "0", ClampMax = "1")) float Rain = 0.f;
+	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather", meta = (ClampMin = "0", ClampMax = "1")) float Fog = 0.f;
 	/** Wind speed in m/s (tilts the rain) */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float Wind = 3.f;
+	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float Wind = 3.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float SunIntensityNoon = 10.f;
 	/** Day of year (1..365) for the sun path; 120 = end of April */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float DayOfYear = 120.f;
@@ -44,7 +45,7 @@ public:
 	/** Compass bearing (deg) of the plant +x axis (toward the Pacific): 212.6 at SONGS */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float SeaBearing = 212.6f;
 	/** Coastal marine layer (low stratus, haze) 0..1 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather", meta = (ClampMin = "0", ClampMax = "1")) float MarineLayer = 0.f;
+	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather", meta = (ClampMin = "0", ClampMax = "1")) float MarineLayer = 0.f;
 
 	/** Auto-exposure EV100 limits. Day sits near EV 3, twilight/night near EV -0.35 so sodium yard lights & domes glow realistically without clipping pavement white. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Weather") float ExpMinDay = -0.8f;

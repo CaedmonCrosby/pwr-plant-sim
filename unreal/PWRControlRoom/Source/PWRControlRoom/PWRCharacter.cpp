@@ -7,17 +7,22 @@
 #include "PWRSecurityPortal.h"
 #include "PWRLadder.h"
 #include "PWRHUD.h"
+#include "PWRMultiplayer.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SpotLightComponent.h"
+#include "Components/TextRenderComponent.h"
+#include "Net/UnrealNetwork.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/Engine.h"
 #include "Engine/SkeletalMesh.h"
@@ -246,6 +251,8 @@ static uint32 SlotToItemBit(int32 Slot1To6)
 APWRCharacter::APWRCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	bReplicates = true;
+	SetReplicateMovement(true);
 	GetCapsuleComponent()->InitCapsuleSize(38.f, 92.f);
 	bUseControllerRotationPitch = bUseControllerRotationYaw = bUseControllerRotationRoll = false;
 
@@ -322,6 +329,175 @@ APWRCharacter::APWRCharacter()
 	FPHandPropL->SetOnlyOwnerSee(true);
 	FPHandPropR->SetVisibility(false);
 	FPHandPropL->SetVisibility(false);
+
+	// Floating multiplayer nameplate visible to OTHER crew members (never blocks your own view!)
+	OverheadNameTag = CreateDefaultSubobject<UTextRenderComponent>(TEXT("OverheadNameTag"));
+	OverheadNameTag->SetupAttachment(RootComponent);
+	OverheadNameTag->SetRelativeLocation(FVector(0.f, 0.f, 124.f));
+	OverheadNameTag->SetHorizontalAlignment(EHTA_Center);
+	OverheadNameTag->SetVerticalAlignment(EVRTA_TextCenter);
+	OverheadNameTag->SetWorldSize(11.f);
+	OverheadNameTag->SetTextRenderColor(FColor(145, 228, 255));
+	OverheadNameTag->SetCastShadow(false);
+	OverheadNameTag->SetOwnerNoSee(true);
+	OverheadNameTag->SetVisibility(false);
+}
+
+void APWRCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(APWRCharacter, CurrentRole);
+	DOREPLIFETIME(APWRCharacter, EquippedItemMask);
+	DOREPLIFETIME(APWRCharacter, ActiveItemSlot);
+	DOREPLIFETIME(APWRCharacter, bFlashlightOn);
+	DOREPLIFETIME(APWRCharacter, PlayerHealth);
+	DOREPLIFETIME(APWRCharacter, PlayerCallsign);
+	DOREPLIFETIME(APWRCharacter, bOnLadder);
+}
+
+void APWRCharacter::UpdateOverheadNameTag()
+{
+	if (!OverheadNameTag) return;
+	const FPWRRoleDescriptor& Desc = PWRGetRoleDescriptor(CurrentRole);
+	const FString SafeName = PlayerCallsign.IsEmpty() ? TEXT("Operator") : PlayerCallsign;
+	OverheadNameTag->SetText(FText::FromString(FString::Printf(TEXT("[%s] %s"), Desc.ShortCode, *SafeName)));
+}
+
+void APWRCharacter::OnRep_PlayerRole()
+{
+	ApplyPlayerLook();
+	UpdateHandPropVisual();
+	UpdateOverheadNameTag();
+}
+
+void APWRCharacter::OnRep_EquippedState()
+{
+	UpdateHandPropVisual();
+}
+
+void APWRCharacter::OnRep_Flashlight()
+{
+	if (Flashlight)
+	{
+		Flashlight->SetVisibility(bFlashlightOn);
+	}
+	UpdateHandPropVisual();
+}
+
+void APWRCharacter::OnRep_PlayerCallsign()
+{
+	UpdateOverheadNameTag();
+}
+
+void APWRCharacter::SetPlayerCallsign(const FString& NewCallsign)
+{
+	FString Clean = NewCallsign.TrimStartAndEnd().Left(24);
+	if (Clean.IsEmpty()) Clean = TEXT("Operator");
+	PlayerCallsign = Clean;
+	UpdateOverheadNameTag();
+	if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(GetGameInstance()))
+	{
+		GI->PlayerCallsign = Clean;
+	}
+	if (!HasAuthority())
+	{
+		ServerSetPlayerCallsign(Clean);
+	}
+}
+
+void APWRCharacter::ServerSetPlayerRole_Implementation(EPWRPlayerRole NewRole, bool bTeleportToSpawn)
+{
+	ApplyPlayerRole(NewRole, bTeleportToSpawn);
+}
+
+void APWRCharacter::ServerSetPlayerCallsign_Implementation(const FString& NewCallsign)
+{
+	FString Clean = NewCallsign.TrimStartAndEnd().Left(24);
+	if (Clean.IsEmpty()) Clean = TEXT("Operator");
+	PlayerCallsign = Clean;
+	if (APlayerState* PS = GetPlayerState())
+	{
+		PS->SetPlayerName(Clean);
+	}
+	UpdateOverheadNameTag();
+}
+
+void APWRCharacter::ServerSelectOrToggleSlot_Implementation(int32 Slot1To6)
+{
+	SelectOrToggleSlot(Slot1To6);
+}
+
+void APWRCharacter::ServerToggleItem_Implementation(uint32 ItemBit)
+{
+	ToggleItem(ItemBit);
+}
+
+void APWRCharacter::ServerSetFlashlight_Implementation(bool bEnable)
+{
+	SetFlashlight(bEnable, false);
+}
+
+void APWRCharacter::ServerTeleportToPlace_Implementation(const FString& Place)
+{
+	PWRGo(Place);
+}
+
+void APWRCharacter::ServerRequestEnterVehicle_Implementation(APWRVehicle* Vehicle, bool bHijack)
+{
+	if (!Vehicle || Vehicle->IsOccupied() || Vehicle->bWrecked) return;
+	if (FVector::Dist(Vehicle->GetActorLocation(), GetActorLocation()) > 900.f) return;
+	if (bHijack && Vehicle->IsMoving()) Vehicle->Hijack(this);
+	else Vehicle->Enter(this);
+}
+
+void APWRCharacter::ServerInteractNPC_Implementation(APWRNPC* NPC, int32 ActionType, FVector Impulse)
+{
+	if (!NPC || FVector::Dist(NPC->GetActorLocation(), GetActorLocation()) > 600.f) return;
+	if (ActionType == 0)
+	{
+		NPC->TalkToPlayer(this);
+	}
+	else if (ActionType == 1)
+	{
+		NPC->AntagonizeByPlayer(this);
+	}
+	else if (ActionType == 2)
+	{
+		NPC->ReceiveMeleeHit(this, Impulse, Impulse.Size() > 420.f ? 45.f : 30.f);
+	}
+}
+
+void APWRCharacter::ServerSendChat_Implementation(const FString& Message)
+{
+	const FString Clean = Message.TrimStartAndEnd().Left(160);
+	if (Clean.IsEmpty() || !GetWorld()) return;
+	if (APWRGameState* GS = GetWorld()->GetGameState<APWRGameState>())
+	{
+		const FPWRRoleDescriptor& Desc = PWRGetRoleDescriptor(CurrentRole);
+		const FString Sender = PlayerCallsign.IsEmpty() ? TEXT("Operator") : PlayerCallsign;
+		GS->MulticastChatMessage(Sender, Desc.ShortCode, Clean, false);
+	}
+}
+
+void APWRCharacter::ServerSetTimeOfDay_Implementation(float Hours)
+{
+	PWRTime(Hours);
+}
+
+void APWRCharacter::ServerSetTimeSpeed_Implementation(float MinutesPerSecond)
+{
+	PWRTimeSpeed(MinutesPerSecond);
+}
+
+void APWRCharacter::ServerSetWeatherPreset_Implementation(const FString& Preset, bool bSnap)
+{
+	if (bSnap) PWRWeatherNow(Preset);
+	else PWRWeather(Preset);
+}
+
+void APWRCharacter::ServerSpawnCar_Implementation(const FString& Kind)
+{
+	PWRCar(Kind);
 }
 
 static UMaterialInterface* LoadCharMI(const TCHAR* Name)
@@ -472,12 +648,26 @@ void APWRCharacter::ApplyPlayerRole(EPWRPlayerRole NewRole, bool bTeleportToSpaw
 	PlayerHealth = 100.f;
 	ApplyPlayerLook();
 	UpdateHandPropVisual();
+	UpdateOverheadNameTag();
 
-	if (bTeleportToSpawn && Desc.SpawnPlace)
+	if (IsLocallyControlled())
+	{
+		if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(GetGameInstance()))
+		{
+			GI->PreferredRoleIdx = static_cast<int32>(NewRole);
+		}
+	}
+
+	if (!HasAuthority())
+	{
+		ServerSetPlayerRole(NewRole, bTeleportToSpawn);
+		if (bTeleportToSpawn) DismissMenusForTeleport();
+	}
+	else if (bTeleportToSpawn && Desc.SpawnPlace)
 	{
 		PWRGo(Desc.SpawnPlace);
 	}
-	if (GEngine)
+	if (IsLocallyControlled() && GEngine)
 	{
 		GEngine->AddOnScreenDebugMessage(-1, 4.5f, FColor(115, 225, 255),
 			FString::Printf(TEXT("Assigned Role: %s  |  Clearance: %s"), Desc.Title, Desc.Clearance));
@@ -497,13 +687,35 @@ void APWRCharacter::BeginPlay()
 	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
 	GetCharacterMovement()->JumpZVelocity = JumpVelocity;
 	PrevActorYaw = GetActorRotation().Yaw;
-	const FPWRRoleDescriptor& Desc = PWRGetRoleDescriptor(CurrentRole);
-	EquippedItemMask = Desc.DefaultItemMask;
-	ActiveItemSlot = Desc.DefaultActiveSlot;
-	PlayerHealth = 100.f;
+	if (HasAuthority())
+	{
+		const FPWRRoleDescriptor& Desc = PWRGetRoleDescriptor(CurrentRole);
+		if (EquippedItemMask == 0)
+		{
+			EquippedItemMask = Desc.DefaultItemMask;
+			ActiveItemSlot = Desc.DefaultActiveSlot;
+		}
+		PlayerHealth = 100.f;
+	}
 	ApplyPlayerLook();
 	UpdateHandPropVisual();
-	SetFirstPerson(false);
+	UpdateOverheadNameTag();
+	if (IsLocallyControlled())
+	{
+		SetFirstPerson(false);
+		if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(GetGameInstance()))
+		{
+			SetPlayerCallsign(GI->PlayerCallsign);
+			if (GI->PreferredRoleIdx < PWRGetAllPlayerRoles().Num())
+			{
+				const EPWRPlayerRole Pref = static_cast<EPWRPlayerRole>(GI->PreferredRoleIdx);
+				if (Pref != CurrentRole)
+				{
+					ApplyPlayerRole(Pref, false);
+				}
+			}
+		}
+	}
 	APWRSecurityPortal::EnsureSAFPortalsSpawned(GetWorld());
 }
 
@@ -553,6 +765,10 @@ void APWRCharacter::SelectOrToggleSlot(int32 Slot1To6)
 		}
 	}
 	UpdateHandPropVisual();
+	if (!HasAuthority())
+	{
+		ServerSelectOrToggleSlot(Slot1To6);
+	}
 }
 
 void APWRCharacter::ToggleItem(uint32 ItemBit)
@@ -766,11 +982,15 @@ void APWRCharacter::SetFlashlight(bool bEnable, bool bPlaySound)
 		Flashlight->SetVisibility(bFlashlightOn);
 	}
 	UpdateHandPropVisual();
+	if (!HasAuthority())
+	{
+		ServerSetFlashlight(bEnable);
+	}
 	if (bPlaySound)
 	{
 		PlayFlashlightClick();
 	}
-	if (GEngine)
+	if (IsLocallyControlled() && GEngine)
 	{
 		GEngine->AddOnScreenDebugMessage(-1, 2.0f, bFlashlightOn ? FColor(255, 245, 195) : FColor(165, 175, 190),
 			bFlashlightOn ? TEXT("Flashlight: ON [T]") : TEXT("Flashlight: OFF [T]"));
@@ -932,13 +1152,20 @@ void APWRCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 void APWRCharacter::PawnClientRestart()
 {
 	Super::PawnClientRestart();
-	BuildInput();
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{
-		if (UEnhancedInputLocalPlayerSubsystem* Sub = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
+		if (PC->IsLocalController())
 		{
-			Sub->ClearAllMappings();
-			Sub->AddMappingContext(IMC, 0);
+			BuildInput();
+			if (UEnhancedInputLocalPlayerSubsystem* Sub = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
+			{
+				Sub->ClearAllMappings();
+				Sub->AddMappingContext(IMC, 0);
+			}
+			if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(GetGameInstance()))
+			{
+				SetPlayerCallsign(GI->PlayerCallsign);
+			}
 		}
 	}
 }
@@ -1452,7 +1679,11 @@ void APWRCharacter::OnInteract()
 	}
 	if (BestCar)
 	{
-		if (BestCar->IsMoving()) BestCar->Hijack(this);
+		if (!HasAuthority())
+		{
+			ServerRequestEnterVehicle(BestCar, BestCar->IsMoving());
+		}
+		else if (BestCar->IsMoving()) BestCar->Hijack(this);
 		else BestCar->Enter(this);
 		return;
 	}
@@ -1471,6 +1702,10 @@ void APWRCharacter::OnInteract()
 	}
 	if (Best)
 	{
+		if (!HasAuthority())
+		{
+			ServerInteractNPC(Best, 0, FVector::ZeroVector);
+		}
 		const FString Line = Best->TalkToPlayer(this);
 		if (GEngine && !Line.IsEmpty())
 		{
@@ -1521,6 +1756,10 @@ void APWRCharacter::OnAntagonize()
 			TEXT("You: \"Move it before I move you.\""),
 		};
 		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor(160, 220, 255), Taunts[FMath::RandHelper(4)]);
+		if (!HasAuthority())
+		{
+			ServerInteractNPC(Best, 1, FVector::ZeroVector);
+		}
 		const FString Reply = Best->AntagonizeByPlayer(this);
 		if (GEngine && !Reply.IsEmpty())
 		{
@@ -1564,7 +1803,14 @@ void APWRCharacter::OnMelee()
 	{
 		const bool bSprintHit = bSprintHeld && GetVelocity().Size2D() > 380.f;
 		const FVector Imp = Fwd * (bSprintHit ? 480.f : 310.f) + FVector(0, 0, bSprintHit ? 190.f : 115.f);
-		HitNPC->ReceiveMeleeHit(this, Imp, bSprintHit ? 45.f : 30.f);
+		if (!HasAuthority())
+		{
+			ServerInteractNPC(HitNPC, 2, Imp);
+		}
+		else
+		{
+			HitNPC->ReceiveMeleeHit(this, Imp, bSprintHit ? 45.f : 30.f);
+		}
 		PlayPunchThud(this, HitNPC->GetActorLocation());
 	}
 }
@@ -1734,17 +1980,54 @@ void APWRCharacter::Tick(float Dt)
 	MeleeCooldown  = FMath::Max(0.f, MeleeCooldown - Dt);
 	LadderCooldown = FMath::Max(0.f, LadderCooldown - Dt);
 	if (HealthRegenDelay > 0.f) HealthRegenDelay -= Dt;
-	else if (PlayerHealth < 100.f) PlayerHealth = FMath::Min(100.f, PlayerHealth + 6.f * Dt);
+	else if (HasAuthority() && PlayerHealth < 100.f) PlayerHealth = FMath::Min(100.f, PlayerHealth + 6.f * Dt);
 
-	// Keys 1-6: select / equip / stow realistic 3D tools
-	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	const bool bLocal = IsLocallyControlled();
+
+	// Billboard floating multiplayer nameplate toward local player's camera for remote crew members!
+	if (OverheadNameTag)
 	{
-		if (PC->WasInputKeyJustPressed(EKeys::One))   SelectOrToggleSlot(1);
-		if (PC->WasInputKeyJustPressed(EKeys::Two))   SelectOrToggleSlot(2);
-		if (PC->WasInputKeyJustPressed(EKeys::Three)) SelectOrToggleSlot(3);
-		if (PC->WasInputKeyJustPressed(EKeys::Four))  SelectOrToggleSlot(4);
-		if (PC->WasInputKeyJustPressed(EKeys::Five))  SelectOrToggleSlot(5);
-		if (PC->WasInputKeyJustPressed(EKeys::Six))   SelectOrToggleSlot(6);
+		if (bLocal)
+		{
+			OverheadNameTag->SetVisibility(false);
+		}
+		else if (APlayerCameraManager* CM = UGameplayStatics::GetPlayerCameraManager(this, 0))
+		{
+			const FVector CamLoc = CM->GetCameraLocation();
+			const FVector TagLoc = OverheadNameTag->GetComponentLocation();
+			const float CamDist = FVector::Dist(CamLoc, GetActorLocation());
+			const bool bShow = (CamDist < 3800.f) && !IsHidden();
+			OverheadNameTag->SetVisibility(bShow);
+			if (bShow)
+			{
+				FVector ToCam = CamLoc - TagLoc;
+				ToCam.Z = 0.f;
+				if (!ToCam.IsNearlyZero()) OverheadNameTag->SetWorldRotation(ToCam.Rotation());
+			}
+		}
+	}
+
+	// Keys 1-6 (equip tools) + Enter (open Station Radio chat) — strictly for local player!
+	if (bLocal)
+	{
+		if (APlayerController* PC = Cast<APlayerController>(GetController()))
+		{
+			APWRHUD* HUD = Cast<APWRHUD>(PC->GetHUD());
+			const bool bTypingOrMenu = HUD && (HUD->IsMenuOpen() || HUD->IsChatInputOpen());
+			if (!bTypingOrMenu)
+			{
+				if (PC->WasInputKeyJustPressed(EKeys::One))   SelectOrToggleSlot(1);
+				if (PC->WasInputKeyJustPressed(EKeys::Two))   SelectOrToggleSlot(2);
+				if (PC->WasInputKeyJustPressed(EKeys::Three)) SelectOrToggleSlot(3);
+				if (PC->WasInputKeyJustPressed(EKeys::Four))  SelectOrToggleSlot(4);
+				if (PC->WasInputKeyJustPressed(EKeys::Five))  SelectOrToggleSlot(5);
+				if (PC->WasInputKeyJustPressed(EKeys::Six))   SelectOrToggleSlot(6);
+				if (HUD && PC->WasInputKeyJustPressed(EKeys::Enter))
+				{
+					HUD->OpenChatInput();
+				}
+			}
+		}
 	}
 
 	if (bRagdoll)
@@ -1759,38 +2042,44 @@ void APWRCharacter::Tick(float Dt)
 	}
 	if (bOnLadder)
 	{
-		TickLadderClimb(Dt);
+		if (bLocal || HasAuthority()) TickLadderClimb(Dt);
 		return;
 	}
 	if (bMantling)
 	{
-		TickMantle(Dt);
+		if (bLocal || HasAuthority()) TickMantle(Dt);
 		return;
 	}
 
-	UCharacterMovementComponent* Mv = GetCharacterMovement();
-	const bool bMovingIn = !GetLastMovementInputVector().IsNearlyZero();
-	const bool bWantSprint = bSprintHeld && bMovingIn && !bIsCrouched && !bFlying;
-	float Goal = bIsCrouched ? CrouchSpeed : (bWantSprint ? SprintSpeed : WalkSpeed);
-	if (bFlying)
+	if (bLocal)
 	{
-		Goal = bSprintHeld ? 9000.f : 3500.f;
-		Mv->MaxFlySpeed = Goal;
-	}
-	Mv->MaxWalkSpeed = FMath::FInterpTo(Mv->MaxWalkSpeed, Goal, Dt, 6.f);
+		UCharacterMovementComponent* Mv = GetCharacterMovement();
+		const bool bMovingIn = !GetLastMovementInputVector().IsNearlyZero();
+		const bool bWantSprint = bSprintHeld && bMovingIn && !bIsCrouched && !bFlying;
+		float Goal = bIsCrouched ? CrouchSpeed : (bWantSprint ? SprintSpeed : WalkSpeed);
+		if (bFlying)
+		{
+			Goal = bSprintHeld ? 9000.f : 3500.f;
+			Mv->MaxFlySpeed = Goal;
+		}
+		Mv->MaxWalkSpeed = FMath::FInterpTo(Mv->MaxWalkSpeed, Goal, Dt, 6.f);
 
-	TargetFov = bWantSprint && Mv->Velocity.Size2D() > WalkSpeed + 50.f ? 98.f : 90.f;
-	Cam->SetFieldOfView(FMath::FInterpTo(Cam->FieldOfView, TargetFov, Dt, 5.f));
+		TargetFov = bWantSprint && Mv->Velocity.Size2D() > WalkSpeed + 50.f ? 98.f : 90.f;
+		Cam->SetFieldOfView(FMath::FInterpTo(Cam->FieldOfView, TargetFov, Dt, 5.f));
 
-	if (!bFlying && Mv->IsFalling() && bJumpHeld && MantleCooldown <= 0.f)
-	{
-		TryMantle();
+		if (!bFlying && Mv->IsFalling() && bJumpHeld && MantleCooldown <= 0.f)
+		{
+			TryMantle();
+		}
 	}
 
 	TickProceduralBodyMotion(Dt);
-	TickFirstPersonViewModel(Dt);
-	TickIndustrialAmbience(Dt);
-	TickGeigerCounter(Dt);
+	if (bLocal)
+	{
+		TickFirstPersonViewModel(Dt);
+		TickIndustrialAmbience(Dt);
+		TickGeigerCounter(Dt);
+	}
 }
 
 bool APWRCharacter::IsGeigerActive() const
@@ -2101,6 +2390,11 @@ void APWRCharacter::PWRLook(float Yaw, float Pitch)
 void APWRCharacter::PWRGo(const FString& Place)
 {
 	DismissMenusForTeleport();
+	if (!HasAuthority())
+	{
+		ServerTeleportToPlace(Place);
+		return;
+	}
 	if (bOnLadder) ExitLadder(false);
 	struct FP { const TCHAR* N; float X, Y, Z, Yaw; };
 	static const FP Places[] = {
@@ -2157,6 +2451,11 @@ static APWRWeather* FindWeather(UWorld* W)
 
 void APWRCharacter::PWRTime(float Hours)
 {
+	if (!HasAuthority())
+	{
+		ServerSetTimeOfDay(Hours);
+		return;
+	}
 	if (APWRWeather* W = FindWeather(GetWorld()))
 	{
 		W->TimeOfDay = FMath::Fmod(FMath::Max(0.f, Hours), 24.f);
@@ -2166,16 +2465,31 @@ void APWRCharacter::PWRTime(float Hours)
 
 void APWRCharacter::PWRTimeSpeed(float MinutesPerSecond)
 {
+	if (!HasAuthority())
+	{
+		ServerSetTimeSpeed(MinutesPerSecond);
+		return;
+	}
 	if (APWRWeather* W = FindWeather(GetWorld())) W->TimeSpeed = MinutesPerSecond;
 }
 
 void APWRCharacter::PWRWeather(const FString& Preset)
 {
+	if (!HasAuthority())
+	{
+		ServerSetWeatherPreset(Preset, false);
+		return;
+	}
 	if (APWRWeather* W = FindWeather(GetWorld())) W->SetPreset(Preset);
 }
 
 void APWRCharacter::PWRWeatherNow(const FString& Preset)
 {
+	if (!HasAuthority())
+	{
+		ServerSetWeatherPreset(Preset, true);
+		return;
+	}
 	if (APWRWeather* W = FindWeather(GetWorld()))
 	{
 		W->SetPreset(Preset);
@@ -2202,6 +2516,11 @@ void APWRCharacter::PWRFly()
 
 void APWRCharacter::PWRCar(const FString& Kind)
 {
+	if (!HasAuthority())
+	{
+		ServerSpawnCar(Kind);
+		return;
+	}
 	const FString K = Kind.IsEmpty() ? TEXT("sedan") : Kind.ToLower();
 	static const TCHAR* Colors[] = {TEXT("car_red"), TEXT("car_blue"), TEXT("car_silver"), TEXT("car_black"), TEXT("car_white"), TEXT("car_green")};
 	const FVector Loc = GetActorLocation() + GetActorForwardVector() * 480.f + FVector(0, 0, 20.f);
@@ -2347,4 +2666,35 @@ void APWRCharacter::PWRPos()
 	{
 		GEngine->AddOnScreenDebugMessage(-1, 8.f, FColor::Cyan, FString::Printf(TEXT("Blender m: x=%.1f y=%.1f z=%.1f"), L.X / 100.f, -L.Y / 100.f, L.Z / 100.f));
 	}
+}
+
+void APWRCharacter::PWRHost(const FString& SessionName)
+{
+	if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(GetGameInstance()))
+	{
+		GI->HostShift(SessionName);
+	}
+}
+
+void APWRCharacter::PWRJoin(const FString& Address)
+{
+	if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(GetGameInstance()))
+	{
+		GI->JoinShift(Address);
+	}
+}
+
+void APWRCharacter::PWRLeave()
+{
+	if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(GetGameInstance()))
+	{
+		GI->LeaveMultiplayerToSolo();
+	}
+}
+
+void APWRCharacter::PWRChat(const FString& Message)
+{
+	const FString Clean = Message.TrimStartAndEnd();
+	if (Clean.IsEmpty()) return;
+	ServerSendChat(Clean);
 }

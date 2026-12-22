@@ -1,0 +1,113 @@
+// Copyright Caedmon Crosby. PWR plant simulator.
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Engine/GameInstance.h"
+#include "GameFramework/GameStateBase.h"
+#include "Containers/Ticker.h"
+#include "PWRMultiplayer.generated.h"
+
+class FSocket;
+
+/** One auto-discovered LAN multiplayer shift broadcast over UDP port 7788 (zero backend required). */
+USTRUCT(BlueprintType)
+struct FPWRLanSessionInfo
+{
+	GENERATED_BODY()
+	UPROPERTY(BlueprintReadOnly) FString SessionName;
+	UPROPERTY(BlueprintReadOnly) FString HostName;
+	UPROPERTY(BlueprintReadOnly) FString Address;
+	UPROPERTY(BlueprintReadOnly) int32 Port = 7777;
+	UPROPERTY(BlueprintReadOnly) int32 PlayerCount = 1;
+	UPROPERTY(BlueprintReadOnly) int32 MaxPlayers = 16;
+	UPROPERTY(BlueprintReadOnly) FString TimeWeather;
+	double LastSeenTime = 0.0;
+};
+
+/** One station radio / text chat line shown on HUD. */
+struct FPWRChatEntry
+{
+	FString Sender;
+	FString RoleCode;
+	FString Message;
+	double ReceivedTime = 0.0;
+	bool bSystem = false;
+};
+
+/**
+ * Replicated GameState for multiplayer sessions:
+ * - Syncs session title & max player slots
+ * - Broadcasts station text chat messages & join/leave notices to all connected players
+ */
+UCLASS()
+class PWRCONTROLROOM_API APWRGameState : public AGameStateBase
+{
+	GENERATED_BODY()
+
+public:
+	APWRGameState();
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|MP") FString SessionName = TEXT("San Onofre Shift");
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|MP") int32 MaxPlayers = 16;
+
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastChatMessage(const FString& Sender, const FString& RoleCode, const FString& Message, bool bSystem);
+
+	const TArray<FPWRChatEntry>& GetChatHistory() const { return ChatHistory; }
+	void AddLocalSystemNotice(const FString& Text);
+
+private:
+	TArray<FPWRChatEntry> ChatHistory;
+};
+
+/**
+ * Zero-Backend Listen-Server Multiplayer Manager (persists across map travels):
+ * - Host Shift: opens /Game/PWRSite/PWRSite?listen on UDP 7777 + broadcasts LAN discovery beacon on UDP 7788
+ * - LAN Discovery: passively listens on UDP 7788 so friends on the same Wi-Fi/LAN join in 1 click
+ * - Direct Join: connects to any IP:Port (LAN, Tailscale/ZeroTier, or port-forwarded UDP 7777)
+ * - Persists Player Callsign & Preferred Role across Solo <-> Host <-> Client map transitions
+ */
+UCLASS()
+class PWRCONTROLROOM_API UPWRGameInstance : public UGameInstance
+{
+	GENERATED_BODY()
+
+public:
+	virtual void Init() override;
+	virtual void Shutdown() override;
+
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") FString PlayerCallsign = TEXT("Operator");
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") FString HostSessionTitle = TEXT("San Onofre Shift");
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") FString LastJoinAddress = TEXT("127.0.0.1:7777");
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") uint8 PreferredRoleIdx = 4; // FieldOperator
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") bool bSkipTitleMenuNextLoad = false;
+
+	UFUNCTION(BlueprintCallable, Category = "PWR|MP") void HostShift(const FString& SessionTitle = TEXT(""), int32 Port = 7777);
+	UFUNCTION(BlueprintCallable, Category = "PWR|MP") void JoinShift(const FString& AddressOrIpPort);
+	UFUNCTION(BlueprintCallable, Category = "PWR|MP") void LeaveMultiplayerToSolo();
+
+	UFUNCTION(BlueprintPure, Category = "PWR|MP") FString GetLocalLanIP() const;
+	UFUNCTION(BlueprintPure, Category = "PWR|MP") bool IsHostingListenServer() const;
+	UFUNCTION(BlueprintPure, Category = "PWR|MP") bool IsConnectedClient() const;
+	UFUNCTION(BlueprintPure, Category = "PWR|MP") bool IsInMultiplayer() const;
+	UFUNCTION(BlueprintPure, Category = "PWR|MP") int32 GetConnectedPlayerCount() const;
+	const TArray<FPWRLanSessionInfo>& GetDiscoveredLanSessions() const { return DiscoveredSessions; }
+
+	static constexpr int32 DefaultGamePort = 7777;
+	static constexpr int32 LanBeaconPort   = 7788;
+
+private:
+	void InitLanSockets();
+	void CloseLanSockets();
+	bool TickLanBeacon(float DeltaTime);
+	void BroadcastHostBeacon();
+	void PollIncomingBeacons();
+
+	FSocket* ListenSocket = nullptr;
+	FSocket* SendSocket   = nullptr;
+	FTSTicker::FDelegateHandle TickerHandle;
+	float BroadcastAccum = 0.f;
+	int32 ActiveHostPort = DefaultGamePort;
+	TArray<FPWRLanSessionInfo> DiscoveredSessions;
+};

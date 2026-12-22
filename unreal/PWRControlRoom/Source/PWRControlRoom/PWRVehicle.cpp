@@ -37,6 +37,7 @@
 #include "Engine/World.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/Engine.h"
+#include "Net/UnrealNetwork.h"
 
 static int32 GActiveDebrisCount = 0;
 
@@ -235,6 +236,10 @@ APWRVehicle* APWRVehicle::SpawnDrivableCar(UWorld* World, const FTransform& XF, 
 APWRVehicle::APWRVehicle()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	bReplicates = true;
+	SetReplicateMovement(true);
+	bAlwaysRelevant = true;
+	SetNetUpdateFrequency(45.f);
 
 	Body = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Body"));
 	RootComponent = Body;
@@ -475,6 +480,65 @@ void APWRVehicle::ApplyKindTuning()
 	}
 }
 
+void APWRVehicle::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(APWRVehicle, DriverPawn);
+	DOREPLIFETIME(APWRVehicle, CurrentGear);
+	DOREPLIFETIME(APWRVehicle, EngineRPM);
+	DOREPLIFETIME(APWRVehicle, EngineHealth);
+	DOREPLIFETIME(APWRVehicle, BodyHealth);
+	DOREPLIFETIME(APWRVehicle, bOnFire);
+	DOREPLIFETIME(APWRVehicle, bWrecked);
+	DOREPLIFETIME(APWRVehicle, bHeadlightsOn);
+	DOREPLIFETIME(APWRVehicle, bBraking);
+	DOREPLIFETIME(APWRVehicle, bHandbraking);
+	DOREPLIFETIME(APWRVehicle, ActionState);
+	DOREPLIFETIME(APWRVehicle, DoorTargetDeg);
+	DOREPLIFETIME(APWRVehicle, Velocity);
+	DOREPLIFETIME(APWRVehicle, CurrentSteerVisual);
+}
+
+void APWRVehicle::OnRep_Headlights()
+{
+	if (HeadlightL) HeadlightL->SetVisibility(bHeadlightsOn && !bWrecked && !bHeadlightBrokenL);
+	if (HeadlightR) HeadlightR->SetVisibility(bHeadlightsOn && !bWrecked && !bHeadlightBrokenR);
+}
+
+void APWRVehicle::ServerSetVehicleInput_Implementation(float InThrottle, float InSteer, float InHandbrake)
+{
+	ThrottleIn = FMath::Clamp(InThrottle, -1.f, 1.f);
+	SteerIn = FMath::Clamp(InSteer, -1.f, 1.f);
+	HandbrakeIn = FMath::Clamp(InHandbrake, 0.f, 1.f);
+}
+
+void APWRVehicle::ServerToggleHeadlights_Implementation()
+{
+	bHeadlightsOn = !bHeadlightsOn;
+	OnRep_Headlights();
+}
+
+void APWRVehicle::ServerHonkHorn_Implementation()
+{
+	MulticastPlayHorn();
+	APWRNPC::BroadcastWorldEvent(GetWorld(), GetActorLocation(), 1400.f, 3, this);
+}
+
+void APWRVehicle::MulticastPlayHorn_Implementation()
+{
+	PlayProceduralOneShot(1, 1.f);
+}
+
+void APWRVehicle::ServerFlipVehicle_Implementation()
+{
+	OnFlipPressed();
+}
+
+void APWRVehicle::ServerExitVehicle_Implementation()
+{
+	if (ActionState == EPWRCarAction::None) Exit();
+}
+
 void APWRVehicle::BeginPlay()
 {
 	Super::BeginPlay();
@@ -515,7 +579,10 @@ void APWRVehicle::BeginPlay()
 		bHasNPCDriver = true;
 		AISpeed = bIsElectricCart ? FMath::Clamp(AISpeed, 360.f, 540.f) : FMath::Max(AISpeed, 850.f);
 		if (bIsElectricCart) bWorkStopDuty = true;
-		EnsureNPCDriver();
+		if (HasAuthority())
+		{
+			EnsureNPCDriver();
+		}
 	}
 }
 
@@ -631,9 +698,12 @@ void APWRVehicle::SetupPlayerInputComponent(UInputComponent* Input)
 
 		if (APlayerController* PC = Cast<APlayerController>(GetController()))
 		{
-			if (UEnhancedInputLocalPlayerSubsystem* Sub = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
+			if (PC->IsLocalController())
 			{
-				Sub->AddMappingContext(VehicleIMC, 2);
+				if (UEnhancedInputLocalPlayerSubsystem* Sub = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
+				{
+					Sub->AddMappingContext(VehicleIMC, 2);
+				}
 			}
 		}
 		E->BindAction(Throttle, ETriggerEvent::Triggered, this, &APWRVehicle::OnThrottle);
@@ -662,17 +732,32 @@ void APWRVehicle::PawnClientRestart()
 	{
 		if (APlayerController* PC = Cast<APlayerController>(GetController()))
 		{
-			if (UEnhancedInputLocalPlayerSubsystem* Sub = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
+			if (PC->IsLocalController())
 			{
-				Sub->AddMappingContext(VehicleIMC, 2);
+				if (UEnhancedInputLocalPlayerSubsystem* Sub = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
+				{
+					Sub->AddMappingContext(VehicleIMC, 2);
+				}
 			}
 		}
 	}
 }
 
-void APWRVehicle::OnThrottle(const FInputActionValue& V) { ThrottleIn = V.Get<float>(); }
-void APWRVehicle::OnSteer(const FInputActionValue& V) { SteerIn = V.Get<float>(); }
-void APWRVehicle::OnBrake(const FInputActionValue& V) { HandbrakeIn = V.Get<float>(); }
+void APWRVehicle::OnThrottle(const FInputActionValue& V)
+{
+	ThrottleIn = V.Get<float>();
+	if (!HasAuthority()) ServerSetVehicleInput(ThrottleIn, SteerIn, HandbrakeIn);
+}
+void APWRVehicle::OnSteer(const FInputActionValue& V)
+{
+	SteerIn = V.Get<float>();
+	if (!HasAuthority()) ServerSetVehicleInput(ThrottleIn, SteerIn, HandbrakeIn);
+}
+void APWRVehicle::OnBrake(const FInputActionValue& V)
+{
+	HandbrakeIn = V.Get<float>();
+	if (!HasAuthority()) ServerSetVehicleInput(ThrottleIn, SteerIn, HandbrakeIn);
+}
 void APWRVehicle::OnLook(const FInputActionValue& V)
 {
 	const FVector2D D = V.Get<FVector2D>();
@@ -706,20 +791,34 @@ void APWRVehicle::OnPausePressed()
 
 void APWRVehicle::OnExitPressed()
 {
+	if (!HasAuthority())
+	{
+		ServerExitVehicle();
+		return;
+	}
 	if (ActionState == EPWRCarAction::None) Exit();
 }
 
 void APWRVehicle::OnHornPressed()
 {
-	PlayProceduralOneShot(1, 1.f);
+	if (!HasAuthority())
+	{
+		ServerHonkHorn();
+		return;
+	}
+	MulticastPlayHorn();
 	APWRNPC::BroadcastWorldEvent(GetWorld(), GetActorLocation(), 1400.f, 3, this);
 }
 
 void APWRVehicle::OnLightsPressed()
 {
+	if (!HasAuthority())
+	{
+		ServerToggleHeadlights();
+		return;
+	}
 	bHeadlightsOn = !bHeadlightsOn;
-	if (HeadlightL) HeadlightL->SetVisibility(bHeadlightsOn && !bWrecked && !bHeadlightBrokenL);
-	if (HeadlightR) HeadlightR->SetVisibility(bHeadlightsOn && !bWrecked && !bHeadlightBrokenR);
+	OnRep_Headlights();
 }
 
 void APWRVehicle::OnCamPressed()
@@ -769,6 +868,11 @@ void APWRVehicle::OnCamPressed()
 
 void APWRVehicle::OnFlipPressed()
 {
+	if (!HasAuthority())
+	{
+		ServerFlipVehicle();
+		return;
+	}
 	const FVector Up = GetActorUpVector();
 	if (Up.Z < 0.65f || Velocity.Size2D() < 150.f)
 	{
@@ -1221,7 +1325,7 @@ void APWRVehicle::ExitImmediate()
 	if (EngineAudio) EngineAudio->Stop();
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{
-		if (VehicleIMC)
+		if (PC->IsLocalController() && VehicleIMC)
 		{
 			if (UEnhancedInputLocalPlayerSubsystem* Sub = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
 			{
@@ -1363,6 +1467,42 @@ void APWRVehicle::Tick(float Dt)
 	ShiftCooldown = FMath::Max(0.f, ShiftCooldown - Dt);
 	AIHonkCooldown = FMath::Max(0.f, AIHonkCooldown - Dt);
 
+	// On multiplayer clients, movement & telemetry replicate from the Listen Server; drive smooth visuals, audio & local camera!
+	if (!HasAuthority())
+	{
+		TickDoor(Dt);
+		const float FwdSpeed = FVector::DotProduct(Velocity, GetActorForwardVector());
+		for (FPWRWheel& W : Wheels)
+		{
+			if (W.bDetached || !W.Mesh) continue;
+			W.Spin += (FwdSpeed / FMath::Max(10.f, W.Radius)) * (180.f / PI) * Dt;
+			const float SteerYaw = W.bSteerable ? (CurrentSteerVisual * MaxSteerDeg) : 0.f;
+			const float SideFlip = (W.LocalOffset.Y > 0.f) ? 180.f : 0.f;
+			W.Mesh->SetRelativeRotation(FRotator(SideFlip > 90.f ? W.Spin : -W.Spin, SteerYaw + SideFlip, 0.f));
+		}
+		if (SteerWheel)
+		{
+			const float TiltPitch = bIsElectricCart ? -40.f : -22.f;
+			const float WheelTurnDeg = CurrentSteerVisual * (bIsElectricCart ? 300.f : 420.f);
+			SteerWheel->SetRelativeRotation(FRotator(TiltPitch, 0.f, WheelTurnDeg));
+		}
+		if (DriverPawn && !bWrecked && EngineAudio && !EngineAudio->IsPlaying())
+		{
+			StartEngineAudio(false);
+		}
+		else if (!DriverPawn && EngineAudio && EngineAudio->IsPlaying())
+		{
+			EngineAudio->Stop();
+		}
+		TickGearboxAndAudio(Dt);
+		TickVFXAndFire(Dt);
+		if (DriverPawn && IsLocallyControlled())
+		{
+			TickCamera(Dt);
+		}
+		return;
+	}
+
 	// Decay per-victim pedestrian hit cooldowns
 	for (auto It = VictimCooldowns.CreateIterator(); It; ++It)
 	{
@@ -1383,15 +1523,27 @@ void APWRVehicle::Tick(float Dt)
 	else if (bTrafficPromoted && !DriverPawn && !bWrecked)
 	{
 		TickTrafficPromotedAI(Dt);
-		// Clean up far-away promoted highway cars once the player is > 260 m away
-		if (APawn* P = UGameplayStatics::GetPlayerPawn(this, 0))
+		// Clean up far-away promoted highway cars once all players are > 260 m away
+		bool bAnyPlayerClose = false;
+		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 		{
-			if (FVector::Dist2D(P->GetActorLocation(), GetActorLocation()) > 26000.f)
+			if (const APlayerController* PC = It->Get())
 			{
-				if (SeatedNPCDriver) SeatedNPCDriver->Destroy();
-				Destroy();
-				return;
+				if (const APawn* P = PC->GetPawn())
+				{
+					if (FVector::Dist2D(P->GetActorLocation(), GetActorLocation()) <= 26000.f)
+					{
+						bAnyPlayerClose = true;
+						break;
+					}
+				}
 			}
+		}
+		if (!bAnyPlayerClose)
+		{
+			if (SeatedNPCDriver) SeatedNPCDriver->Destroy();
+			Destroy();
+			return;
 		}
 	}
 
@@ -1407,7 +1559,7 @@ void APWRVehicle::Tick(float Dt)
 
 	TickGearboxAndAudio(Dt);
 	TickVFXAndFire(Dt);
-	if (DriverPawn)
+	if (DriverPawn && IsLocallyControlled())
 	{
 		TickCamera(Dt);
 	}

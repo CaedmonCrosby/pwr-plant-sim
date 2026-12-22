@@ -8,6 +8,8 @@
 class APWRHUD;
 class SBox;
 class SBorder;
+class SVerticalBox;
+class SEditableTextBox;
 
 /**
  * Full-Screen Studio-Grade Title Screen & Pause Menu (NOT a floating modal pop-up!):
@@ -31,6 +33,7 @@ public:
 	void Construct(const FArguments& InArgs);
 	virtual bool SupportsKeyboardFocus() const override { return true; }
 	virtual FReply OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent) override;
+	virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override;
 
 	void RefreshMode(bool bMainMenu);
 	void SetActiveDrawer(int32 DrawerId);
@@ -41,6 +44,7 @@ private:
 	TSharedRef<SWidget> BuildLeftRail();
 	TSharedRef<SWidget> BuildDrawerShell();
 	TSharedRef<SWidget> BuildRolesDrawer();
+	TSharedRef<SWidget> BuildMultiplayerDrawer();
 	TSharedRef<SWidget> BuildTravelDrawer();
 	TSharedRef<SWidget> BuildEnvironmentDrawer();
 	TSharedRef<SWidget> BuildGraphicsDrawer();
@@ -48,6 +52,7 @@ private:
 	TSharedRef<SWidget> BuildCameraPill();
 
 	void RebuildAll();
+	void RefreshMultiplayerLists();
 	void ToggleDrawer(int32 DrawerId);
 	void SelectRole(EPWRPlayerRole Role);
 
@@ -57,6 +62,11 @@ private:
 	FReply OnResumeClicked();
 	FReply OnReturnToMainMenuClicked();
 	FReply OnQuitClicked();
+	FReply OnHostShiftClicked();
+	FReply OnDirectJoinClicked();
+	FReply OnJoinLanSessionClicked(FString Address);
+	FReply OnLeaveMultiplayerClicked();
+	FReply OnCopyLanAddressClicked();
 	FReply OnTravelClicked(FString PlaceCode);
 	FReply OnTimeClicked(float Hours);
 	FReply OnTimeSpeedClicked(float Speed);
@@ -70,6 +80,7 @@ private:
 
 	// Live data getters
 	FText GetLiveStatusText() const;
+	FText GetMultiplayerHintText() const;
 	FText GetShortClockText() const;
 	FText GetLargeClockText() const;
 	FText GetCameraCaptionText() const;
@@ -83,9 +94,16 @@ private:
 
 	TWeakObjectPtr<APWRHUD> OwnerHUD;
 	TSharedPtr<SBox> RootHost;
+	TSharedPtr<SEditableTextBox> CallsignBox;
+	TSharedPtr<SEditableTextBox> SessionTitleBox;
+	TSharedPtr<SEditableTextBox> DirectJoinBox;
+	TSharedPtr<SVerticalBox> LanSessionsBox;
+	TSharedPtr<SVerticalBox> CrewRosterBox;
 
 	bool bIsMainMenu = true;
-	int32 ActiveDrawer = 0; // 0=Closed (pure Title Screen), 1=Roles, 2=Travel, 3=Time&Weather, 4=Graphics, 5=Controls
+	int32 ActiveDrawer = 0; // 0=Closed, 1=Roles, 2=Travel, 3=Time&Weather, 4=Graphics, 5=Controls, 6=Multiplayer
+	float MpRefreshAccum = 0.f;
+	bool bCopiedAddressFlash = false;
 	EPWRPlayerRole SelectedRole = EPWRPlayerRole::FieldOperator;
 	int32 ActiveGraphicsPreset = 2; // 0=Low, 1=Balanced, 2=High, 3=Ultra
 	float CurrentFovDeg = 90.f;
