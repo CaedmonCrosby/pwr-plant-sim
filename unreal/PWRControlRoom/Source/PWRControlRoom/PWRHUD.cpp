@@ -572,7 +572,7 @@ void APWRHUD::DrawHUD()
 				const int32 Players = GI->GetConnectedPlayerCount();
 				const bool bHosting = GI->IsHostingListenServer();
 				const FString MpLine = bHosting
-					? FString::Printf(TEXT("HOST LIVE  •  %d / 16 CREW  •  %s:7777"), Players, *GI->GetLocalLanIP())
+					? FString::Printf(TEXT("HOST LIVE  •  %d / 16 CREW  •  %s  (%s)"), Players, *GI->GetBestJoinAddress(), GI->IsUpnpPortForwarded() ? TEXT("ONLINE") : TEXT("LAN/FWD"))
 					: FString::Printf(TEXT("MULTIPLAYER  •  %d / 16 CREW ONLINE"), Players);
 				const float MY = BY + BH + 6.f;
 				DrawRect(FLinearColor(0.025f, 0.055f, 0.070f, 0.82f), BX, MY, BW, 24.f);

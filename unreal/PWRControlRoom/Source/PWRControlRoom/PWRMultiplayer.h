@@ -88,6 +88,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PWR|MP") void LeaveMultiplayerToSolo();
 
 	UFUNCTION(BlueprintPure, Category = "PWR|MP") FString GetLocalLanIP() const;
+	UFUNCTION(BlueprintPure, Category = "PWR|MP") FString GetPublicIP() const { return CachedPublicIP; }
+	UFUNCTION(BlueprintPure, Category = "PWR|MP") bool IsUpnpPortForwarded() const { return bUpnpMapped; }
+	UFUNCTION(BlueprintPure, Category = "PWR|MP") FString GetOnlineStatusText() const { return OnlineStatusText; }
+	UFUNCTION(BlueprintPure, Category = "PWR|MP") FString GetBestJoinAddress() const;
+	UFUNCTION(BlueprintCallable, Category = "PWR|MP") void RefreshOnlineReachability();
 	UFUNCTION(BlueprintPure, Category = "PWR|MP") bool IsHostingListenServer() const;
 	UFUNCTION(BlueprintPure, Category = "PWR|MP") bool IsConnectedClient() const;
 	UFUNCTION(BlueprintPure, Category = "PWR|MP") bool IsInMultiplayer() const;
@@ -104,10 +109,27 @@ private:
 	void BroadcastHostBeacon();
 	void PollIncomingBeacons();
 
+	// Automatic Online Reachability: Public IP discovery + UPnP IGD UDP port mapping
+	void QueryPublicIP();
+	void StartUpnpDiscovery();
+	void PollUpnpDiscovery();
+	void FetchUpnpDeviceXml(const FString& LocationUrl);
+	void SendUpnpPortMapping(bool bAdd);
+
 	FSocket* ListenSocket = nullptr;
 	FSocket* SendSocket   = nullptr;
+	FSocket* UpnpSocket   = nullptr;
 	FTSTicker::FDelegateHandle TickerHandle;
 	float BroadcastAccum = 0.f;
+	float UpnpSearchTimer = 0.f;
 	int32 ActiveHostPort = DefaultGamePort;
 	TArray<FPWRLanSessionInfo> DiscoveredSessions;
+
+	FString CachedPublicIP;
+	FString OnlineStatusText = TEXT("CHECKING ONLINE...");
+	FString UpnpControlUrl;
+	FString UpnpServiceType;
+	bool bUpnpSearching = false;
+	bool bUpnpMapped = false;
+	int32 UpnpMappedPort = 0;
 };

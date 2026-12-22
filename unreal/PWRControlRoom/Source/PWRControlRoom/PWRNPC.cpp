@@ -867,8 +867,13 @@ void APWRNPC::ReceiveMeleeHit(AActor* Attacker, const FVector& Impulse, float Da
 	}
 	else
 	{
-		// Stagger back + escalate immediately!
+		// Stagger back with real motion-captured hit-reaction animation + escalate immediately!
 		LaunchCharacter(Impulse * 0.65f + FVector(0, 0, 110.f), true, false);
+		PlayRoleAnim(
+			(Impulse.Size() > 300.f)
+				? TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Hvy_01.MM_HitReact_Front_Hvy_01")
+				: TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Med_01.MM_HitReact_Front_Med_01"),
+			false);
 		if (!bPlayerAttacker)
 		{
 			// Hit by an ordinary AI/traffic car: a startled stagger, no fight and no grudge against the player.
@@ -1577,7 +1582,12 @@ void APWRNPC::Tick(float Dt)
 			{
 				// Throw real melee punch animation at player!
 				AttackCooldown = 1.25f;
-				PlayRoleAnim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_01.MM_Attack_01"), false);
+				static const TCHAR* NpcPunches[3] = {
+					TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_01.MM_Attack_01"),
+					TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_02.MM_Attack_02"),
+					TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_03.MM_Attack_03")
+				};
+				PlayRoleAnim(NpcPunches[(LineSalt++) % 3], false);
 				LaunchCharacter(To.GetSafeNormal2D() * 180.f, false, false);
 				if (APWRCharacter* PC = Cast<APWRCharacter>(Target))
 				{

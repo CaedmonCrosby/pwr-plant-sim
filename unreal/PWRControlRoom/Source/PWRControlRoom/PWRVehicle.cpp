@@ -4,6 +4,7 @@
 #include "PWRNPC.h"
 #include "PWRTraffic.h"
 #include "PWRHUD.h"
+#include "PWRWeather.h"
 #include "ProceduralMeshComponent.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -260,7 +261,18 @@ APWRVehicle::APWRVehicle()
 	SteerWheel = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("SteerWheel"));
 	SteerWheel->SetupAttachment(Body);
 	SteerWheel->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	SteerWheel->SetCastShadow(false);
+	SteerWheel->SetCastShadow(true);
+
+	auto MakeNeedleComp = [this](const TCHAR* Name) -> UStaticMeshComponent*
+	{
+		UStaticMeshComponent* N = CreateDefaultSubobject<UStaticMeshComponent>(Name);
+		N->SetupAttachment(Body);
+		N->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		N->SetCastShadow(false);
+		return N;
+	};
+	RpmNeedle   = MakeNeedleComp(TEXT("RpmNeedle"));
+	SpeedNeedle = MakeNeedleComp(TEXT("SpeedNeedle"));
 
 	CrumpleMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("CrumpleMesh"));
 	CrumpleMesh->SetupAttachment(Body);
@@ -313,7 +325,7 @@ APWRVehicle::APWRVehicle()
 		L->SetRelativeLocation(FVector(-245.f, Y, 78.f));
 		L->SetIntensityUnits(ELightUnits::Candelas);
 		L->SetIntensity(0.f);
-		L->SetAttenuationRadius(520.f);
+		L->SetAttenuationRadius(210.f);
 		L->SetLightColor(FLinearColor(1.0f, 0.06f, 0.03f));
 		L->SetCastShadows(false);
 		return L;
@@ -329,6 +341,31 @@ APWRVehicle::APWRVehicle()
 	FireLight->SetAttenuationRadius(2200.f);
 	FireLight->SetLightColor(FLinearColor(1.0f, 0.40f, 0.06f));
 	FireLight->SetCastShadows(false);
+
+	// Physically plausible soft skylight-bounce & night ambient fill (active ONLY in local 1st-person cabin view!)
+	CabinFillLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("CabinFillLight"));
+	CabinFillLight->SetupAttachment(Body);
+	CabinFillLight->SetRelativeLocation(FVector(50.f, 0.f, 134.f));
+	CabinFillLight->SetIntensityUnits(ELightUnits::Candelas);
+	CabinFillLight->SetIntensity(0.f);
+	CabinFillLight->SetAttenuationRadius(240.f);
+	CabinFillLight->SetSourceRadius(36.f);
+	CabinFillLight->SetSoftSourceRadius(42.f);
+	CabinFillLight->SetLightColor(FLinearColor(0.92f, 0.96f, 1.0f));
+	CabinFillLight->SetCastShadows(false);
+	CabinFillLight->SetVisibility(false);
+
+	DashGlowLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("DashGlowLight"));
+	DashGlowLight->SetupAttachment(Body);
+	DashGlowLight->SetRelativeLocation(FVector(76.f, -20.f, 102.f));
+	DashGlowLight->SetIntensityUnits(ELightUnits::Candelas);
+	DashGlowLight->SetIntensity(0.f);
+	DashGlowLight->SetAttenuationRadius(135.f);
+	DashGlowLight->SetSourceRadius(16.f);
+	DashGlowLight->SetSoftSourceRadius(24.f);
+	DashGlowLight->SetLightColor(FLinearColor(0.55f, 0.84f, 1.0f));
+	DashGlowLight->SetCastShadows(false);
+	DashGlowLight->SetVisibility(false);
 
 	EngineAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("EngineAudio"));
 	EngineAudio->SetupAttachment(Body);
@@ -355,12 +392,12 @@ APWRVehicle::APWRVehicle()
 
 FVector APWRVehicle::GetDriverSeatLocalPos() const
 {
-	if (Kind == TEXT("cart") || bIsElectricCart) return FVector(8.f, -31.f, 102.f);
-	if (Kind == TEXT("pickup")) return FVector(86.f, -40.f, 134.f);
-	if (Kind == TEXT("van"))    return FVector(110.f, -41.f, 130.f);
-	if (Kind == TEXT("suv"))    return FVector(22.f, -39.f, 124.f);
-	if (Kind == TEXT("hatch"))  return FVector(12.f, -37.f, 108.f);
-	return FVector(24.f, -38.f, 106.f); // sedan
+	if (Kind == TEXT("cart") || bIsElectricCart) return FVector(8.f, -31.f, 88.f);
+	if (Kind == TEXT("pickup")) return FVector(84.f, -40.f, 104.f);
+	if (Kind == TEXT("van"))    return FVector(108.f, -41.f, 100.f);
+	if (Kind == TEXT("suv"))    return FVector(20.f, -39.f, 94.f);
+	if (Kind == TEXT("hatch"))  return FVector(10.f, -37.f, 78.f);
+	return FVector(22.f, -38.f, 78.f); // sedan
 }
 
 FVector APWRVehicle::GetDriverDoorStandLocalPos() const
@@ -380,8 +417,10 @@ void APWRVehicle::ApplyKindTuning()
 		WheelFrontX = 104.f; WheelRearX = -98.f; WheelTrackY = 58.f; WheelRadiusCm = 24.f;
 		HullHalfExtents = FVector(152.f, 68.f, 62.f);
 		DoorHingeLocal = FVector(52.f, -66.f, 0.f);
-		if (SteerWheelRelPos.Equals(FVector(62.f, -38.f, 102.f))) SteerWheelRelPos = FVector(44.f, -30.f, 104.f);
-		if (DriverEyeRelPos.Equals(FVector(22.f, -38.f, 128.f)))  DriverEyeRelPos  = FVector(-6.f, -30.f, 144.f);
+		SteerWheelRelPos  = FVector(44.f, -30.f, 104.f);
+		DriverEyeRelPos   = FVector(-12.f, -30.f, 145.f);
+		TachNeedleRelPos  = FVector::ZeroVector;
+		SpeedNeedleRelPos = FVector::ZeroVector;
 		NumCylinders = 0;
 	}
 	else if (Kind == TEXT("hatch"))
@@ -390,8 +429,10 @@ void APWRVehicle::ApplyKindTuning()
 		WheelFrontX = 121.f; WheelRearX = -139.f; WheelTrackY = 78.f; WheelRadiusCm = 32.f;
 		HullHalfExtents = FVector(211.f, 91.f, 56.f);
 		DoorHingeLocal = FVector(73.f, -87.8f, 0.f);
-		if (SteerWheelRelPos.Equals(FVector(62.f, -38.f, 102.f))) SteerWheelRelPos = FVector(48.f, -37.f, 100.f);
-		if (DriverEyeRelPos.Equals(FVector(22.f, -38.f, 128.f)))  DriverEyeRelPos  = FVector(10.f, -37.f, 126.f);
+		SteerWheelRelPos  = FVector(50.0f, -37.0f, 92.24f);
+		DriverEyeRelPos   = FVector(-11.0f, -37.0f, 123.2f);
+		TachNeedleRelPos  = FVector(72.20f, -46.54f, 98.54f);
+		SpeedNeedleRelPos = FVector(72.20f, -27.46f, 98.54f);
 		NumCylinders = 4;
 	}
 	else if (Kind == TEXT("suv"))
@@ -400,8 +441,10 @@ void APWRVehicle::ApplyKindTuning()
 		WheelFrontX = 141.f; WheelRearX = -147.f; WheelTrackY = 84.f; WheelRadiusCm = 38.f;
 		HullHalfExtents = FVector(245.f, 98.f, 68.f);
 		DoorHingeLocal = FVector(93.f, -94.6f, 0.f);
-		if (SteerWheelRelPos.Equals(FVector(62.f, -38.f, 102.f))) SteerWheelRelPos = FVector(60.f, -39.f, 114.f);
-		if (DriverEyeRelPos.Equals(FVector(22.f, -38.f, 128.f)))  DriverEyeRelPos  = FVector(20.f, -39.f, 140.f);
+		SteerWheelRelPos  = FVector(70.0f, -39.0f, 107.50f);
+		DriverEyeRelPos   = FVector(9.0f,  -39.0f, 140.5f);
+		TachNeedleRelPos  = FVector(92.20f, -48.54f, 113.80f);
+		SpeedNeedleRelPos = FVector(92.20f, -29.46f, 113.80f);
 		NumCylinders = 6;
 	}
 	else if (Kind == TEXT("pickup"))
@@ -410,8 +453,10 @@ void APWRVehicle::ApplyKindTuning()
 		WheelFrontX = 191.f; WheelRearX = -165.f; WheelTrackY = 87.f; WheelRadiusCm = 41.f;
 		HullHalfExtents = FVector(291.f, 102.f, 70.f);
 		DoorHingeLocal = FVector(147.f, -98.4f, 0.f);
-		if (SteerWheelRelPos.Equals(FVector(62.f, -38.f, 102.f))) SteerWheelRelPos = FVector(120.f, -40.f, 124.f);
-		if (DriverEyeRelPos.Equals(FVector(22.f, -38.f, 128.f)))  DriverEyeRelPos  = FVector(80.f, -40.f, 150.f);
+		SteerWheelRelPos  = FVector(124.0f, -40.0f, 110.50f);
+		DriverEyeRelPos   = FVector(63.0f,  -40.0f, 144.5f);
+		TachNeedleRelPos  = FVector(146.20f, -49.54f, 116.80f);
+		SpeedNeedleRelPos = FVector(146.20f, -30.46f, 116.80f);
 		NumCylinders = 8; // Deep V8 rumble!
 	}
 	else if (Kind == TEXT("van"))
@@ -420,8 +465,10 @@ void APWRVehicle::ApplyKindTuning()
 		WheelFrontX = 170.f; WheelRearX = -160.f; WheelTrackY = 86.f; WheelRadiusCm = 35.f;
 		HullHalfExtents = FVector(266.f, 101.f, 78.f);
 		DoorHingeLocal = FVector(182.f, -96.5f, 0.f);
-		if (SteerWheelRelPos.Equals(FVector(62.f, -38.f, 102.f))) SteerWheelRelPos = FVector(148.f, -41.f, 126.f);
-		if (DriverEyeRelPos.Equals(FVector(22.f, -38.f, 128.f)))  DriverEyeRelPos  = FVector(106.f, -41.f, 152.f);
+		SteerWheelRelPos  = FVector(159.0f, -41.0f, 98.50f);
+		DriverEyeRelPos   = FVector(98.0f,  -41.0f, 134.0f);
+		TachNeedleRelPos  = FVector(181.20f, -50.54f, 104.80f);
+		SpeedNeedleRelPos = FVector(181.20f, -31.46f, 104.80f);
 		NumCylinders = 6;
 	}
 	else // sedan (sporty modern sedan: 152+ mph!)
@@ -430,6 +477,10 @@ void APWRVehicle::ApplyKindTuning()
 		WheelFrontX = 145.f; WheelRearX = -143.f; WheelTrackY = 80.f; WheelRadiusCm = 34.f;
 		HullHalfExtents = FVector(241.f, 94.f, 58.f);
 		DoorHingeLocal = FVector(93.f, -90.7f, 0.f);
+		SteerWheelRelPos  = FVector(70.0f, -38.0f, 92.29f);
+		DriverEyeRelPos   = FVector(9.0f,  -38.0f, 123.3f);
+		TachNeedleRelPos  = FVector(92.20f, -47.54f, 98.59f);
+		SpeedNeedleRelPos = FVector(92.20f, -28.46f, 98.59f);
 		NumCylinders = 4;
 	}
 
@@ -464,9 +515,37 @@ void APWRVehicle::ApplyKindTuning()
 		{
 			SteerWheel->SetStaticMesh(SWMesh);
 			SteerWheel->SetRelativeLocation(SteerWheelRelPos);
-			SteerWheel->SetRelativeRotation(FRotator(-22.f, 0.f, 0.f));
+			SteerWheel->SetRelativeRotation(FRotator(bIsElectricCart ? -34.f : -18.f, 0.f, 0.f));
 			SteerWheel->SetVisibility(true);
 		}
+	}
+	if (RpmNeedle && SpeedNeedle)
+	{
+		if (bIsElectricCart)
+		{
+			RpmNeedle->SetVisibility(false);
+			SpeedNeedle->SetVisibility(false);
+		}
+		else if (UStaticMesh* NMesh = LoadCarMesh(TEXT("gauge_needle")))
+		{
+			RpmNeedle->SetStaticMesh(NMesh);
+			RpmNeedle->SetRelativeLocation(TachNeedleRelPos);
+			RpmNeedle->SetRelativeRotation(FRotator(0.f, 0.f, -130.f));
+			RpmNeedle->SetVisibility(true);
+
+			SpeedNeedle->SetStaticMesh(NMesh);
+			SpeedNeedle->SetRelativeLocation(SpeedNeedleRelPos);
+			SpeedNeedle->SetRelativeRotation(FRotator(0.f, 0.f, -130.f));
+			SpeedNeedle->SetVisibility(true);
+		}
+	}
+	if (CabinFillLight)
+	{
+		CabinFillLight->SetRelativeLocation(FVector(DriverEyeRelPos.X + 28.f, 0.f, DriverEyeRelPos.Z + 10.f));
+	}
+	if (DashGlowLight)
+	{
+		DashGlowLight->SetRelativeLocation(SteerWheelRelPos + FVector(10.f, 20.f, 8.f));
 	}
 	if (HeadlightL && HeadlightR)
 	{
@@ -765,9 +844,10 @@ void APWRVehicle::OnLook(const FInputActionValue& V)
 	{
 		if (CamMode == 2)
 		{
-			// Smooth 1st-person cabin free-look (check side mirrors, gauges & windows!)
-			CabinLookYaw   = FMath::Clamp(CabinLookYaw + D.X * 1.35f, -115.f, 115.f);
-			CabinLookPitch = FMath::Clamp(CabinLookPitch + D.Y * 1.05f, -26.f, 32.f);
+			// Smooth 1st-person cabin free-look (check side mirrors, gauges, shifter, headliner & door cards!)
+			bCabinPreviewHold = false;
+			CabinLookYaw   = FMath::Clamp(CabinLookYaw + D.X * 1.35f, -125.f, 125.f);
+			CabinLookPitch = FMath::Clamp(CabinLookPitch + D.Y * 1.05f, -34.f, 32.f);
 		}
 		else
 		{
@@ -861,9 +941,64 @@ void APWRVehicle::OnCamPressed()
 		Boom->SetRelativeLocation(DriverEyeRelPos);
 		Boom->SetRelativeRotation(FRotator::ZeroRotator);
 		CabinLookYaw = 0.f;
-		CabinLookPitch = -4.f;
+		CabinLookPitch = -7.f;
+		bCabinPreviewHold = false;
 		if (DriverPawn) DriverPawn->SetActorHiddenInGame(true);
 	}
+}
+
+void APWRVehicle::EnterCabinImmediate(APawn* Driver, float LookYawDeg, float LookPitchDeg, float PreviewRpm, float PreviewMph)
+{
+	if (!Driver || bWrecked) return;
+	DriverPawn = Driver;
+	bAIDrive = false;
+	bTrafficPromoted = false;
+	ActionState = EPWRCarAction::None;
+	DoorAngleDeg = 0.f;
+	DoorTargetDeg = 0.f;
+	if (DoorL) DoorL->SetRelativeRotation(FRotator::ZeroRotator);
+
+	if (AController* C = Driver->GetController())
+	{
+		C->Possess(this);
+	}
+	SeatDriverVisibly(Driver);
+	StartEngineAudio(false);
+
+	// Enter 1st-person cabin camera with requested look angle & optional needle sweep preview
+	CamMode = 2;
+	if (Boom)
+	{
+		Boom->bUsePawnControlRotation = false;
+		Boom->bEnableCameraLag = false;
+		Boom->bEnableCameraRotationLag = false;
+		Boom->bDoCollisionTest = false;
+		Boom->TargetArmLength = 0.f;
+		Boom->SocketOffset = FVector::ZeroVector;
+		Boom->SetRelativeLocation(DriverEyeRelPos);
+		Boom->SetRelativeRotation(FRotator::ZeroRotator);
+	}
+	CabinLookYaw = FMath::Clamp(LookYawDeg, -125.f, 125.f);
+	CabinLookPitch = FMath::Clamp(LookPitchDeg, -38.f, 34.f);
+	bCabinPreviewHold = true;
+	PreviewNeedleRpm = PreviewRpm;
+	PreviewNeedleMph = PreviewMph;
+	if (DriverPawn) DriverPawn->SetActorHiddenInGame(true);
+	if (Cam)
+	{
+		Cam->SetFieldOfView(78.f);
+		Cam->SetRelativeRotation(FRotator(CabinLookPitch, CabinLookYaw, 0.f));
+	}
+	// Automatically turn on headlights & interior night backlighting when dark!
+	if (APWRWeather* W = Cast<APWRWeather>(UGameplayStatics::GetActorOfClass(GetWorld(), APWRWeather::StaticClass())))
+	{
+		if (W->TimeOfDay < 6.5f || W->TimeOfDay > 18.2f)
+		{
+			bHeadlightsOn = true;
+			OnRep_Headlights();
+		}
+	}
+	TickCockpitVisuals(0.1f);
 }
 
 void APWRVehicle::OnFlipPressed()
@@ -1031,9 +1166,16 @@ void APWRVehicle::TickCarAction(float Dt)
 			}
 		};
 
-		// Stage 1 (0.00 - 0.40s): Natural walk-up to driver door handle with subtle stride bob
+		// Stage 1 (0.00 - 0.40s): Natural walk-up to driver door handle with real walking stride animation!
 		if (ActionTimer < 0.40f)
 		{
+			if (ActionTimer - Dt <= 0.f)
+			{
+				if (APWRCharacter* PC = Cast<APWRCharacter>(DriverPawn))
+				{
+					PC->PlayActionAnim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Walk/MF_Unarmed_Walk_Fwd.MF_Unarmed_Walk_Fwd"), 0.42f, 1.35f, true);
+				}
+			}
 			const float T = FMath::SmoothStep(0.f, 0.40f, ActionTimer);
 			const float Bob = FMath::Abs(FMath::Sin(ActionTimer * 14.f)) * 4.5f * (1.f - T);
 			FVector Rel = FMath::Lerp(ActionStartRelLoc, DoorStand, T);
@@ -1041,10 +1183,17 @@ void APWRVehicle::TickCarAction(float Dt)
 			DriverPawn->SetActorRelativeLocation(Rel);
 			DriverPawn->SetActorRelativeRotation(FRotator(0.f, 90.f, 0.f));
 		}
-		// Stage 2 (0.40 - 0.72s): If locked, reach/break driver window cleanly
+		// Stage 2 (0.40 - 0.72s): If locked, reach/break driver window cleanly with real strike animation!
 		else if (bLocked && ActionTimer < 0.72f)
 		{
 			const float T = (ActionTimer - 0.40f) / 0.32f;
+			if (ActionTimer - Dt < 0.40f)
+			{
+				if (APWRCharacter* PC = Cast<APWRCharacter>(DriverPawn))
+				{
+					PC->PlayActionAnim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_02.MM_Attack_02"), 0.38f, 1.45f, false);
+				}
+			}
 			const float Lunge = FMath::Sin(T * PI) * 20.f;
 			DriverPawn->SetActorRelativeLocation(DoorStand + FVector(0.f, Lunge, 2.f));
 			DriverPawn->SetActorRelativeRotation(FRotator(Lunge * 0.25f, 90.f, 0.f));
@@ -1085,6 +1234,13 @@ void APWRVehicle::TickCarAction(float Dt)
 			// Stage 3b (0.28 - 0.80s): Smooth human step-in — duck head under doorframe, pivot hips onto seat
 			else if (LocalT < 0.80f)
 			{
+				if (LocalT - Dt < 0.28f)
+				{
+					if (APWRCharacter* PC = Cast<APWRCharacter>(DriverPawn))
+					{
+						PC->PlayActionAnim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Jump/MM_Land.MM_Land"), 0.54f, 0.85f, false);
+					}
+				}
 				const float A = FMath::SmoothStep(0.28f, 0.80f, LocalT);
 				const float Arc = FMath::Sin(A * PI);
 				FVector MidSeat = FMath::Lerp(DoorStand, SeatPos, A);
@@ -1482,9 +1638,9 @@ void APWRVehicle::Tick(float Dt)
 		}
 		if (SteerWheel)
 		{
-			const float TiltPitch = bIsElectricCart ? -40.f : -22.f;
+			const float TiltPitch = bIsElectricCart ? -34.f : -18.f;
 			const float WheelTurnDeg = CurrentSteerVisual * (bIsElectricCart ? 300.f : 420.f);
-			SteerWheel->SetRelativeRotation(FRotator(TiltPitch, 0.f, WheelTurnDeg));
+			SteerWheel->SetRelativeRotation(FQuat(FRotator(TiltPitch, 0.f, 0.f)) * FQuat(FRotator(0.f, 0.f, WheelTurnDeg)));
 		}
 		if (DriverPawn && !bWrecked && EngineAudio && !EngineAudio->IsPlaying())
 		{
@@ -1496,6 +1652,7 @@ void APWRVehicle::Tick(float Dt)
 		}
 		TickGearboxAndAudio(Dt);
 		TickVFXAndFire(Dt);
+		TickCockpitVisuals(Dt);
 		if (DriverPawn && IsLocallyControlled())
 		{
 			TickCamera(Dt);
@@ -1559,6 +1716,7 @@ void APWRVehicle::Tick(float Dt)
 
 	TickGearboxAndAudio(Dt);
 	TickVFXAndFire(Dt);
+	TickCockpitVisuals(Dt);
 	if (DriverPawn && IsLocallyControlled())
 	{
 		TickCamera(Dt);
@@ -1616,9 +1774,16 @@ void APWRVehicle::SetCharacterSeatedVisuals(ACharacter* Ch, bool bSeated)
 	if (!Ch) return;
 	USkeletalMeshComponent* M = Ch->GetMesh();
 	if (!M) return;
-	// The mannequin is a standing rig (no sit pose). Squash it vertically while seated so the head
-	// stays inside the cabin roofline instead of poking out through the roof.
-	M->SetRelativeScale3D(bSeated ? FVector(1.f, 1.f, 0.64f) : FVector::OneVector);
+	if (bSeated)
+	{
+		M->SetRelativeScale3D(FVector(0.94f, 0.94f, 0.58f));
+		M->SetRelativeLocation(FVector(0.f, 0.f, -98.f));
+	}
+	else
+	{
+		M->SetRelativeScale3D(FVector::OneVector);
+		M->SetRelativeLocation(FVector(0.f, 0.f, -96.f));
+	}
 }
 
 // Highway traffic AI for a promoted car: IDM car-following against the real lane leader (ISM cars AND live
@@ -2246,7 +2411,8 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 	if (SteerWheel && Wheels.Num() >= 1)
 	{
 		CurrentSteerVisual = FMath::FInterpTo(CurrentSteerVisual, Wheels[0].Steer, SubDt, 16.f);
-		SteerWheel->SetRelativeRotation(FRotator(-22.f, 0.f, CurrentSteerVisual * 13.f));
+		const float TiltPitch = bIsElectricCart ? -34.f : -18.f;
+		SteerWheel->SetRelativeRotation(FQuat(FRotator(TiltPitch, 0.f, 0.f)) * FQuat(FRotator(0.f, 0.f, CurrentSteerVisual * 13.f)));
 	}
 
 	SetActorLocationAndRotation(GetActorLocation() + Velocity * SubDt, Rot, false);
@@ -3179,34 +3345,44 @@ void APWRVehicle::TickGearboxAndAudio(float Dt)
 
 			if (bIsElectricCart)
 			{
-				// Authentic Industrial Electric Utility Cart DSP: smooth inverter whine + tire roll + OSHA reverse backup beep!
+				// Authentic 48V Electric Utility Cart DSP:
+				// Smooth traction motor inverter hum + planetary gear whine + subtle tire-on-asphalt roll + OSHA reverse beep!
 				const float EvFrac = FMath::Clamp(Speed2DNow / FMath::Max(1.f, MaxSpeedCms), 0.f, 1.f);
 				const float Load = FMath::Clamp(FMath::Abs(ThrottleIn), 0.f, 1.f);
-				const float WhineHz = 280.f + EvFrac * 1120.f + Load * 95.f;
+				const float MotorHz = 165.f + EvFrac * 520.f + Load * 45.f;
+				const float GearHz  = MotorHz * 3.12f; // planetary reduction gear mesh harmonic
 				const bool bReversing = (FwdSpd < -25.f) || (ThrottleIn < -0.15f && FwdSpd <= 15.f);
+				const float Active = (EvFrac > 0.008f || Load > 0.04f) ? 1.f : 0.f;
 				for (int32 i = 0; i < NSamp; ++i)
 				{
 					const float White = FastRandSigned(RngState);
-					NoiseLp += (White - NoiseLp) * 0.14f;
-					EnginePhase += (2.f * PI * WhineHz) / SR;
+					NoiseLp += (White - NoiseLp) * 0.08f; // soft rubber tire roll
+					WindLp  += (White - WindLp)  * 0.025f;
+
+					EnginePhase += (2.f * PI * MotorHz) / SR;
 					if (EnginePhase > 2.f * PI) EnginePhase -= 2.f * PI;
-					ScreechPhase1 += (2.f * PI * (WhineHz * 1.995f)) / SR;
+					ScreechPhase1 += (2.f * PI * GearHz) / SR;
 					if (ScreechPhase1 > 2.f * PI) ScreechPhase1 -= 2.f * PI;
 
-					const float MotorVol = (0.04f + 0.14f * EvFrac + 0.10f * Load) * (EvFrac > 0.01f || Load > 0.05f ? 1.f : 0.f);
-					float Sample = (FMath::Sin(EnginePhase) * 0.65f + FMath::Sin(ScreechPhase1) * 0.25f) * MotorVol;
-					// Soft rubber tire roll on asphalt
-					Sample += NoiseLp * EvFrac * 0.16f;
-					// OSHA intermittent reverse backup beep (1050 Hz, 0.45s on / 0.45s off)
+					// Warm electric hum (no harsh square buzz!)
+					const float MotorVol = (0.025f + 0.095f * EvFrac + 0.085f * Load) * Active;
+					const float GearVol  = (0.012f + 0.055f * EvFrac + 0.030f * Load) * Active;
+					float Sample = FMath::Sin(EnginePhase) * MotorVol
+					             + FMath::Sin(ScreechPhase1) * GearVol;
+					// Subtle low-frequency tire/suspension roll on concrete & asphalt
+					Sample += (NoiseLp * 0.14f + WindLp * 0.10f) * EvFrac;
+
+					// Crisp OSHA intermittent reverse backup beep (1180 Hz, 0.40s on / 0.45s off)
 					if (bReversing)
 					{
 						ReverseBeepTimer += 1.f / float(SR);
-						if (ReverseBeepTimer > 0.90f) ReverseBeepTimer -= 0.90f;
-						if (ReverseBeepTimer < 0.42f)
+						if (ReverseBeepTimer > 0.85f) ReverseBeepTimer -= 0.85f;
+						if (ReverseBeepTimer < 0.40f)
 						{
-							ScreechPhase2 += (2.f * PI * 1050.f) / SR;
+							ScreechPhase2 += (2.f * PI * 1180.f) / SR;
 							if (ScreechPhase2 > 2.f * PI) ScreechPhase2 -= 2.f * PI;
-							Sample += FMath::Sin(ScreechPhase2) * 0.14f;
+							const float Env = FMath::Min(1.f, ReverseBeepTimer * 40.f) * FMath::Min(1.f, (0.40f - ReverseBeepTimer) * 40.f);
+							Sample += FMath::Sin(ScreechPhase2) * 0.13f * Env;
 						}
 					}
 					else
@@ -3218,63 +3394,70 @@ void APWRVehicle::TickGearboxAndAudio(float Dt)
 			}
 			else
 			{
-				// Warm, rich multi-harmonic 4-stroke internal-combustion DSP (deep sub-bass exhaust, zero digital buzz!)
-				const float FireFreq = FMath::Clamp((EngineRPM / 60.f) * (NumCylinders * 0.5f), 16.f, 320.f);
-				const float Load = FMath::Clamp(0.24f + 0.76f * FMath::Abs(ThrottleIn), 0.22f, 1.f);
+				// Realistic 4-Stroke IC Engine Synthesizer:
+				// Asymmetric combustion pulse train + deep exhaust resonator + intake growl + natural idle lope + off-throttle burble!
+				const float FireFreq = FMath::Clamp((EngineRPM / 60.f) * (NumCylinders * 0.5f), 14.f, 310.f);
+				const float RpmNorm  = FMath::Clamp((EngineRPM - 750.f) / 6000.f, 0.f, 1.f);
+				const float Load     = FMath::Clamp(0.18f + 0.82f * FMath::Abs(ThrottleIn), 0.18f, 1.f);
 				const float SpeedAlpha = FMath::Clamp(Speed2DNow / 5500.f, 0.f, 1.f);
 				const float ScreechAmt = FMath::Clamp((MaxSlip - 0.52f) * 1.35f, 0.f, 1.f) * FMath::Clamp(Speed2DNow / 320.f, 0.15f, 1.f);
 
-				// Warmer muffler cutoff (suppresses harsh upper-mid buzz while preserving deep rumble & crisp rev!)
-				const float CutoffHz = (FMath::Lerp(190.f, 1180.f, Load) + FireFreq * 1.75f) * CabinMuffle;
-				const float LpA = FMath::Clamp((2.f * PI * CutoffHz) / (SR + 2.f * PI * CutoffHz), 0.035f, 0.48f);
-				const float ResHz = (NumCylinders >= 8) ? 98.f : (NumCylinders >= 6 ? 124.f : 148.f);
+				// Two-pole resonant exhaust muffler filter (deep chesty idle, opens up smoothly under throttle)
+				const float CutoffHz = (FMath::Lerp(145.f, 920.f, Load * 0.65f + RpmNorm * 0.35f) + FireFreq * 1.45f) * CabinMuffle;
+				const float LpA = FMath::Clamp((2.f * PI * CutoffHz) / (SR + 2.f * PI * CutoffHz), 0.025f, 0.42f);
+				const float ResHz = (NumCylinders >= 8) ? 84.f : (NumCylinders >= 6 ? 108.f : 128.f);
 				const float W0 = 2.f * PI * ResHz / SR;
-				const float ResR = 0.85f;
+				const float ResR = 0.88f;
 				const float C1 = 2.f * ResR * FMath::Cos(W0);
 				const float C2 = ResR * ResR;
 
 				for (int32 i = 0; i < NSamp; ++i)
 				{
 					const float White = FastRandSigned(RngState);
-					NoiseLp += (White - NoiseLp) * 0.16f;
+					NoiseLp += (White - NoiseLp) * 0.12f;
 
 					float Sample = 0.f;
 					if (StarterTimer > 0.18f)
 					{
-						EnginePhase += (2.f * PI * 5.8f) / SR;
+						// Realistic rhythmic starter motor compression chug
+						EnginePhase += (2.f * PI * 5.2f) / SR;
 						if (EnginePhase > 2.f * PI) EnginePhase -= 2.f * PI;
-						const float Chug = 0.35f + 0.65f * FMath::Max(0.f, FMath::Sin(EnginePhase));
-						ScreechPhase1 += (2.f * PI * (285.f + 48.f * Chug)) / SR;
+						const float Chug = 0.28f + 0.72f * FMath::Pow(FMath::Max(0.f, FMath::Sin(EnginePhase)), 1.6f);
+						ScreechPhase1 += (2.f * PI * (235.f + 55.f * Chug)) / SR;
 						if (ScreechPhase1 > 2.f * PI) ScreechPhase1 -= 2.f * PI;
-						Sample = (FMath::Sin(ScreechPhase1) * 0.22f + NoiseLp * 0.26f) * Chug * 0.52f;
+						Sample = (FMath::Sin(ScreechPhase1) * 0.18f + NoiseLp * 0.28f) * Chug * 0.55f;
 					}
 					else
 					{
-						EnginePhase += FireFreq / SR;
+						// Subtle cylinder-to-cylinder firing jitter for organic realism (eliminates robotic synth feel!)
+						const float Jitter = 1.f + NoiseLp * (0.018f - 0.010f * RpmNorm);
+						EnginePhase += (FireFreq * Jitter) / SR;
 						if (EnginePhase >= 1.f) EnginePhase -= 1.f;
 
 						const float TwoPiP = EnginePhase * 2.f * PI;
-						// Smooth multi-harmonic combustion stack (warm fundamental + 2nd/3rd harmonics + lumpy half-order burble!)
+						// Asymmetric smoothed combustion pulse: sharp ignition rise, warm exponential exhaust decay
+						const float Pulse = FMath::Exp(-3.4f * EnginePhase) * FMath::Sin(PI * FMath::Min(1.f, EnginePhase * 2.6f)) * 1.45f - 0.22f;
 						const float H1 = FMath::Sin(TwoPiP);
-						const float H2 = FMath::Sin(TwoPiP * 2.f + 0.35f) * (0.48f + 0.18f * Load);
-						const float H3 = FMath::Sin(TwoPiP * 3.f + 0.70f) * (0.22f * Load);
-						const float SubRumble = FMath::Sin(TwoPiP * 0.5f + 0.25f) * ((NumCylinders >= 8) ? 0.58f : 0.32f);
-						const float IntakeAir = NoiseLp * (0.22f + 0.50f * Load) * (0.55f + 0.45f * FMath::Max(0.f, H1));
-						const float RawEng = (H1 * 0.95f + H2 + H3 + SubRumble + IntakeAir);
+						const float H2 = FMath::Sin(TwoPiP * 2.f + 0.42f) * (0.34f + 0.22f * Load);
+						const float SubLope = FMath::Sin(TwoPiP * 0.5f + 0.18f) * ((NumCylinders >= 8) ? 0.52f : 0.26f);
+						// Filtered intake air induction roar modulated by firing stroke
+						const float Intake = NoiseLp * (0.18f + 0.52f * Load) * (0.50f + 0.50f * FMath::Max(0.f, H1));
+						const float RawEng = Pulse * 0.72f + H1 * 0.58f + H2 + SubLope + Intake;
 
-						const float FormantOut = RawEng * 0.20f + C1 * FormantY1 - C2 * FormantY2;
+						const float FormantOut = RawEng * 0.18f + C1 * FormantY1 - C2 * FormantY2;
 						FormantY2 = FormantY1;
-						FormantY1 = FMath::Clamp(FormantOut, -2.2f, 2.2f);
+						FormantY1 = FMath::Clamp(FormantOut, -2.0f, 2.0f);
 
-						LpState1 += (RawEng + FormantY1 * 0.65f - LpState1) * LpA;
+						LpState1 += (RawEng + FormantY1 * 0.72f - LpState1) * LpA;
 						LpState2 += (LpState1 - LpState2) * LpA;
 
-						const float Driven = FMath::Tanh(LpState2 * (1.05f + 0.95f * Load));
-						Sample += Driven * (0.19f + 0.15f * Load) * CabinMuffle;
+						const float Driven = FMath::Tanh(LpState2 * (1.15f + 0.85f * Load));
+						Sample += Driven * (0.18f + 0.16f * Load) * CabinMuffle;
 
 						if (ExhaustPopTimer > 0.f)
 						{
-							Sample += NoiseLp * 0.30f * (ExhaustPopTimer / 0.11f) * CabinMuffle;
+							// Deep low-passed exhaust crackle/burble on upshift/downshift
+							Sample += NoiseLp * 0.34f * (ExhaustPopTimer / 0.11f) * CabinMuffle;
 						}
 					}
 
@@ -3289,10 +3472,10 @@ void APWRVehicle::TickGearboxAndAudio(float Dt)
 					}
 
 					// Road-tire roll & aerodynamic wind rush
-					if (SpeedAlpha > 0.10f)
+					if (SpeedAlpha > 0.08f)
 					{
-						WindLp += (White - WindLp) * (0.045f + 0.11f * SpeedAlpha);
-						Sample += WindLp * (SpeedAlpha - 0.10f) * 0.22f * CabinMuffle;
+						WindLp += (White - WindLp) * (0.040f + 0.10f * SpeedAlpha);
+						Sample += WindLp * (SpeedAlpha - 0.08f) * 0.24f * CabinMuffle;
 					}
 
 					Buf[i] = (int16)FMath::Clamp(Sample * 32767.f, -32767.f, 32767.f);
@@ -3388,10 +3571,107 @@ void APWRVehicle::PlayProceduralOneShot(int32 SoundType, float Intensity)
 	UGameplayStatics::PlaySoundAtLocation(this, Wave, GetActorLocation());
 }
 
+void APWRVehicle::TickCockpitVisuals(float Dt)
+{
+	const bool bInLocalCabin = (CamMode == 2 && DriverPawn != nullptr && IsLocallyControlled());
+
+	// 1) Live physically-rotating 3D Speedometer & Tachometer Needles (-130 deg = 0 -> +130 deg = max!)
+	if (RpmNeedle && SpeedNeedle && !bIsElectricCart && (bInLocalCabin || DriverPawn != nullptr))
+	{
+		const float EffRpm = (PreviewNeedleRpm >= 0.f) ? PreviewNeedleRpm : EngineRPM;
+		const float EffMph = (PreviewNeedleMph >= 0.f) ? PreviewNeedleMph : SpeedMph();
+		const float IdleQuiver = (DriverPawn && !bWrecked && PreviewNeedleRpm < 0.f)
+			? FMath::Sin(GetWorld()->GetTimeSeconds() * 29.f) * 0.6f : 0.f;
+
+		const float TargetRpmDeg = FMath::Lerp(-130.f, 130.f, FMath::Clamp(EffRpm / 8000.f, 0.f, 1.f)) + IdleQuiver;
+		const float TargetMphDeg = FMath::Lerp(-130.f, 130.f, FMath::Clamp(EffMph / 160.f, 0.f, 1.f));
+		if (PreviewNeedleRpm >= 0.f)
+		{
+			SmoothNeedleRpmDeg = TargetRpmDeg;
+			SmoothNeedleMphDeg = TargetMphDeg;
+		}
+		else
+		{
+			SmoothNeedleRpmDeg = FMath::FInterpTo(SmoothNeedleRpmDeg, TargetRpmDeg, Dt, 14.f);
+			SmoothNeedleMphDeg = FMath::FInterpTo(SmoothNeedleMphDeg, TargetMphDeg, Dt, 11.f);
+		}
+		RpmNeedle->SetRelativeRotation(FRotator(0.f, 0.f, SmoothNeedleRpmDeg));
+		SpeedNeedle->SetRelativeRotation(FRotator(0.f, 0.f, SmoothNeedleMphDeg));
+	}
+
+	// 2) Physically plausible soft skylight-bounce (day) & luxury ambient dash-glow (twilight/night) — ONLY in 1st-person!
+	float NightAlpha = 0.f;
+	if (bInLocalCabin)
+	{
+		if (const APWRWeather* W = Cast<APWRWeather>(UGameplayStatics::GetActorOfClass(GetWorld(), APWRWeather::StaticClass())))
+		{
+			// 0 = full daylight (8..16.5), 1 = deep night (20..5), smooth twilight transition!
+			const float H = W->TimeOfDay;
+			if (H < 5.5f || H > 19.8f) NightAlpha = 1.f;
+			else if (H < 8.0f)         NightAlpha = 1.f - FMath::SmoothStep(5.5f, 8.0f, H);
+			else if (H > 16.8f)        NightAlpha = FMath::SmoothStep(16.8f, 19.8f, H);
+		}
+	}
+
+	if (CabinFillLight)
+	{
+		CabinFillLight->SetVisibility(bInLocalCabin && !bIsElectricCart);
+		if (bInLocalCabin && !bIsElectricCart)
+		{
+			// Subtle skylight bounce (~3.2 cd) preserving rich deep luxury leather contrast in day, warm 1.2 cd at night!
+			const float FillCd = FMath::Lerp(3.2f, 1.2f, NightAlpha);
+			const FLinearColor DayCol(0.90f, 0.95f, 1.0f);
+			const FLinearColor NightCol(0.86f, 0.78f, 0.68f);
+			CabinFillLight->SetIntensity(FillCd);
+			CabinFillLight->SetLightColor(FMath::Lerp(DayCol, NightCol, NightAlpha));
+		}
+	}
+	if (DashGlowLight)
+	{
+		const bool bShowGlow = bInLocalCabin && (NightAlpha > 0.15f || bHeadlightsOn);
+		DashGlowLight->SetVisibility(bShowGlow);
+		if (bShowGlow)
+		{
+			const float GlowCd = FMath::Lerp(0.8f, 2.4f, FMath::Max(NightAlpha, bHeadlightsOn ? 0.55f : 0.f));
+			DashGlowLight->SetIntensity(GlowCd);
+		}
+	}
+
+	// 3) Dynamic Day/Night Display BacklightBoost on M_CarDisplay slots
+	if (bInLocalCabin && Body)
+	{
+		if (!bDisplayDynInit)
+		{
+			bDisplayDynInit = true;
+			const int32 NumMats = Body->GetNumMaterials();
+			for (int32 i = 0; i < NumMats; ++i)
+			{
+				UMaterialInterface* M = Body->GetMaterial(i);
+				if (!M) continue;
+				const FString MN = M->GetName();
+				if (MN.Contains(TEXT("gauge_cluster")) || MN.Contains(TEXT("infotainment")) ||
+				    MN.Contains(TEXT("hvac_panel")) || MN.Contains(TEXT("prndl_gate")) ||
+				    MN.Contains(TEXT("cart_dash")))
+				{
+					if (UMaterialInstanceDynamic* MID = Body->CreateAndSetMaterialInstanceDynamic(i))
+					{
+						DisplayDynMats.Add(MID);
+					}
+				}
+			}
+		}
+		const float Boost = FMath::Lerp(1.85f, 2.55f, FMath::Max(NightAlpha, bHeadlightsOn ? 0.6f : 0.f));
+		for (UMaterialInstanceDynamic* MID : DisplayDynMats)
+		{
+			if (MID) MID->SetScalarParameterValue(TEXT("BacklightBoost"), Boost);
+		}
+	}
+}
+
 void APWRVehicle::TickCamera(float Dt)
 {
 	const float SpeedAlpha = FMath::Clamp(Velocity.Size2D() / 5600.f, 0.f, 1.f);
-	const float TargetFov = (CamMode == 2) ? (82.f + SpeedAlpha * 10.f) : (84.f + SpeedAlpha * 20.f);
+	const float TargetFov = (CamMode == 2) ? (84.f + SpeedAlpha * 9.f) : (84.f + SpeedAlpha * 20.f);
 	if (Cam)
 	{
 		Cam->SetFieldOfView(FMath::FInterpTo(Cam->FieldOfView, TargetFov, Dt, 5.5f));
@@ -3401,10 +3681,10 @@ void APWRVehicle::TickCamera(float Dt)
 	if (CamMode == 2 && Boom && Cam)
 	{
 		CamIdleTimer += Dt;
-		if (CamIdleTimer > 2.4f && Velocity.Size2D() > 140.f)
+		if (!bCabinPreviewHold && CamIdleTimer > 2.4f && Velocity.Size2D() > 140.f)
 		{
 			CabinLookYaw   = FMath::FInterpTo(CabinLookYaw,   0.f,  Dt, 2.8f);
-			CabinLookPitch = FMath::FInterpTo(CabinLookPitch, -4.f, Dt, 2.8f);
+			CabinLookPitch = FMath::FInterpTo(CabinLookPitch, -7.f, Dt, 2.8f);
 		}
 		const float FwdV = FVector::DotProduct(Velocity, GetActorForwardVector());
 		const float GLeanRoll = FMath::Clamp(-AngularVel.Z * FwdV * 0.0012f, -3.5f, 3.5f);

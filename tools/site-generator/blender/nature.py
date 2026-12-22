@@ -226,15 +226,17 @@ def scatter(rng):
         return np.where(not_built(x, y) & (h > 2.5), 0.9 * hf.sstep(-250, -420, x), 0)
     for (x, y) in sample_points(rng, 9000, (-760, -300, -700, 700), tuft_prob):
         place('tuft', x, y, hf.h1(x, y) - 0.02, r.uniform(0, 360), r.uniform(0.8, 1.8))
-    # boulders on slopes + shoreline (keep clear of plant yard, switchyard retaining embankment & tower footings)
+    # boulders on gentle natural slopes + shoreline (keep clear of plant yard, steep retaining embankments & tower footings!)
     def rock_prob(x, y):
         h = hf.height(x, y)
         sl = np.hypot(hf.height(x + 3, y) - h, hf.height(x, y + 3) - h) / 3.0
         d = hf.coast_x(y) - x
         shore = ((d > -5) & (d < 40)) * 0.15
-        in_station = (x > -215) & (x < 125) & (np.abs(y) < 190)
-        return np.where((not_built(x, y) & (~in_station)) | ((shore > 0) & (~in_station)), np.clip(hf.sstep(0.3, 0.7, sl) * 0.4 + shore, 0, 1), 0)
-    for (x, y) in sample_points(rng, 500, (-1100, 520, -880, 880), rock_prob):
+        in_station = (x > -340) & (x < 180) & (np.abs(y) < 420)
+        too_steep = (sl > 0.36)
+        return np.where(((not_built(x, y) & (~in_station) & (~too_steep)) | ((shore > 0) & (~in_station))), np.clip(hf.sstep(0.22, 0.48, sl) * 0.35 + shore, 0, 1), 0)
+    for (x, y) in sample_points(rng, 420, (-1100, 520, -880, 880), rock_prob):
         z = hf.h1(x, y)
         if z > -1.0:
-            place('rock_' + r.choice('abc'), x, y, z - 0.2, r.uniform(0, 360), r.uniform(0.8, 3.2))
+            sc = r.uniform(0.75, 2.6)
+            place('rock_' + r.choice('abc'), x, y, z - 0.48 * sc, r.uniform(0, 360), sc)

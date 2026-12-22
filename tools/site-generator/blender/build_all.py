@@ -329,9 +329,7 @@ for _ in range(420):
         continue  # keep graded access road corridor 100% clear
     bz_ = hf.h1(bx_, by_)
     if bz_ > Z + 0.8:
-        place('shrub_' + _brng.choice('ab'), bx_, by_, bz_ - 0.12, _brng.uniform(0, 360), _brng.uniform(0.9, 2.0))
-        if _brng.random() < 0.25:
-            place('rock_' + _brng.choice('abc'), bx_ + _brng.uniform(-1.5, 1.5), by_ + _brng.uniform(-1.5, 1.5), bz_ - 0.22, _brng.uniform(0, 360), _brng.uniform(0.9, 2.1))
+        place('shrub_' + _brng.choice('ab'), bx_, by_, bz_ - 0.18, _brng.uniform(0, 360), _brng.uniform(0.85, 1.6))
 for _ in range(260):
     # Coastal scrub & grass tufts along east bluff rim (outside seawall) and north/south sandy margins
     by_ = _brng.uniform(-260.0, 260.0)

@@ -517,30 +517,61 @@ def ship(mb, x, y, z, rng):
 
 # ---------------------------------------------------------------- power lines
 def transmission_line(struct, pts, rng):
-    """Lattice towers with catenary conductors. pts = list of (x,y) tower positions."""
+    """500 kV Double-Circuit Lattice Towers with triangulated cross-arms, ceramic disc insulator strings,
+    twin-bundled catenary conductors, and dual overhead lightning shield wires."""
     towers = []
     for (x, y) in pts:
         z = hf.h1(x, y)
-        lattice_mast(struct, x, y, z, 52.0, 9.0, 3.0, 'steel_galv', n=12, bar=0.2)
-        # cross-arms
-        for zz, wid in ((z + 40.0, 14.0), (z + 46.0, 12.0), (z + 34.0, 15.0)):
-            strut(struct, (x - wid / 2, y, zz), (x + wid / 2, y, zz), 0.35, 'steel_galv')
-        for zz in (z + 40.0, z + 46.0, z + 34.0):
-            pass
-        towers.append((x, y, z))
-    for (a, b) in zip(towers[:-1], towers[1:]):
-        for zz, off in ((40.0, 7.0), (46.0, 6.0), (34.0, 7.5)):
+        # Concrete pier footings under all 4 tower legs
+        for lx in (-4.2, 4.2):
+            for ly in (-4.2, 4.2):
+                box(struct, x + lx, y + ly, z - 0.8, 1.35, 1.35, 1.8, 'concrete')
+        lattice_mast(struct, x, y, z, 54.0, 9.0, 2.8, 'steel_galv', n=13, bar=0.22)
+        # Tapered lightning-arrestor peak ears at top of tower
+        for sx in (-1.6, 1.6):
+            strut(struct, (x + sx * 0.75, y, z + 52.0), (x + sx, y, z + 56.2), 0.14, 'steel_galv')
+            strut(struct, (x, y, z + 53.5), (x + sx, y, z + 56.2), 0.11, 'steel_galv')
+        # Triangulated 3-tier 500 kV cross-arms + ribbed porcelain suspension insulator strings + corona rings!
+        for zz, wid in ((z + 34.0, 16.0), (z + 41.0, 15.0), (z + 48.0, 13.0)):
+            hw = wid * 0.5
+            strut(struct, (x - hw, y, zz), (x + hw, y, zz), 0.28, 'steel_galv')
             for s_ in (-1, 1):
-                p0 = (a[0] + s_ * off, a[1], a[2] + zz - 2.0)
-                p1 = (b[0] + s_ * off, b[1], b[2] + zz - 2.0)
-                n = 14
-                pts_ = []
-                L = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
-                for k in range(n + 1):
-                    t = k / n
-                    sag = 4.0 * (L / 300.0) ** 2 * 4 * t * (1 - t) * 12
-                    pts_.append((p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t, p0[2] + (p1[2] - p0[2]) * t - sag))
-                tube(struct, pts_, 0.05, 4, 'cable', caps=False)
+                # Upper & lower diagonal truss braces to tower waist
+                strut(struct, (x + s_ * 1.6, y, zz + 2.4), (x + s_ * hw, y, zz), 0.16, 'steel_galv')
+                strut(struct, (x + s_ * 1.8, y, zz - 1.6), (x + s_ * hw * 0.72, y, zz), 0.14, 'steel_galv')
+                # Hanging ceramic disc insulator string (3.0m) + aluminum corona ring
+                ix = x + s_ * hw
+                cyl(struct, ix, y, zz - 3.0, 0.08, 3.0, 8, 'insulator', cap_top=True)
+                for q in range(7):
+                    cyl(struct, ix, y, zz - 2.75 + q * 0.36, 0.26, 0.07, 10, 'insulator')
+                cyl(struct, ix, y, zz - 3.05, 0.36, 0.09, 10, 'steel', cap_top=True)
+        towers.append((x, y, z))
+
+    for (a, b) in zip(towers[:-1], towers[1:]):
+        L = math.hypot(b[0] - a[0], b[1] - a[1])
+        # Dual overhead ground / lightning shield wires at tower peak
+        for sx in (-1.6, 1.6):
+            p0 = (a[0] + sx, a[1], a[2] + 56.2)
+            p1 = (b[0] + sx, b[1], b[2] + 56.2)
+            pts_g = []
+            for k in range(13):
+                t = k / 12.0
+                sag = 2.6 * (L / 300.0) ** 2 * 4.0 * t * (1.0 - t) * 10.0
+                pts_g.append((p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t, p0[2] + (p1[2] - p0[2]) * t - sag))
+            tube(struct, pts_g, 0.045, 4, 'steel_galv', caps=False)
+        # 6 Twin-bundled 500 kV phase conductors with realistic catenary sag!
+        for zz, off in ((34.0, 8.0), (41.0, 7.5), (48.0, 6.5)):
+            for s_ in (-1, 1):
+                for b_off in (-0.24, 0.24):
+                    p0 = (a[0] + s_ * off + b_off, a[1], a[2] + zz - 3.05)
+                    p1 = (b[0] + s_ * off + b_off, b[1], b[2] + zz - 3.05)
+                    n = 16
+                    pts_ = []
+                    for k in range(n + 1):
+                        t = k / n
+                        sag = 3.8 * (L / 300.0) ** 2 * 4.0 * t * (1.0 - t) * 11.5
+                        pts_.append((p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t, p0[2] + (p1[2] - p0[2]) * t - sag))
+                    tube(struct, pts_, 0.065, 5, 'cable', caps=False)
 
 
 # ---------------------------------------------------------------- railway

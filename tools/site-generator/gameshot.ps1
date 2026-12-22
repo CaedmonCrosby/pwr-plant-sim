@@ -10,7 +10,7 @@ if (Test-Path "$env:USERPROFILE\shots\$Name.png") { Remove-Item "$env:USERPROFIL
 $cmds = @()
 if ($Pre) { $cmds += $Pre }
 $cmds += "r.MotionBlurQuality 0", "r.HighResScreenshotDelay $Delay", "HighResShot 1600x900 filename=`"$out`""
-$cmdline = '"{0}" "{1}" {2} -game -windowed -ResX=1600 -ResY=900 -nosplash -ExecCmds="{3}"' -f "$engine\Engine\Binaries\Win64\UnrealEditor.exe", $uproject, $Map, ($cmds -join ",")
+$cmdline = '"{0}" "{1}" {2} -game -windowed -ResX=1600 -ResY=900 -nosplash -dpcvars="Editor.AsyncTextureCompilation=0" -ExecCmds="{3}"' -f "$engine\Engine\Binaries\Win64\UnrealEditor.exe", $uproject, $Map, ($cmds -join ",")
 $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmdline }
 $pid_ = $r.ProcessId
 $t = 0

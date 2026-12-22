@@ -160,6 +160,7 @@ public:
 	UFUNCTION(Exec) void PWRFly();
 	UFUNCTION(Exec) void PWRPos();
 	UFUNCTION(Exec) void PWRCar(const FString& Kind = TEXT("sedan"));
+	UFUNCTION(Exec) void PWRCabinTest(const FString& Kind = TEXT("sedan"), float LookYaw = 0.f, float LookPitch = -7.f, float PreviewRpm = 2400.f, float PreviewMph = 52.f);
 	UFUNCTION(Exec) void PWRRepair();
 	UFUNCTION(Exec) void PWRCrashTest(float SpeedCms = 3200.f);
 	UFUNCTION(Exec) void PWRFlashlight();
@@ -195,6 +196,14 @@ protected:
 	void OnInteract();
 	void OnAntagonize();
 	void OnMelee();
+	void OnShove();
+
+public:
+	/** Play a real motion-captured UE5 Mannequin action animation (punch, shove, hit-react, car entry) and auto-restore ABP_Unarmed. */
+	void PlayActionAnim(const TCHAR* AssetPath, float Duration, float PlayRate = 1.0f, bool bLoop = false);
+	void StopActionAnim();
+
+protected:
 
 	bool FindLedge(FVector& OutTarget, float& OutHeight, FVector& OutFacing) const;
 	bool TryMantle();
@@ -253,9 +262,15 @@ protected:
 	UPROPERTY() TObjectPtr<UInputAction> IA_Interact;
 	UPROPERTY() TObjectPtr<UInputAction> IA_Antagonize;
 	UPROPERTY() TObjectPtr<UInputAction> IA_Melee;
+	UPROPERTY() TObjectPtr<UInputAction> IA_Shove;
 	UPROPERTY() TObjectPtr<UInputAction> IA_Flashlight;
 	UPROPERTY() TObjectPtr<UInputAction> IA_Pause;
 	float MeleeCooldown = 0.f;
+	int32 PunchComboIdx = 0;
+	float PunchComboResetTimer = 0.f;
+	float ActionAnimTimer = 0.f;
+	bool bPlayingActionAnim = false;
+	float CameraPunchRecoil = 0.f;
 
 	bool bFirstPerson = false;
 	bool bSprintHeld = false;

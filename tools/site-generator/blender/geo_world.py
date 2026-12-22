@@ -836,7 +836,10 @@ def build_vegetation(rng):
     def rock_p(X, Y):
         ok, dw, sdf = common(X, Y)
         sl = slope(X, Y)
-        return np.where(ok | (sdf > -14) & (sdf < 3) & (~OCC.at(X, Y)), np.clip(hf.sstep(0.25, 0.7, sl) * 0.5 * dw + ((sdf > -14) & (sdf < 2)) * 0.05, 0, 1), 0)
+        in_station = (X > -380) & (X < 180) & (np.abs(Y) < 480)
+        gentle = (sl < 0.42)
+        return np.where((ok & (~in_station) & gentle) | ((sdf > -14) & (sdf < 3) & (~OCC.at(X, Y)) & (~in_station)),
+                        np.clip(hf.sstep(0.18, 0.40, sl) * 0.35 * dw + ((sdf > -14) & (sdf < 2)) * 0.05, 0, 1), 0)
 
     def put(name_fn, pts, scale, zoff=-0.1, minh=1.5):
         k = 0
@@ -856,8 +859,8 @@ def build_vegetation(rng):
     n2 = put(lambda: 'tuft', p, (0.8, 1.9), -0.02, 2.0)
     p = sample(nr, 700000, region, tree_p, 8500)
     n3 = put(lambda: 'tree_broad_' + r.choice('abc'), p, (0.8, 1.7), -0.2)
-    p = sample(nr, 400000, region, rock_p, 3000)
-    n4 = put(lambda: 'rock_' + r.choice('abc'), p, (0.7, 3.2), -0.2, -5.0)
+    p = sample(nr, 400000, region, rock_p, 1600)
+    n4 = put(lambda: 'rock_' + r.choice('abc'), p, (0.7, 2.2), -0.65, -5.0)
     # street / garden trees in built-up land: palms and broadleaf along residential and tertiary roads
     n5 = 0
     for rd in W['roads']:

@@ -182,6 +182,180 @@ def _add_wheel_wells(mb, K):
                 mb.face(_facing([p0, p1, q1, q0], (0.0, side, 0.25)), 'paint_black', smooth=True)
 
 
+# =============================================================================================
+# Studio-Grade Photorealistic Automotive Interior Geometry Helpers
+# =============================================================================================
+
+def _loft(mb, rings, mat, smooth=True, uv_scale=1.0, closed_v=False, flip=False):
+    """Smooth-shaded lofted surface across a list of equal-length 3D point rings with physical arc-length UVs."""
+    nr = len(rings)
+    if nr < 2:
+        return
+    np_ = len(rings[0])
+    # Accumulate physical distance along U (ring index) and V (point index) for zero UV distortion!
+    u_dist = [0.0] * nr
+    for i in range(1, nr):
+        d = 0.0
+        for j in range(np_):
+            a, b = rings[i - 1][j], rings[i][j]
+            d += math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2)
+        u_dist[i] = u_dist[i - 1] + (d / max(1, np_)) * uv_scale
+
+    v_dist = [0.0] * (np_ + (1 if closed_v else 0))
+    mid_r = rings[nr // 2]
+    for j in range(1, len(v_dist)):
+        a, b = mid_r[j - 1], mid_r[j % np_]
+        v_dist[j] = v_dist[j - 1] + math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2) * uv_scale
+
+    seg_v = np_ if closed_v else (np_ - 1)
+    for i in range(nr - 1):
+        r0, r1 = rings[i], rings[i + 1]
+        u0, u1 = u_dist[i], u_dist[i + 1]
+        for j in range(seg_v):
+            jn = (j + 1) % np_
+            v0, v1 = v_dist[j], v_dist[j + 1]
+            pts = [r0[j], r1[j], r1[jn], r0[jn]]
+            uvs = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+            if flip:
+                pts = pts[::-1]
+                uvs = uvs[::-1]
+            mb.face(pts, mat, smooth=smooth, uvs=uvs)
+
+
+def _uv_quad(mb, pBL, pBR, pTR, pTL, mat, smooth=False):
+    """Exact 0..1 planar-UV display quad (pBL=driver bottom-left -> u=0,v=0; pTR=top-right -> u=1,v=1).
+    Accounts for UE FBX V-flip (v_ue = 1 - v_blender) so PIL/System.Drawing PNG top=v_blender=1 renders upright!"""
+    mb.face([pBL, pBR, pTR, pTL], mat, smooth=smooth, uvs=[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)])
+
+
+def _cyl_x(mb, x0, cy, cz, r0, len_x, seg, mat, r1=None, cap_neg=True, cap_pos=False, smooth=True, uvs=1.0):
+    """Cylinder aligned along X axis from x0 (rear/-X toward driver) to x0 + len_x (front/+X)."""
+    r1 = r0 if r1 is None else r1
+    x1 = x0 + len_x
+    ring0, ring1 = [], []
+    for k in range(seg + 1):
+        a = 2.0 * math.pi * k / seg
+        ca, sa = math.cos(a), math.sin(a)
+        ring0.append((x0, cy + r0 * ca, cz + r0 * sa))
+        ring1.append((x1, cy + r1 * ca, cz + r1 * sa))
+    for k in range(seg):
+        u0 = r0 * 2.0 * math.pi * k / seg * uvs
+        u1 = r0 * 2.0 * math.pi * (k + 1) / seg * uvs
+        q = [ring0[k], ring0[k + 1], ring1[k + 1], ring1[k]]
+        # Ensure outward radial normal
+        a_mid = 2.0 * math.pi * (k + 0.5) / seg
+        want = (0.0, math.cos(a_mid), math.sin(a_mid))
+        q = _facing(q, want)
+        mb.face(q, mat, smooth=smooth, uvs=[(u0, 0.0), (u1, 0.0), (u1, abs(len_x) * uvs), (u0, abs(len_x) * uvs)])
+    if cap_neg and r0 > 0.002:
+        pts = _facing(ring0[:-1], (-1.0, 0.0, 0.0))
+        mb.face(pts, mat, smooth=False, uvscale=uvs)
+    if cap_pos and r1 > 0.002:
+        pts = _facing(ring1[:-1], (1.0, 0.0, 0.0))
+        mb.face(pts, mat, smooth=False, uvscale=uvs)
+
+
+def _bezel_ring_x(mb, x_back, cy, cz, r_in, r_out, depth, seg, mat):
+    """3D beveled circular automotive gauge/speaker bezel facing -X (toward driver), protruding from x_back to x_back-depth."""
+    x_front = x_back - depth
+    r_mid_in = r_in + (r_out - r_in) * 0.28
+    r_mid_out = r_out - (r_out - r_in) * 0.22
+    prof = [
+        (x_back, r_in),
+        (x_front + depth * 0.25, r_in),
+        (x_front, r_mid_in),
+        (x_front, r_mid_out),
+        (x_front + depth * 0.30, r_out),
+        (x_back, r_out),
+    ]
+    rings = []
+    for (px, pr) in prof:
+        ring = []
+        for k in range(seg):
+            a = 2.0 * math.pi * k / seg
+            ring.append((px, cy + pr * math.cos(a), cz + pr * math.sin(a)))
+        rings.append(ring)
+    _loft(mb, rings, mat, smooth=True, uv_scale=4.0, closed_v=True, flip=False)
+
+
+def _rbox(mb, cx, cy, cz, sx, sy, sz, mat, bevel=0.012, seg_b=2, smooth=True):
+    """Soft-beveled rounded automotive panel/pad (eliminates harsh sharp box edges!) centered at (cx,cy,cz)."""
+    hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+    b = min(bevel, hx * 0.42, hy * 0.42, hz * 0.42)
+    if b < 0.003:
+        box(mb, cx, cy, cz - hz, sx, sy, sz, mat)
+        return
+    # Loft along X with rounded YZ profile (3 rings on front bevel, body, 3 rings on rear bevel)
+    xs = [
+        (cx - hx, 0.0),
+        (cx - hx + b * 0.35, 0.65),
+        (cx - hx + b, 1.0),
+        (cx + hx - b, 1.0),
+        (cx + hx - b * 0.35, 0.65),
+        (cx + hx, 0.0),
+    ]
+    # Rounded rectangle loop in YZ (16 pts)
+    def yz_loop(shrink):
+        ry = max(0.003, hy - b * (1.0 - shrink))
+        rz = max(0.003, hz - b * (1.0 - shrink))
+        rb = max(0.002, b * shrink)
+        pts = []
+        corners = [
+            (ry - rb, rz - rb, 0.0, math.pi * 0.5),
+            (-(ry - rb), rz - rb, math.pi * 0.5, math.pi),
+            (-(ry - rb), -(rz - rb), math.pi, math.pi * 1.5),
+            (ry - rb, -(rz - rb), math.pi * 1.5, math.pi * 2.0),
+        ]
+        for (oy, oz, a0, a1) in corners:
+            for k in range(seg_b + 1):
+                a = a0 + (a1 - a0) * k / seg_b
+                pts.append((cy + oy + rb * math.cos(a), cz + oz + rb * math.sin(a)))
+        return pts
+
+    rings = []
+    for (px, sh) in xs:
+        rings.append([(px, py, pz) for (py, pz) in yz_loop(sh)])
+    _loft(mb, rings, mat, smooth=smooth, uv_scale=1.0, closed_v=True, flip=False)
+    # Front (-X) & Back (+X) caps
+    mb.face(_facing(rings[0], (-1.0, 0.0, 0.0)), mat, smooth=False)
+    mb.face(_facing(rings[-1], (1.0, 0.0, 0.0)), mat, smooth=False)
+
+
+def _oval_pillar(mb, p0, p1, rx, ry, mat, seg=20):
+    """Smooth 20-segment contoured oval automotive A/B/C pillar from p0 to p1 (zero octagonal faceting!)."""
+    x0, y0, z0 = p0
+    x1, y1, z1 = p1
+    dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
+    ln = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+    tx, ty, tz = dx / ln, dy / ln, dz / ln
+    # Build local orthonormal frame (u mostly along X/fore-aft, v mostly along Y/inboard-outboard)
+    ax, ay, az = (0.0, 1.0, 0.0) if abs(ty) < 0.85 else (1.0, 0.0, 0.0)
+    # u = normalize(t x a)
+    ux = ty * az - tz * ay
+    uy = tz * ax - tx * az
+    uz = tx * ay - ty * ax
+    ul = math.sqrt(ux * ux + uy * uy + uz * uz) or 1.0
+    ux, uy, uz = ux / ul, uy / ul, uz / ul
+    # v = t x u
+    vx = ty * uz - tz * uy
+    vy = tz * ux - tx * uz
+    vz = tx * uy - ty * ux
+    rings = []
+    for t in (0.0, 0.33, 0.67, 1.0):
+        cx, cy, cz = x0 + dx * t, y0 + dy * t, z0 + dz * t
+        ring = []
+        for k in range(seg):
+            a = 2.0 * math.pi * k / seg
+            ca, sa = math.cos(a) * rx, math.sin(a) * ry
+            ring.append((cx + ux * ca + vx * sa, cy + uy * ca + vy * sa, cz + uz * ca + vz * sa))
+        rings.append(ring)
+    _loft(mb, rings, mat, smooth=True, uv_scale=2.0, closed_v=True, flip=False)
+
+
+def _driver_y(kind):
+    return {'cart': 0.30, 'hatch': 0.37, 'sedan': 0.38, 'suv': 0.39, 'pickup': 0.40, 'van': 0.41}.get(kind, 0.38)
+
+
 def steer_pos(kind):
     """Return (x, y, z) of the steering wheel hub in car local metres (+y = left/driver in Blender)."""
     K = KINDS[kind]
@@ -192,179 +366,800 @@ def steer_pos(kind):
     s_front, s_mid = K['doors'][0], K['doors'][1]
     x_dash = s_front - L / 2.0 + 0.08
     z_belt = fbelt(s_mid)
-    return (x_dash - 0.25, 0.38, z_belt - 0.01)
+    return (x_dash - 0.31, _driver_y(kind), z_belt - 0.055)
+
+
+def gauge_pos(kind):
+    """Return (x_face, y_center, z_center, width, height) of the recessed instrument cluster plane in car local metres."""
+    K = KINDS[kind]
+    L = K['L']
+    fbelt = pchip(K['belt'])
+    s_front, s_mid = K['doors'][0], K['doors'][1]
+    x_dash = s_front - L / 2.0 + 0.08
+    z_belt = fbelt(s_mid)
+    # Recessed deeply inside the hollow curved dashboard binnacle arch, cleanly visible through upper steering wheel!
+    return (x_dash - 0.084, _driver_y(kind), z_belt + 0.008, 0.360, 0.135)
 
 
 def driver_eye_pos(kind):
     """Return (x, y, z) of the 1st-person driver eye point in car local metres (+y = left/driver in Blender)."""
     K = KINDS[kind]
     if K.get('is_cart'):
-        return (-0.06, 0.30, 1.44)
+        return (-0.12, 0.30, 1.46)
     L = K['L']
     fbelt, fcab = pchip(K['belt']), pchip(K['cab'])
     s_front, s_mid = K['doors'][0], K['doors'][1]
-    x_seat = (s_front + s_mid) * 0.5 - L / 2.0 - 0.16
+    x_dash = s_front - L / 2.0 + 0.08
     z_roof = fcab(0.5 * (s_front + s_mid))
     z_belt = fbelt(s_mid)
-    return (x_seat, 0.38, z_belt + (z_roof - z_belt) * 0.62)
+    # Authentic ergonomic driver eye distance (~61 cm behind steering wheel hub) framing full wheel, gauges, screen & mirrors!
+    return (x_dash - 0.92, _driver_y(kind), z_belt + (z_roof - z_belt) * 0.61)
 
 
-def steerwheel(kind):
-    """Separate 3-spoke sport/industrial steering wheel mesh pivoted at its hub (0,0,0) so C++ rotates it live!
-    Wheel plane is tilted back 22 deg toward the driver (-X); rotates cleanly around its local X axis."""
-    K = KINDS[kind]
-    r = 0.155 if K.get('is_cart') else 0.175
-    mb = MB('steerwheel_' + kind)
-    n_sw = 24
-    pts = []
-    for k in range(n_sw + 1):
-        a = 2.0 * math.pi * k / n_sw
-        pts.append((0.0, math.cos(a) * r, math.sin(a) * r))
-    tube(mb, pts, 0.0185, 8, 'rubber', caps=False)
-    # Ergonomic 9 & 3 o'clock leather thumb-rest swells on the rim
-    for sg_t in (-1.0, 1.0):
-        box(mb, 0.0, sg_t * (r - 0.008), 0.025, 0.036, 0.024, 0.055, 'leather_dark')
-    # Sculpted center airbag pad + chrome emblem + brushed-metal 3-spoke frame + thumb control pods
-    cyl(mb, 0.0, 0.0, -0.02, 0.058, 0.044, 16, 'car_interior', cap_top=True, cap_bot=True)
-    box(mb, -0.025, 0.0, 0.0, 0.012, 0.042, 0.024, 'car_chrome')
-    for a_deg in (0.0, 180.0, -90.0):
-        ar = math.radians(a_deg)
-        strut(mb, (0.0, 0.0, 0.0), (0.0, math.cos(ar) * (r - 0.01), math.sin(ar) * (r - 0.01)), 0.018, 'steel_galv')
-    if not K.get('is_cart'):
-        for sg_b in (-1.0, 1.0):
-            box(mb, -0.012, sg_b * 0.088, 0.0, 0.018, 0.036, 0.028, 'paint_black')
-            box(mb, -0.022, sg_b * 0.088, 0.0, 0.005, 0.022, 0.010, 'car_dash_glow')
-    # Top 12-o'clock centering stripe
-    box(mb, 0.0, 0.0, r, 0.038, 0.018, 0.022, 'paint_yellow' if K.get('is_cart') else 'paint_red')
+def gauge_needle():
+    """Separate illuminated 3D automotive instrument needle pivoted at (0,0,0), pointing straight UP (+Z, 12 o'clock).
+    Faces -X (toward driver). C++ rotates Roll around local X from -130 deg (0) to +130 deg (max)!"""
+    mb = MB('gauge_needle')
+    # Machined dark-anodized central hub cap + fine satin chrome outer ring
+    _cyl_x(mb, -0.004, 0.0, 0.0, 0.0085, 0.005, 16, 'car_carbon', r1=0.0095, cap_neg=True, cap_pos=False)
+    _bezel_ring_x(mb, -0.001, 0.0, 0.0, 0.0070, 0.0092, 0.0032, 16, 'car_chrome')
+
+    # Tapered 3D illuminated Porsche/Audi red-orange acrylic needle blade (+Z pointer + short counterbalance tail)
+    x_f, x_b = -0.0055, -0.0015
+    w_base, w_tip, z_tip, z_tail = 0.0026, 0.0009, 0.052, -0.013
+    # Front face (-X)
+    mb.face([(x_f, w_base, z_tail), (x_f, -w_base, z_tail), (x_f, -w_tip, z_tip), (x_f, w_tip, z_tip)],
+            'car_needle_glow', smooth=False)
+    # Tapered left/right bevel sides
+    mb.face([(x_b, w_base, z_tail), (x_f, w_base, z_tail), (x_f, w_tip, z_tip), (x_b, w_tip, z_tip)],
+            'car_needle_glow', smooth=False)
+    mb.face([(x_f, -w_base, z_tail), (x_b, -w_base, z_tail), (x_b, -w_tip, z_tip), (x_f, -w_tip, z_tip)],
+            'car_needle_glow', smooth=False)
+    mb.face([(x_f, -w_tip, z_tip), (x_b, -w_tip, z_tip), (x_b, w_tip, z_tip), (x_f, w_tip, z_tip)],
+            'car_needle_glow', smooth=False)
     return mb
 
 
-def _add_interior(mb, K, include_wheel=False):
-    """Build detailed 1st-person cabin interior: dark floor tub, multi-tier dashboard with twin recessed
-    circular tachometer/speedometer pods, HVAC louver vents & plant GPS screen, steering-column stalks,
-    pedals, center console with cupholders/armrest, A-pillars, sun visors, overhead dome light,
-    rear-view mirror, and contoured side-bolstered bucket seats with chrome headrest rods."""
+def steerwheel(kind):
+    """Studio-grade sculpted 3-spoke sport-touring steering wheel pivoted at hub (0,0,0):
+    - 36-segment thick contoured oval-section leather rim with slight flat-bottom sport profile
+    - Perforated leather 9 & 3 o'clock grip zones with ergonomic contoured thumb swells
+    - Contrast inner rim French-stitch bead + top 12-o'clock centering stripe
+    - Smooth sculpted rounded-trapezoid stitched leather airbag boss + satin-chrome emblem ring
+    - Tapered satin brushed-aluminum 3-spoke Y-frame (split twin lower spoke!)
+    - Backlit multi-function audio & cruise control switch pods + knurled thumb rollers
+    - Brushed-aluminum rear shift paddles (- left / + right)!"""
+    K = KINDS[kind]
+    is_cart = bool(K.get('is_cart'))
+    r = 0.152 if is_cart else 0.168
+    mb = MB('steerwheel_' + kind)
+
+    # 1) Sculpted 36-segment ergonomic leather rim (slight sport flat-bottom at -Z, ergonomic oval section!)
+    n_sw = 36
+    n_sec = 12
+    rim_rings_smooth = []
+    rim_rings_perf_l = []
+    rim_rings_perf_r = []
+
+    def rim_center(a):
+        cy = math.cos(a) * r
+        cz = math.sin(a) * r
+        # Subtle modern sport flat-bottom contour near 6 o'clock (sin(a) < -0.78)
+        if (not is_cart) and cz < -r * 0.84:
+            cz = -r * 0.84 + (cz + r * 0.84) * 0.28
+        return cy, cz
+
+    rim_rings = []
+    for k in range(n_sw + 1):
+        a = 2.0 * math.pi * k / n_sw
+        cy, cz = rim_center(a)
+        # Radial outward unit vector in YZ
+        ry, rz = math.cos(a), math.sin(a)
+        # Ergonomic thumb swell near 10 & 2 o'clock (a ~ 22 deg and 158 deg)
+        swell = 0.0
+        for a_sw in (math.radians(18.0), math.radians(162.0)):
+            da = math.atan2(math.sin(a - a_sw), math.cos(a - a_sw))
+            swell = max(swell, math.exp(-((da / 0.22) ** 2)))
+        rx_rad = (0.0165 if is_cart else 0.0185) + 0.0035 * swell
+        rr_rad = (0.0155 if is_cart else 0.0168) + 0.0045 * swell
+        ring = []
+        for j in range(n_sec):
+            b = 2.0 * math.pi * j / n_sec
+            # Oval grip cross-section slightly thicker in X (fore-aft) + subtle inner thumb ridge
+            px = math.cos(b) * rx_rad
+            pr = math.sin(b) * rr_rad - 0.004 * swell * max(0.0, -math.sin(b))
+            ring.append((px, cy + ry * pr, cz + rz * pr))
+        rim_rings.append((a, ring))
+
+    # Emit smooth-shaded rim segments: perforated leather on 9 & 3 grips, smooth Nappa top/bottom, red 12-o'clock band!
+    for k in range(n_sw):
+        a0, r0 = rim_rings[k]
+        a1, r1 = rim_rings[k + 1]
+        am = 0.5 * (a0 + a1)
+        deg = (math.degrees(am) % 360.0)
+        if abs(deg - 90.0) < 4.5:
+            mat = 'paint_yellow' if is_cart else 'paint_red'
+        elif (not is_cart) and (deg < 38.0 or deg > 322.0 or (142.0 < deg < 218.0)):
+            mat = 'car_leather_perf'
+        else:
+            mat = 'car_leather'
+        _loft(mb, [r0, r1], mat, smooth=True, uv_scale=4.5, closed_v=True, flip=False)
+
+    # Subtle flush French-stitching micro-bead around inner circumference of the rim
+    if not is_cart:
+        st_pts = []
+        for k in range(n_sw + 1):
+            a = 2.0 * math.pi * k / n_sw
+            cy, cz = rim_center(a)
+            st_pts.append((0.002, cy * 0.902, cz * 0.902))
+        tube(mb, st_pts, 0.0014, 6, 'car_stitch', caps=False, smooth=True)
+
+    # 2) Sleek Sculpted OEM Flat-Crowned Leather Airbag Pad (modern Audi/BMW chamfered trapezoid, NOT a round ball!)
+    boss_rings = []
+    b_prof = [
+        (0.022, 0.048, 0.042),
+        (0.006, 0.062, 0.054),
+        (-0.012, 0.064, 0.055),
+        (-0.020, 0.060, 0.051),
+        (-0.025, 0.050, 0.043),
+        (-0.027, 0.032, 0.027),
+    ]
+    n_boss = 28
+    for (px, ry, rz) in b_prof:
+        ring = []
+        for k in range(n_boss):
+            a = 2.0 * math.pi * k / n_boss
+            # Sculpted rounded-trapezoid airbag silhouette (broad upper shoulder, softly tapered lower chin)
+            sy = math.cos(a)
+            sz = math.sin(a)
+            taper = 1.0 + 0.10 * sz
+            ring.append((px, sy * ry * taper, sz * rz))
+        boss_rings.append(ring)
+    _loft(mb, boss_rings, 'car_leather', smooth=True, uv_scale=4.0, closed_v=True)
+    mb.face(_facing(boss_rings[-1], (-1.0, 0.0, 0.0)), 'car_leather', smooth=True)
+
+    # Raised satin-chrome emblem ring + gloss piano-black center badge + refined chrome crossbar!
+    _bezel_ring_x(mb, -0.026, 0.0, 0.003, 0.016, 0.0205, 0.0040, 28, 'car_chrome')
+    _cyl_x(mb, -0.0295, 0.0, 0.003, 0.016, 0.004, 28, 'car_piano_black', cap_neg=True)
+    _rbox(mb, -0.0305, 0.0, 0.003, 0.0030, 0.020, 0.0040, 'car_chrome', bevel=0.0010)
+
+    # 3) Sculpted Satin Brushed-Aluminum 3-Spoke Y-Frame + Split Lower Sport Spoke!
+    for sy_sp in (-1.0, 1.0):
+        # Tapered horizontal spoke from airbag boss to 9/3 o'clock rim
+        sp_rings = []
+        for t, (y_off, z_off, w_z, d_x) in enumerate([
+            (0.052, -0.004, 0.026, 0.016),
+            (0.095, -0.006, 0.022, 0.014),
+            (r - 0.012, -0.004, 0.016, 0.012),
+        ]):
+            x_c = 0.002 + (0.006 if t == 0 else 0.0)
+            sp_rings.append([
+                (x_c - d_x, sy_sp * y_off, z_off + w_z),
+                (x_c + d_x, sy_sp * y_off, z_off + w_z * 0.8),
+                (x_c + d_x, sy_sp * y_off, z_off - w_z * 0.8),
+                (x_c - d_x, sy_sp * y_off, z_off - w_z),
+            ])
+        _loft(mb, sp_rings, 'car_alu', smooth=True, uv_scale=4.0, closed_v=True, flip=(sy_sp < 0))
+
+    # Split twin-strut 6-o'clock satin aluminum lower spoke (classic sport-luxury look!)
+    for sy_lo in (-1.0, 1.0):
+        strut(mb, (0.006, sy_lo * 0.024, -0.044), (0.002, sy_lo * 0.016, -(r * 0.82)), 0.010, 'car_alu')
+    # Gloss piano-black bridge inset at 6 o'clock
+    _rbox(mb, -0.002, 0.0, -(r * 0.62), 0.012, 0.032, 0.044, 'car_piano_black', bevel=0.004)
+
+    if not is_cart:
+        # 4) Sleek Piano-Black Multi-Function Button Pods (refined micro-LED pips + dark knurled thumb rollers!)
+        for sy_b in (-1.0, 1.0):
+            _rbox(mb, -0.010, sy_b * 0.095, -0.004, 0.014, 0.046, 0.032, 'car_piano_black', bevel=0.004)
+            # Subtle hairline backlit switch icons
+            for bz in (-0.008, 0.008):
+                for by_o in (-0.012, 0.012):
+                    box(mb, -0.018, sy_b * 0.095 + by_o, -0.004 + bz - 0.0015, 0.002, 0.0055, 0.0028, 'car_switch_glow')
+            # Sleek dark knurled metallic thumb scroll wheel
+            _cyl_x(mb, -0.019, sy_b * 0.095, -0.004, 0.0055, 0.009, 14, 'car_alu', cap_neg=True)
+
+        # 5) Sleek Sculpted Tapered Sport Shift Paddles tucked discreetly behind 9 & 3 spokes!
+        for sy_p in (-1.0, 1.0):
+            _rbox(mb, 0.034, sy_p * 0.110, 0.022, 0.006, 0.022, 0.052, 'car_piano_black', bevel=0.003)
+            _rbox(mb, 0.031, sy_p * 0.110, 0.040, 0.005, 0.018, 0.014, 'car_alu', bevel=0.002)
+
+    return mb
+
+
+def _add_door_card(mb, s0, s1, L, fbelt, fhw, fbot, fcab, side_sign, hx=0.0, hy=0.0, is_front=True):
+    """Build a complete sculpted luxury automotive interior door card (used for BOTH hinged Driver Door
+    AND static Passenger / Rear Doors inside the cabin!).
+    side_sign = +1 for left (driver) door, -1 for right (passenger) door.
+    When hx/hy are nonzero, coordinates are relative to hinge (for cardoor_L)."""
+    sm_c = 0.5 * (s0 + s1)
+    dlen = abs(s1 - s0)
+    cx = (sm_c - L / 2.0) - hx
+    hw_c = fhw(sm_c)
+    zb = fbelt(sm_c)
+    zf = fbot(sm_c) + 0.22
+    # Inner face Y position (inward toward cabin centerline by ~9 cm from outer skin)
+    y_skin = side_sign * (hw_c * 0.91) - hy
+    inw = -side_sign  # unit direction pointing INTO the cabin!
+
+    # 1) Smooth-shaded curved 3-tier door trim panel (upper soft-touch bolster -> perforated leather center -> lower hard pocket)
+    ns = 8
+    panel_rings = []
+    for i in range(ns):
+        s = s0 + (s1 - s0) * i / (ns - 1)
+        px = (s - L / 2.0) - hx
+        hw = fhw(s)
+        belt = fbelt(s)
+        bot = fbot(s) + 0.20
+        yb = side_sign * (hw * 0.90) - hy
+        # Curved cross-section from lower sill up to window beltline lip
+        prof = [
+            (yb + inw * 0.020, bot),
+            (yb + inw * 0.032, bot + (belt - bot) * 0.28),
+            (yb + inw * 0.048, bot + (belt - bot) * 0.56),
+            (yb + inw * 0.035, bot + (belt - bot) * 0.80),
+            (yb + inw * 0.056, belt - 0.035),
+            (yb + inw * 0.010, belt + 0.010),
+        ]
+        panel_rings.append([(px, py, pz) for (py, pz) in prof])
+    _loft(mb, panel_rings, 'car_dash_vinyl', smooth=True, uv_scale=1.0, flip=(side_sign < 0))
+
+    # 2) Stitched Perforated-Leather Center Door Insert + Satin Brushed-Aluminum Trim Blade!
+    ins_rings = []
+    for i in range(6):
+        t = 0.12 + 0.76 * i / 5.0
+        s = s0 + (s1 - s0) * t
+        px = (s - L / 2.0) - hx
+        yb = side_sign * (fhw(s) * 0.90) - hy
+        belt = fbelt(s)
+        ins_rings.append([
+            (px, yb + inw * 0.046, belt - 0.24),
+            (px, yb + inw * 0.055, belt - 0.16),
+            (px, yb + inw * 0.048, belt - 0.07),
+        ])
+    _loft(mb, ins_rings, 'car_leather_perf', smooth=True, uv_scale=1.2, flip=(side_sign < 0))
+    # Brushed aluminum horizontal accent trim blade + ambient LED accent strip
+    _rbox(mb, cx, y_skin + inw * 0.056, zb - 0.078, dlen * 0.76, 0.014, 0.022, 'car_alu', bevel=0.004)
+    if is_front:
+        box(mb, cx, y_skin + inw * 0.062, zb - 0.094, dlen * 0.70, 0.005, 0.006, 'car_switch_glow')
+
+    # 3) Contoured Padded Leather Armrest Shelf + Angled Ergonomic Grab Pull Handle
+    _rbox(mb, cx - 0.02, y_skin + inw * 0.075, zb - 0.255, dlen * 0.68, 0.088, 0.056, 'car_leather', bevel=0.016)
+    # Contrast stitch seam along armrest outer edge
+    tube(mb, [
+        (cx - dlen * 0.34, y_skin + inw * 0.115, zb - 0.232),
+        (cx + dlen * 0.30, y_skin + inw * 0.115, zb - 0.232),
+    ], 0.003, 6, 'car_stitch', caps=False)
+    # Angled grab handle bridge
+    strut(mb, (cx + 0.04, y_skin + inw * 0.088, zb - 0.23),
+          (cx + 0.19, y_skin + inw * 0.072, zb - 0.13), 0.017, 'car_leather')
+
+    # 4) Recessed Brushed-Chrome Door Release Latch & Lock Housing
+    lx = cx + dlen * 0.26
+    _rbox(mb, lx, y_skin + inw * 0.048, zb - 0.105, 0.125, 0.022, 0.048, 'car_carbon', bevel=0.005)
+    _rbox(mb, lx + 0.005, y_skin + inw * 0.062, zb - 0.105, 0.085, 0.014, 0.022, 'car_chrome', bevel=0.004)
+
+    # 5) Angled Power Window & Mirror Control Switch Pod (with backlit micro-LEDs!)
+    if is_front:
+        wx_p = cx + dlen * 0.17
+        _rbox(mb, wx_p, y_skin + inw * 0.086, zb - 0.222, 0.165, 0.044, 0.026, 'car_carbon', bevel=0.006)
+        n_sw = 4 if side_sign > 0 else 1
+        for k in range(n_sw):
+            sx_k = wx_p - 0.042 + k * 0.026
+            box(mb, sx_k, y_skin + inw * 0.086, zb - 0.208, 0.016, 0.020, 0.009, 'car_alu')
+            box(mb, sx_k, y_skin + inw * 0.086, zb - 0.199, 0.008, 0.006, 0.003, 'car_switch_glow')
+
+        # 6) Lower Circular Micro-Perforated Bose/Harman Speaker Grille + Satin Chrome Trim Ring!
+        sp_x = cx + dlen * 0.25
+        sp_z = max(zf + 0.11, zb - 0.43)
+        sp_y = y_skin + inw * 0.040
+        # Circular speaker disc facing into cabin (normal = inw along Y!)
+        n_sp = 20
+        r_sp = 0.078
+        disc_pts = [(sp_x + r_sp * math.cos(2 * math.pi * k / n_sp), sp_y + inw * 0.008,
+                     sp_z + r_sp * math.sin(2 * math.pi * k / n_sp)) for k in range(n_sp)]
+        mb.face(_facing(disc_pts, (0.0, inw, 0.0)), 'car_speaker', smooth=False, uvscale=2.2)
+        # Chrome speaker surround ring
+        for k in range(n_sp):
+            a0 = 2.0 * math.pi * k / n_sp
+            a1 = 2.0 * math.pi * (k + 1) / n_sp
+            r_in_s, r_out_s = r_sp - 0.004, r_sp + 0.009
+            q = [
+                (sp_x + r_in_s * math.cos(a0), sp_y + inw * 0.012, sp_z + r_in_s * math.sin(a0)),
+                (sp_x + r_in_s * math.cos(a1), sp_y + inw * 0.012, sp_z + r_in_s * math.sin(a1)),
+                (sp_x + r_out_s * math.cos(a1), sp_y + inw * 0.004, sp_z + r_out_s * math.sin(a1)),
+                (sp_x + r_out_s * math.cos(a0), sp_y + inw * 0.004, sp_z + r_out_s * math.sin(a0)),
+            ]
+            mb.face(_facing(q, (0.0, inw, 0.0)), 'car_alu', smooth=True)
+
+        # Lower Door Map & Bottle Pocket
+        _rbox(mb, cx - 0.06, y_skin + inw * 0.056, max(zf + 0.08, zb - 0.45), dlen * 0.44, 0.052, 0.13, 'car_dash_vinyl', bevel=0.010)
+        # A-pillar sail corner tweeter triangle!
+        tw_x = (s1 - L / 2.0) - hx - 0.07
+        _rbox(mb, tw_x, y_skin + inw * 0.036, zb + 0.055, 0.095, 0.024, 0.085, 'car_speaker', bevel=0.006)
+
+
+def _add_bucket_seat(mb, x_seat, sy, z_floor):
+    """Build an ergonomic multi-bolster luxury automotive bucket seat with smooth curved cushions,
+    perforated leather center inserts, side thigh & rib bolsters, contrast stitching, sculpted
+    reclined backrest, chrome headrest posts, and contoured leather headrest!"""
+    # 1) Sculpted Seat Cushion Base (smooth lofted thigh support with recessed perforated center!)
+    # Side thigh bolsters (smooth Nappa leather)
+    for sb in (-0.195, 0.195):
+        bol_rings = []
+        for t, (dx, dz, ry, rz) in enumerate([
+            (-0.22, 0.08, 0.058, 0.065),
+            (-0.04, 0.10, 0.066, 0.078),
+            (0.14, 0.115, 0.068, 0.082),
+            (0.25, 0.095, 0.052, 0.062),
+        ]):
+            ring = []
+            for k in range(10):
+                a = 2.0 * math.pi * k / 10
+                ring.append((x_seat + dx, sy + sb + ry * math.cos(a), z_floor + dz + rz * math.sin(a)))
+            bol_rings.append(ring)
+        _loft(mb, bol_rings, 'car_leather', smooth=True, uv_scale=2.2, closed_v=True, flip=True)
+
+    # Center seat cushion pad (perforated leather with horizontal pleats!)
+    _rbox(mb, x_seat + 0.02, sy, z_floor + 0.105, 0.46, 0.30, 0.125, 'car_leather_perf', bevel=0.022)
+    for px_p in (-0.08, 0.05, 0.16):
+        tube(mb, [(x_seat + px_p, sy - 0.14, z_floor + 0.168), (x_seat + px_p, sy + 0.14, z_floor + 0.168)],
+             0.004, 6, 'car_stitch', caps=False)
+
+    # 2) Reclined Ergonomic Backrest (14 deg natural recline back in -X!)
+    # Center perforated lumbar/torso panel lofted smoothly from lumbar up to shoulders
+    back_rings = []
+    for (dz, dx_rec, wy, th) in [
+        (0.15, -0.17, 0.155, 0.062),
+        (0.32, -0.20, 0.162, 0.068),  # sculpted lumbar curve
+        (0.50, -0.25, 0.165, 0.062),
+        (0.66, -0.29, 0.152, 0.056),
+        (0.75, -0.31, 0.128, 0.044),
+    ]:
+        ring = []
+        for k in range(12):
+            a = 2.0 * math.pi * k / 12
+            ring.append((x_seat + dx_rec + th * math.cos(a), sy + wy * math.sin(a), z_floor + dz))
+        back_rings.append(ring)
+    _loft(mb, back_rings, 'car_leather_perf', smooth=True, uv_scale=2.2, closed_v=True, flip=True)
+    mb.face(_facing(back_rings[-1], (0.0, 0.0, 1.0)), 'car_leather', smooth=True)
+
+    # Sculpted Side Rib & Shoulder Bolsters (wrap forward to cradle driver!)
+    for sb in (-0.185, 0.185):
+        sb_rings = []
+        for (dz, dx_rec, ry, rx) in [
+            (0.18, -0.14, 0.055, 0.072),
+            (0.36, -0.17, 0.062, 0.088),
+            (0.54, -0.22, 0.060, 0.084),
+            (0.70, -0.27, 0.048, 0.064),
+        ]:
+            ring = []
+            for k in range(10):
+                a = 2.0 * math.pi * k / 10
+                ring.append((x_seat + dx_rec + rx * math.cos(a), sy + sb + ry * math.sin(a), z_floor + dz))
+            sb_rings.append(ring)
+        _loft(mb, sb_rings, 'car_leather', smooth=True, uv_scale=2.2, closed_v=True, flip=True)
+        mb.face(_facing(sb_rings[-1], (0.0, 0.0, 1.0)), 'car_leather', smooth=True)
+
+    # 3) Twin Chrome Headrest Posts + Escutcheon Collars + Contoured Leather Headrest!
+    for hr in (-0.062, 0.062):
+        cyl(mb, x_seat - 0.30, sy + hr, z_floor + 0.74, 0.014, 0.018, 10, 'car_carbon', cap_top=True)
+        cyl(mb, x_seat - 0.30, sy + hr, z_floor + 0.75, 0.007, 0.085, 10, 'car_chrome', cap_top=True)
+    _rbox(mb, x_seat - 0.285, sy, z_floor + 0.875, 0.115, 0.24, 0.19, 'car_leather', bevel=0.032)
+
+
+def _add_interior(mb, K, kind='sedan', include_wheel=False):
+    """Build studio-grade photorealistic 1st-person automotive cabin interior:
+    - Sealed curved woven Alcantara headliner + sculpted A/B/C pillars + black rubber weatherstripping
+    - Multi-tier curved soft-touch micro-pebbled dashboard with French-stitched brow & hooded instrument binnacle
+    - Exact 0..1 UV-mapped 2K Backlit Instrument Cluster + twin 3D beveled circular satin-chrome gauge bezels
+    - Angled 2K CarPlay/San Onofre GPS Infotainment Touchscreen in piano-black/chrome bezel
+    - Multi-vane slatted HVAC vents + 2K Backlit Climate Control Panel + 3 real 3D knurled aluminum rotary dials + push-start
+    - Swept center console bridge with leather knee pads, carbon trim, 2K illuminated PRNDL gate, stitched leather shift boot,
+      ergonomic shift knob, chrome-ringed twin cupholders, electronic parking brake, double-stitched padded armrest
+    - Complete sculpted passenger & rear door cards, B-pillar retractable seatbelts, ribbed floor carpet + pedal box
+    - Overhead dome/map-light console, frameless auto-dimming rearview mirror with frit mount, sun visors with vanity flaps
+    - Ergonomic multi-bolster perforated leather bucket seats & rear bench!"""
     L = K['L']
     fbelt, fhw, fbot, fcab = pchip(K['belt']), pchip(K['hw']), pchip(K['bot']), pchip(K['cab'])
     s_front, s_mid, s_rear = K['doors'][0], K['doors'][1], K['doors'][2]
+    cab0, cab1 = K['cab'][0][0], K['cab'][-1][0]
     x_dash = s_front - L / 2.0 + 0.08
     x_seat_f = (s_front + s_mid) * 0.5 - L / 2.0 - 0.14
     x_seat_r = (s_mid + s_rear) * 0.5 - L / 2.0 - 0.10
-    hw_cab = fhw(s_mid) * 0.80
+    hw_cab = fhw(s_mid) * 0.85
     z_floor = fbot(s_mid) + 0.18
     z_belt = fbelt(s_mid)
     z_roof = fcab(0.5 * (s_front + s_mid))
+    y_drv = _driver_y(kind)
 
-    # Interior floor, firewall bulkhead, footwell pedals & sculpted center console tunnel
-    cab_len = max(1.1, (s_front - s_rear) + 0.25)
+    # =========================================================================
+    # 1. SEALED INTERIOR FLOOR CARPET TUB, FIREWALL & PEDAL BOX
+    # =========================================================================
+    cab_len = max(1.15, (s_front - s_rear) + 0.36)
     cab_cx = 0.5 * (s_front + s_rear) - L / 2.0
-    box(mb, cab_cx, 0.0, z_floor, cab_len, hw_cab * 1.9, 0.06, 'car_interior')
-    box(mb, cab_cx + 0.15, 0.0, z_floor + 0.06, cab_len * 0.78, 0.25, 0.26, 'car_interior')
-    # Driver brushed-aluminum brake & gas pedals + dead pedal in footwell
-    for py_p, pw_p, ph_p in ((0.27, 0.065, 0.12), (0.38, 0.095, 0.085), (0.52, 0.08, 0.15)):
-        box(mb, x_dash + 0.05, py_p, z_floor + 0.14, 0.025, pw_p, ph_p, 'steel_galv')
-    # Center console leather armrest lid + twin recessed cupholders + chrome-trimmed gear shifter & handbrake
-    box(mb, x_seat_f - 0.06, 0.0, z_floor + 0.32, 0.44, 0.22, 0.085, 'leather_dark')
-    for cx_cup in (x_dash - 0.50, x_dash - 0.40):
-        cyl(mb, cx_cup, 0.0, z_floor + 0.315, 0.042, 0.018, 12, 'paint_black', cap_top=True)
-    box(mb, x_dash - 0.26, 0.0, z_floor + 0.32, 0.18, 0.14, 0.04, 'paint_black')
-    strut(mb, (x_dash - 0.26, 0.0, z_floor + 0.34), (x_dash - 0.22, 0.0, z_floor + 0.50), 0.016, 'car_chrome')
-    cyl(mb, x_dash - 0.22, 0.0, z_floor + 0.49, 0.029, 0.048, 12, 'leather_dark', cap_top=True)
-    strut(mb, (x_dash - 0.34, 0.08, z_floor + 0.33), (x_dash - 0.48, 0.08, z_floor + 0.42), 0.016, 'paint_black')
+    box(mb, cab_cx, 0.0, z_floor - 0.02, cab_len, hw_cab * 1.94, 0.06, 'car_carpet', uvs=1.2)
+    # Forward firewall bulkhead closing footwells completely (zero sky/road leak!)
+    box(mb, x_dash + 0.24, 0.0, z_floor, 0.06, hw_cab * 1.92, (z_belt - z_floor) + 0.04, 'car_carpet', uvs=1.0)
+    # Driver molded rubber heel-pad floor mat
+    _rbox(mb, x_dash - 0.24, y_drv, z_floor + 0.045, 0.52, 0.44, 0.014, 'car_rubber', bevel=0.004)
+    # Sculpted brushed-aluminum + rubber-ribbed Pedal Box (gas, wide brake, dead footrest) on steel arms!
+    for py_p, pw_p, ph_p, px_o in ((y_drv - 0.12, 0.055, 0.135, 0.05), (y_drv + 0.00, 0.105, 0.075, 0.02), (y_drv + 0.145, 0.078, 0.16, 0.07)):
+        strut(mb, (x_dash + 0.18, py_p, z_floor + 0.34), (x_dash + px_o + 0.01, py_p, z_floor + 0.16), 0.010, 'steel_dark')
+        _rbox(mb, x_dash + px_o, py_p, z_floor + 0.15, 0.018, pw_p, ph_p, 'car_alu', bevel=0.004)
+        for rz_g in (-0.032, 0.0, 0.032):
+            box(mb, x_dash + px_o - 0.010, py_p, z_floor + 0.15 + rz_g, 0.005, pw_p * 0.72, 0.012, 'car_rubber')
 
-    # Multi-tier sculpted Dashboard + soft curved upper cowl + twin recessed circular gauge pods!
-    box(mb, x_dash, 0.0, z_belt - 0.30, 0.38, hw_cab * 1.92, 0.28, 'car_interior')
-    box(mb, x_dash - 0.02, 0.0, z_belt - 0.04, 0.34, hw_cab * 1.86, 0.065, 'paint_black')
-    # Driver hooded gauge cluster binnacle (+Y driver side) with twin circular speedometer/tachometer pods + red needles!
-    box(mb, x_dash - 0.08, 0.38, z_belt - 0.02, 0.20, 0.48, 0.145, 'paint_black')
-    box(mb, x_dash - 0.175, 0.38, z_belt + 0.015, 0.012, 0.42, 0.105, 'car_interior')
-    for gy_pod in (0.27, 0.49):
-        # Recessed circular chrome bezel + illuminated dial ring + red pointer needle (oriented facing -X)
-        box(mb, x_dash - 0.184, gy_pod, z_belt + 0.015, 0.018, 0.115, 0.105, 'paint_black')
-        box(mb, x_dash - 0.194, gy_pod, z_belt + 0.015, 0.008, 0.095, 0.088, 'car_dash_glow')
-        box(mb, x_dash - 0.199, gy_pod, z_belt + 0.022, 0.005, 0.010, 0.046, 'paint_red')
-    # Central digital gear/trip MID screen between tachometer & speedometer
-    box(mb, x_dash - 0.194, 0.38, z_belt + 0.015, 0.008, 0.075, 0.082, 'mcr_crt_cyan')
+    # =========================================================================
+    # 2. SEALED CURVED WOVEN HEADLINER, A/B/C PILLARS & WEATHERSTRIPPING
+    # =========================================================================
+    r0, r1 = K['roof']
+    ns_hl = 10
+    hl_rings = []
+    for i in range(ns_hl):
+        s = (r0 - 0.06) + ((r1 + 0.06) - (r0 - 0.06)) * i / (ns_hl - 1)
+        px = s - L / 2.0
+        belt = fbelt(s)
+        hw = fhw(s)
+        k = max(0.05, fcab(s) - belt)
+        hgb = hw * 0.87
+        tumble = 0.24 * min(1.0, k / 0.35) * (hw / 0.93)
+        hgt = max(0.35, hgb - tumble) * 0.94
+        zr = belt + k - 0.025  # inset 2.5 cm below outer painted roof skin
+        # Smooth arched cross-section from right (-Y) across ceiling crown to left (+Y), normal facing DOWN!
+        ring = []
+        for j in range(9):
+            u = -1.0 + 2.0 * j / 8.0
+            py = u * hgt
+            pz = zr + 0.035 * (1.0 - u * u) - 0.025 * (u ** 4)
+            ring.append((px, py, pz))
+        hl_rings.append(ring)
+    _loft(mb, hl_rings, 'car_headliner', smooth=True, uv_scale=1.0, flip=True)
 
-    # Center stack: Plant GPS Infotainment Touchscreen + flanking HVAC louver vents + 3 rotary climate knobs + hazard button!
-    box(mb, x_dash - 0.16, 0.0, z_belt - 0.06, 0.045, 0.32, 0.19, 'paint_black')
-    box(mb, x_dash - 0.184, 0.0, z_belt - 0.055, 0.010, 0.27, 0.145, 'mcr_crt_cyan')
-    # Flanking slatted HVAC air vents (driver side, center pair, passenger side)
-    for vy_v in (-0.62, -0.22, 0.18, 0.66):
-        box(mb, x_dash - 0.178, vy_v, z_belt - 0.07, 0.024, 0.11, 0.075, 'paint_black')
-        for vz_s in (-0.020, 0.0, 0.020):
-            box(mb, x_dash - 0.191, vy_v, z_belt - 0.07 + vz_s, 0.008, 0.095, 0.008, 'steel_galv')
-    # 3 rotary HVAC dials + red hazard triangle switch below infotainment screen
-    for ky_d in (-0.075, 0.0, 0.075):
-        box(mb, x_dash - 0.186, ky_d, z_belt - 0.185, 0.022, 0.036, 0.036, 'car_chrome')
-    box(mb, x_dash - 0.186, 0.0, z_belt - 0.142, 0.016, 0.028, 0.018, 'paint_red')
-    # Brushed aluminum dash trim accent bar & passenger glovebox seam
-    box(mb, x_dash - 0.185, -0.38, z_belt - 0.07, 0.015, 0.44, 0.026, 'car_chrome')
-    box(mb, x_dash - 0.182, -0.38, z_belt - 0.20, 0.018, 0.42, 0.16, 'car_interior')
+    # Rear cab bulkhead for pickup / cargo van so cabin is 100% enclosed behind driver
+    if kind in ('pickup', 'van'):
+        s_bk = K['doors'][-1] - (0.04 if kind == 'pickup' else 0.10)
+        x_bk = s_bk - L / 2.0
+        box(mb, x_bk, 0.0, z_floor, 0.06, hw_cab * 1.88, (z_belt - z_floor) + 0.04, 'car_carpet')
+        if kind == 'van':
+            box(mb, x_bk, 0.0, z_belt, 0.06, hw_cab * 1.72, z_roof - z_belt - 0.02, 'steel_dark')
 
-    # Steering column housing + turn-signal (left) & wiper (right) stalks!
-    sw_x, sw_y, sw_z = steer_pos('sedan') if K is KINDS['sedan'] else (x_dash - 0.25, 0.38, z_belt - 0.01)
-    strut(mb, (x_dash + 0.04, sw_y, z_belt - 0.10), (sw_x + 0.02, sw_y, sw_z), 0.044, 'paint_black')
-    strut(mb, (sw_x + 0.06, sw_y + 0.03, sw_z - 0.01), (sw_x + 0.05, sw_y + 0.16, sw_z + 0.03), 0.009, 'paint_black')  # turn-signal stalk
-    strut(mb, (sw_x + 0.06, sw_y - 0.03, sw_z - 0.01), (sw_x + 0.05, sw_y - 0.15, sw_z + 0.02), 0.009, 'paint_black')  # wiper stalk
-    if include_wheel:
-        # Static merged traffic car gets a baked-in steering wheel
-        mb.merge(steerwheel('sedan'), sw_x, sw_y, sw_z)
-
-    # Interior A-pillars framing the windshield + twin folded sun visors + overhead dome light console + rear-view mirror!
-    x_wind_top = K['roof'][1] - L / 2.0 + 0.06
+    # Sculpted 20-segment Oval Interior A-Pillars, B-Pillars (with seatbelts!), C-Pillars + rubber door seals
+    x_wind_top = r1 - L / 2.0 + 0.05
+    x_wind_bot = cab1 - L / 2.0 - 0.04
+    z_wind_top = fcab(r1) - 0.03
+    hw_wt = fhw(r1) * 0.65
+    hw_wb = fhw(cab1) * 0.84
     for sy in (-1.0, 1.0):
-        strut(mb, (x_dash + 0.04, sy * hw_cab * 0.94, z_belt),
-              (x_wind_top, sy * hw_cab * 0.78, z_roof - 0.04), 0.038, 'car_interior')
-        # Folded sun visor panel against upper windshield header
-        box(mb, x_wind_top - 0.03, sy * 0.36, z_roof - 0.065, 0.13, 0.34, 0.024, 'fabric_grey')
-    box(mb, x_wind_top - 0.04, 0.0, z_roof - 0.05, 0.14, hw_cab * 1.56, 0.06, 'car_interior')
-    # Overhead map/dome light console
-    box(mb, x_wind_top - 0.16, 0.0, z_roof - 0.055, 0.16, 0.18, 0.03, 'paint_black')
-    box(mb, x_wind_top - 0.16, 0.0, z_roof - 0.068, 0.10, 0.12, 0.01, 'lamp')
-    strut(mb, (x_wind_top - 0.02, 0.0, z_roof - 0.06), (x_wind_top - 0.06, 0.0, z_roof - 0.16), 0.014, 'paint_black')
-    box(mb, x_wind_top - 0.08, 0.0, z_roof - 0.18, 0.035, 0.22, 0.065, 'paint_black')
-    box(mb, x_wind_top - 0.098, 0.0, z_roof - 0.18, 0.008, 0.19, 0.048, 'car_chrome')
+        # Smooth 20-segment contoured cloth-wrapped A-pillar trim (zero octagonal faceting!)
+        _oval_pillar(mb, (x_wind_bot, sy * hw_wb, z_belt - 0.02),
+                     (x_wind_top, sy * hw_wt, z_wind_top), 0.044, 0.032, 'car_headliner', seg=20)
+        # Inner black rubber windshield gasket / ceramic frit side edge
+        _oval_pillar(mb, (x_wind_bot + 0.018, sy * (hw_wb - 0.026), z_belt),
+                     (x_wind_top + 0.018, sy * (hw_wt - 0.022), z_wind_top), 0.013, 0.010, 'car_rubber', seg=12)
 
-    # Contoured front bucket seats with sculpted thigh/rib side bolsters & twin chrome headrest rods!
-    for sy in (0.39, -0.39):
-        box(mb, x_seat_f + 0.06, sy, z_floor + 0.08, 0.48, 0.44, 0.13, 'car_interior')
-        box(mb, x_seat_f - 0.18, sy, z_floor + 0.20, 0.13, 0.42, 0.56, 'car_interior')
-        for sb in (-0.21, 0.21):
-            box(mb, x_seat_f + 0.05, sy + sb, z_floor + 0.13, 0.44, 0.08, 0.11, 'leather_dark')
-            box(mb, x_seat_f - 0.15, sy + sb, z_floor + 0.24, 0.14, 0.08, 0.44, 'leather_dark')
-        for hr in (-0.06, 0.06):
-            cyl(mb, x_seat_f - 0.19, sy + hr, z_floor + 0.74, 0.008, 0.08, 6, 'car_chrome', cap_top=True)
-        box(mb, x_seat_f - 0.20, sy, z_floor + 0.80, 0.11, 0.23, 0.18, 'leather_dark')
+        # Sculpted B-pillar post (between front & rear doors) + Retractable Seatbelt + Chrome D-ring!
+        x_bp = s_mid - L / 2.0
+        z_bp_top = fcab(s_mid) - 0.04
+        y_bp_bot = sy * fhw(s_mid) * 0.88
+        y_bp_top = sy * fhw(s_mid) * 0.66
+        _oval_pillar(mb, (x_bp, y_bp_bot, z_floor + 0.12), (x_bp, y_bp_bot * 0.96, z_belt), 0.056, 0.042, 'car_dash_vinyl', seg=16)
+        _oval_pillar(mb, (x_bp, y_bp_bot * 0.96, z_belt), (x_bp, y_bp_top, z_bp_top), 0.050, 0.036, 'car_headliner', seg=16)
+        # Black rubber door weatherstripping along B-pillar
+        _oval_pillar(mb, (x_bp + 0.038, y_bp_bot * 0.98, z_floor + 0.14), (x_bp + 0.034, y_bp_top * 1.02, z_bp_top), 0.013, 0.012, 'car_rubber', seg=10)
+        # Seatbelt upper chrome D-ring anchor + diagonal nylon webbing strap + metallic latch tongue!
+        _rbox(mb, x_bp - 0.01, y_bp_top - sy * 0.045, z_bp_top - 0.12, 0.024, 0.018, 0.046, 'car_chrome', bevel=0.004)
+        _oval_pillar(mb, (x_bp - 0.01, y_bp_top - sy * 0.048, z_bp_top - 0.14),
+                     (x_bp - 0.02, y_bp_bot - sy * 0.045, z_floor + 0.22), 0.022, 0.005, 'car_rubber', seg=10)
 
-    # Rear bench seat (except cargo van)
+        # Sculpted C-pillar post at rear of cabin
+        x_cp = s_rear - L / 2.0
+        z_cp_top = fcab(max(r0, s_rear)) - 0.05
+        _oval_pillar(mb, (x_cp, sy * fhw(s_rear) * 0.86, z_belt - 0.02),
+                     (x_cp + 0.06, sy * fhw(s_rear) * 0.65, z_cp_top), 0.054, 0.040, 'car_headliner', seg=16)
+
+    # Upper & Lower Windshield Ceramic-Frit Black Trim Border (gives real optical glass framing!)
+    strut(mb, (x_wind_top + 0.02, -hw_wt, z_wind_top - 0.005),
+          (x_wind_top + 0.02, hw_wt, z_wind_top - 0.005), 0.022, 'car_rubber')
+    strut(mb, (x_wind_bot + 0.03, -hw_wb, z_belt + 0.012),
+          (x_wind_bot + 0.03, hw_wb, z_belt + 0.012), 0.018, 'car_rubber')
+
+    # =========================================================================
+    # 3. OVERHEAD DOME CONSOLE, TUCKED SUN VISORS & SLEEK FRAMELESS REARVIEW MIRROR
+    # =========================================================================
+    # Sculpted windshield header bolster (tucked cleanly flush to roof edge)
+    _rbox(mb, x_wind_top - 0.03, 0.0, z_wind_top + 0.002, 0.12, hw_wt * 1.92, 0.040, 'car_headliner', bevel=0.012)
+    # Overhead map-light & sunglasses console
+    _rbox(mb, x_wind_top - 0.19, 0.0, z_wind_top - 0.006, 0.19, 0.19, 0.030, 'car_dash_vinyl', bevel=0.008)
+    _rbox(mb, x_wind_top - 0.22, 0.0, z_wind_top - 0.020, 0.080, 0.135, 0.006, 'car_piano_black', bevel=0.002)
+    for my_l in (-0.054, 0.054):
+        _rbox(mb, x_wind_top - 0.13, my_l, z_wind_top - 0.021, 0.044, 0.040, 0.006, 'car_dome_lens', bevel=0.002)
+    _rbox(mb, x_wind_top - 0.13, 0.0, z_wind_top - 0.021, 0.036, 0.040, 0.006, 'car_speaker', bevel=0.002)
+
+    # Sleek Folded-Up Driver & Passenger Sun Visors (tucked cleanly against roof header, never blocking view!)
+    for sy in (-1.0, 1.0):
+        _rbox(mb, x_wind_top - 0.05, sy * 0.34, z_wind_top - 0.016, 0.125, 0.32, 0.016, 'car_headliner', bevel=0.006)
+        _rbox(mb, x_wind_top - 0.05, sy * 0.34, z_wind_top - 0.023, 0.075, 0.15, 0.004, 'car_dash_vinyl', bevel=0.002)
+
+    # Ceramic-frit ADAS camera housing + curved stalk + Sleek Compact Auto-Dimming Rearview Mirror!
+    _rbox(mb, x_wind_top + 0.03, 0.0, z_wind_top - 0.032, 0.075, 0.085, 0.058, 'car_rubber', bevel=0.010)
+    strut(mb, (x_wind_top + 0.00, 0.0, z_wind_top - 0.042), (x_wind_top - 0.040, 0.0, z_wind_top - 0.112), 0.009, 'car_rubber')
+    _rbox(mb, x_wind_top - 0.048, 0.0, z_wind_top - 0.120, 0.022, 0.215, 0.056, 'car_rubber', bevel=0.006)
+    # Tinted auto-dimming mirror glass face (facing -X toward driver!)
+    box(mb, x_wind_top - 0.060, 0.0, z_wind_top - 0.144, 0.004, 0.204, 0.048, 'car_mirror_glass')
+    box(mb, x_wind_top - 0.062, 0.0, z_wind_top - 0.145, 0.002, 0.005, 0.003, 'mcr_led_green')
+
+    # =========================================================================
+    # 4. SCULPTED MULTI-TIER CURVED DASHBOARD WITH HOLLOW HOODED GAUGE BINNACLE
+    # =========================================================================
+    # High-res 36-segment curved soft-touch dashboard cowl sweeping smoothly from passenger (-Y) to driver (+Y)
+    # with a true hollow anti-glare eyebrow hood over gauges and a clean flat center deck for the floating GPS screen!
+    ny_d = 36
+    dash_rings = []
+    for i in range(ny_d + 1):
+        u = -1.0 + 2.0 * i / ny_d  # -1 (passenger) -> +1 (driver)
+        py = u * (hw_cab * 0.97)
+        # Gentle automotive cockpit wrap-around curvature
+        wrap_x = -0.052 * (u * u)
+        # Broad flat-topped super-Gaussian binnacle eyebrow arch smoothly centered over y_drv!
+        dy = abs(py - y_drv)
+        arch = 0.088 * math.exp(-((dy / 0.255) ** 4) * 1.35) if dy < 0.44 else 0.0
+        # Hollow recessed cavity mask: 1.0 across full gauge cluster width, smoothly 0.0 outside binnacle cheeks!
+        cav = 1.0 - _sm((dy - 0.195) / 0.052)
+        z_top = z_belt + 0.018 + arch
+        # Cross-section: brow overhangs driver gauge cavity (-0.065 * cav), stays sleekly recessed (-0.155) at center so
+        # the floating 2K GPS infotainment display sits cleanly proud in front with ZERO clipping!
+        prof = [
+            (x_dash + 0.22, z_belt + 0.004),                                              # windshield base cowl
+            (x_dash + 0.05 + wrap_x, z_top + 0.004),                                      # upper dash deck
+            (x_dash - 0.125 + wrap_x - 0.058 * cav, z_top),                               # sculpted brow peak
+            (x_dash - 0.158 + wrap_x - 0.068 * cav, z_top - 0.020),                       # rounded brow lip
+            (x_dash - 0.152 + wrap_x + 0.098 * cav, z_top - 0.028 - 0.014 * (1.0 - cav)), # recessed cavity ceiling
+            (x_dash - 0.150 + wrap_x + 0.102 * cav, z_belt - 0.068),                      # recessed cavity back wall
+            (x_dash - 0.152 + wrap_x, z_belt - 0.098),                                    # lower binnacle shelf
+            (x_dash - 0.115 + wrap_x, z_belt - 0.235),                                    # mid fascia / glovebox plane
+            (x_dash - 0.020 + wrap_x, z_belt - 0.345),                                    # lower knee bolster
+            (x_dash + 0.22, z_belt - 0.360),                                              # sealed under-dash kick panel to firewall!
+        ]
+        dash_rings.append([(px, py, pz) for (px, pz) in prof])
+    _loft(mb, dash_rings, 'car_dash_vinyl', smooth=True, uv_scale=1.0, flip=False)
+
+    # Windshield defroster vent grille recessed along upper cowl
+    _rbox(mb, x_dash + 0.12, 0.0, z_belt + 0.016, 0.062, hw_cab * 1.24, 0.010, 'car_speaker', bevel=0.003)
+
+    # Sweeping Satin Brushed-Aluminum Dashboard Trim Blade (passenger side + subtle ambient light strip!)
+    _rbox(mb, x_dash - 0.158, -0.44, z_belt - 0.095, 0.018, hw_cab * 0.68, 0.028, 'car_alu', bevel=0.005)
+    box(mb, x_dash - 0.168, -0.44, z_belt - 0.112, 0.004, hw_cab * 0.64, 0.004, 'car_switch_glow')
+    # Passenger glovebox recessed door + chrome handle latch
+    _rbox(mb, x_dash - 0.128, -0.45, z_belt - 0.215, 0.026, 0.44, 0.165, 'car_dash_vinyl', bevel=0.010)
+    _rbox(mb, x_dash - 0.144, -0.29, z_belt - 0.155, 0.012, 0.085, 0.018, 'car_alu', bevel=0.003)
+
+    # =========================================================================
+    # 5. RECESSED 2K BACKLIT INSTRUMENT GAUGE CLUSTER + TWIN 3D CHROME BEZELS!
+    # =========================================================================
+    gx, gy, gz, gw, gh = gauge_pos(kind)
+    # Sleek recessed piano-black instrument backing frame tucked 100% INSIDE the curved binnacle arch (zero poke-out!)
+    _rbox(mb, gx + 0.010, gy, gz, 0.016, gw + 0.022, gh + 0.016, 'car_carbon', bevel=0.004)
+    # Exact 0..1 UV-mapped 2K Gauge Cluster Face facing -X (100% unobstructed inside hollow hood!)
+    x_gface = gx
+    _uv_quad(
+        mb,
+        (x_gface, gy + gw * 0.5, gz - gh * 0.5),  # pBL (driver left, bottom) -> u=0, v=0
+        (x_gface, gy - gw * 0.5, gz - gh * 0.5),  # pBR (driver right, bottom) -> u=1, v=0
+        (x_gface, gy - gw * 0.5, gz + gh * 0.5),  # pTR (driver right, top) -> u=1, v=1
+        (x_gface, gy + gw * 0.5, gz + gh * 0.5),  # pTL (driver left, top) -> u=0, v=1
+        'car_gauge_cluster',
+    )
+    # Twin true 3D beveled circular satin-aluminum gauge bezels matching exact U=0.235 (Tach) & U=0.765 (Speed) centers!
+    y_tach = gy + (0.5 - 0.235) * gw
+    y_speed = gy - (0.765 - 0.5) * gw
+    r_dial = (336.0 / 768.0) * gh  # exact 1:1 match to 2K texture dial circle!
+    _bezel_ring_x(mb, x_gface + 0.002, y_tach, gz, r_dial - 0.002, r_dial + 0.007, 0.018, 32, 'car_alu')
+    _bezel_ring_x(mb, x_gface + 0.002, y_speed, gz, r_dial - 0.002, r_dial + 0.007, 0.018, 32, 'car_alu')
+    # If static traffic car (include_wheel=True), bake static red needles at idle so traffic interiors look real too!
+    if include_wheel:
+        mb.merge(gauge_needle(), x_gface - 0.004, y_tach, gz)
+        mb.merge(gauge_needle(), x_gface - 0.004, y_speed, gz)
+
+    # =========================================================================
+    # 6. CENTER STACK: 2K GPS INFOTAINMENT + SLATTED VENTS + 2K HVAC + KNOBS
+    # =========================================================================
+    # Sleek floating OEM beveled piano-black + satin-aluminum infotainment touchscreen (100% proud & unobstructed!)
+    ix = x_dash - 0.196
+    iz = z_belt - 0.028
+    iw, ih = 0.285, 0.160  # exact 16:9 aspect matching 2048x1152 auto_infotainment_2k.png!
+    _rbox(mb, ix + 0.014, 0.0, iz, 0.028, iw + 0.022, ih + 0.020, 'car_piano_black', bevel=0.006)
+    _rbox(mb, ix + 0.020, 0.0, iz, 0.012, iw + 0.028, ih + 0.026, 'car_alu', bevel=0.004)
+    # Exact 0..1 UV-mapped 2K San Onofre Coastal GPS / CarPlay Display!
+    x_if = ix - 0.002
+    _uv_quad(
+        mb,
+        (x_if,  iw * 0.5, iz - ih * 0.5),
+        (x_if, -iw * 0.5, iz - ih * 0.5),
+        (x_if, -iw * 0.5, iz + ih * 0.5),
+        (x_if,  iw * 0.5, iz + ih * 0.5),
+        'car_infotainment',
+    )
+
+    # Sculpted Multi-Vane Slatted HVAC Air Vents (center pair below screen + outer driver & passenger vents!)
+    vent_specs = [
+        (x_dash - 0.165,  0.078, z_belt - 0.145, 0.115, 0.044),  # center-left
+        (x_dash - 0.165, -0.078, z_belt - 0.145, 0.115, 0.044),  # center-right
+        (x_dash - 0.185,  hw_cab * 0.78, z_belt - 0.055, 0.110, 0.068),  # driver outer
+        (x_dash - 0.185, -hw_cab * 0.78, z_belt - 0.055, 0.110, 0.068),  # passenger outer
+    ]
+    for (vx, vy, vz, vw, vh) in vent_specs:
+        _rbox(mb, vx + 0.012, vy, vz, 0.026, vw + 0.018, vh + 0.016, 'car_alu', bevel=0.005)
+        box(mb, vx + 0.006, vy, vz - vh * 0.45, 0.014, vw, vh * 0.90, 'car_rubber')  # deep dark vent duct cavity
+        for k_v in (-0.28, 0.0, 0.28):
+            box(mb, vx - 0.002, vy, vz + vh * k_v - 0.0025, 0.014, vw * 0.94, 0.005, 'car_carbon')
+        # Chrome center airflow direction thumb-slider tab!
+        _rbox(mb, vx - 0.009, vy, vz, 0.008, 0.018, 0.014, 'car_chrome', bevel=0.002)
+
+    # Backlit 2K Dual-Zone Climate Control Panel below center vents!
+    hx_p = x_dash - 0.160
+    hz_p = z_belt - 0.228
+    hw_p, hh_p = 0.245, 0.092  # exact 2.67:1 aspect matching 1024x384 auto_hvac_panel_2k.png!
+    _rbox(mb, hx_p + 0.014, 0.0, hz_p, 0.028, hw_p + 0.024, hh_p + 0.018, 'car_carbon', bevel=0.006)
+    _uv_quad(
+        mb,
+        (hx_p - 0.002,  hw_p * 0.5, hz_p - hh_p * 0.5),
+        (hx_p - 0.002, -hw_p * 0.5, hz_p - hh_p * 0.5),
+        (hx_p - 0.002, -hw_p * 0.5, hz_p + hh_p * 0.5),
+        (hx_p - 0.002,  hw_p * 0.5, hz_p + hh_p * 0.5),
+        'car_hvac_panel',
+    )
+
+    # 3 Real 3D Cylindrical Knurled Satin-Aluminum HVAC Rotary Dials (Driver Temp, Fan, Passenger Temp!)
+    for ky_d in (0.105, 0.0, -0.105):
+        _bezel_ring_x(mb, hx_p - 0.001, ky_d, hz_p - 0.068, 0.016, 0.021, 0.022, 20, 'car_alu')
+        _cyl_x(mb, hx_p - 0.024, ky_d, hz_p - 0.068, 0.016, 0.020, 20, 'car_carbon', cap_neg=True)
+        box(mb, hx_p - 0.025, ky_d, hz_p - 0.060, 0.003, 0.004, 0.008, 'car_switch_glow')
+
+    # Chrome-Ringed Red/Illuminated Push-Button Engine START/STOP beside Steering Column!
+    _bezel_ring_x(mb, x_dash - 0.158, y_drv - 0.175, z_belt - 0.135, 0.014, 0.019, 0.012, 20, 'car_chrome')
+    _cyl_x(mb, x_dash - 0.171, y_drv - 0.175, z_belt - 0.135, 0.014, 0.010, 20, 'paint_red', cap_neg=True)
+
+    # =========================================================================
+    # 7. SWEPT CENTER CONSOLE BRIDGE, SHIFTER BOOT, 2K PRNDL GATE & ARMREST
+    # =========================================================================
+    # Lofted continuous center console tunnel sweeping smoothly from dashboard stack to rear armrest!
+    con_rings = []
+    for (cx_c, w_bot, w_top, z_c) in [
+        (x_dash - 0.06, 0.18, 0.15, z_belt - 0.28),
+        (x_dash - 0.22, 0.17, 0.145, z_floor + 0.34),
+        (x_dash - 0.45, 0.165, 0.140, z_floor + 0.33),
+        (x_seat_f - 0.22, 0.165, 0.140, z_floor + 0.33),
+    ]:
+        con_rings.append([
+            (cx_c, -w_bot, z_floor + 0.02),
+            (cx_c, -w_top, z_c - 0.02),
+            (cx_c, -w_top * 0.88, z_c),
+            (cx_c,  w_top * 0.88, z_c),
+            (cx_c,  w_top, z_c - 0.02),
+            (cx_c,  w_bot, z_floor + 0.02),
+        ])
+    _loft(mb, con_rings, 'car_dash_vinyl', smooth=True, uv_scale=1.2, flip=True)
+
+    # Gloss 2x2 Carbon/Piano-Black Top Trim Plate + Satin Aluminum Side Rails along console!
+    z_con = z_floor + 0.336
+    _rbox(mb, x_dash - 0.36, 0.0, z_con, 0.44, 0.22, 0.020, 'car_carbon', bevel=0.006)
+    for sy_r in (-0.115, 0.115):
+        # Soft stitched leather knee bolsters flanking center console
+        _rbox(mb, x_dash - 0.22, sy_r * 1.18, z_floor + 0.26, 0.36, 0.042, 0.11, 'car_leather', bevel=0.014)
+        _rbox(mb, x_dash - 0.36, sy_r, z_con + 0.006, 0.44, 0.016, 0.016, 'car_alu', bevel=0.004)
+
+    # Illuminated 2K PRNDL Shifter Gate Plate (cleanly positioned on center console behind HVAC stack!)
+    sx_sh = x_dash - 0.35
+    gw_p, gl_p = 0.088, 0.176  # 1:2 aspect matching 512x1024 auto_prndl_gate_2k.png!
+    # Top face: driver's left is +Y, forward (P) is +X, rear (S) is -X!
+    _uv_quad(
+        mb,
+        (sx_sh - gl_p * 0.5,  gw_p * 0.5, z_con + 0.013),  # BL (rear-left -> u=0, v=0)
+        (sx_sh - gl_p * 0.5, -gw_p * 0.5, z_con + 0.013),  # BR (rear-right -> u=1, v=0)
+        (sx_sh + gl_p * 0.5, -gw_p * 0.5, z_con + 0.013),  # TR (front-right -> u=1, v=1)
+        (sx_sh + gl_p * 0.5,  gw_p * 0.5, z_con + 0.013),  # TL (front-left -> u=0, v=1)
+        'car_prndl_gate',
+    )
+
+    # Sculpted Stitched Leather Shifter Boot + Satin Collar + Low-Profile Sport-Luxury Shift Knob!
+    sh_y = -0.014
+    boot_rings = []
+    for (dz_b, rx_b, ry_b) in [
+        (0.012, 0.052, 0.034),
+        (0.044, 0.036, 0.024),
+        (0.072, 0.020, 0.016),
+        (0.090, 0.013, 0.013),
+    ]:
+        ring = []
+        for k in range(12):
+            a = 2.0 * math.pi * k / 12
+            ring.append((sx_sh + rx_b * math.cos(a), sh_y + ry_b * math.sin(a), z_con + dz_b))
+        boot_rings.append(ring)
+    _loft(mb, boot_rings, 'car_leather', smooth=True, uv_scale=4.0, closed_v=True, flip=True)
+    cyl(mb, sx_sh, sh_y, z_con + 0.088, 0.014, 0.016, 16, 'car_alu', cap_top=True)
+    # Sleek modern Audi/Porsche ergonomic Nappa leather & satin-metal shift knob
+    _rbox(mb, sx_sh + 0.006, sh_y, z_con + 0.126, 0.052, 0.042, 0.054, 'car_leather', bevel=0.015)
+    _rbox(mb, sx_sh + 0.006, sh_y, z_con + 0.152, 0.032, 0.028, 0.008, 'car_piano_black', bevel=0.003)
+
+    # Electronic Parking Brake chrome toggle + Drive Mode rotary dial beside shifter
+    _rbox(mb, sx_sh - 0.115, 0.065, z_con + 0.016, 0.036, 0.028, 0.016, 'car_alu', bevel=0.004)
+    box(mb, sx_sh - 0.115, 0.065, z_con + 0.025, 0.012, 0.014, 0.003, 'paint_red')
+    cyl(mb, sx_sh - 0.115, -0.055, z_con + 0.010, 0.022, 0.016, 18, 'car_alu', cap_top=True, top_mat='car_carbon')
+
+    # Twin Recessed Chrome-Rimmed Cupholders!
+    for cx_cup in (x_dash - 0.44, x_dash - 0.54):
+        ring_wall(mb, cx_cup, 0.0, z_con + 0.004, 0.037, 0.044, 0.012, 18, 'car_alu')
+        cyl(mb, cx_cup, 0.0, z_con - 0.018, 0.037, 0.024, 18, 'car_rubber', cap_top=True)
+
+    # Double-Stitched Padded Nappa Leather Center Armrest Lid
+    _rbox(mb, x_seat_f - 0.08, 0.0, z_con + 0.046, 0.42, 0.23, 0.085, 'car_leather', bevel=0.024)
+    for sy_st in (-0.095, 0.095):
+        tube(mb, [(x_seat_f - 0.26, sy_st, z_con + 0.088), (x_seat_f + 0.10, sy_st, z_con + 0.088)],
+             0.0028, 6, 'car_stitch', caps=False)
+
+    # =========================================================================
+    # 8. STEERING COLUMN SHROUD, BOOT & SCULPTED TURN-SIGNAL / WIPER STALKS
+    # =========================================================================
+    sw_x, sw_y, sw_z = steer_pos(kind)
+    # Sculpted rounded steering column housing
+    strut(mb, (x_dash - 0.04, sw_y, sw_z - 0.035), (sw_x + 0.035, sw_y, sw_z + 0.005), 0.052, 'car_dash_vinyl')
+    _cyl_x(mb, sw_x + 0.018, sw_y, sw_z, 0.042, 0.045, 18, 'car_rubber', cap_neg=True)
+    # Tapered left Turn-Signal / Headlight stalk + chrome end-collar
+    strut(mb, (sw_x + 0.055, sw_y + 0.038, sw_z - 0.006), (sw_x + 0.045, sw_y + 0.175, sw_z + 0.026), 0.010, 'car_carbon')
+    strut(mb, (sw_x + 0.046, sw_y + 0.155, sw_z + 0.021), (sw_x + 0.044, sw_y + 0.178, sw_z + 0.027), 0.012, 'car_alu')
+    # Tapered right Wiper / Washer stalk + chrome end-collar
+    strut(mb, (sw_x + 0.055, sw_y - 0.038, sw_z - 0.006), (sw_x + 0.045, sw_y - 0.165, sw_z + 0.022), 0.010, 'car_carbon')
+    strut(mb, (sw_x + 0.046, sw_y - 0.145, sw_z + 0.018), (sw_x + 0.044, sw_y - 0.168, sw_z + 0.023), 0.012, 'car_alu')
+
+    if include_wheel:
+        mb.merge(steerwheel(kind), sw_x, sw_y, sw_z)
+
+    # =========================================================================
+    # 9. FULL SCULPTED INTERIOR DOOR CARDS (PASSENGER FRONT + REAR DOORS)
+    # =========================================================================
+    # Front passenger door card (-Y side) always lives on body shell
+    _add_door_card(mb, s_mid, s_front, L, fbelt, fhw, fbot, fcab, side_sign=-1, is_front=True)
+    # Rear door cards on 4-door vehicles
+    if K.get('wins') and len(K['wins']) >= 2 and (s_mid - s_rear) > 0.45:
+        _add_door_card(mb, s_rear, s_mid, L, fbelt, fhw, fbot, fcab, side_sign=-1, is_front=False)
+        _add_door_card(mb, s_rear, s_mid, L, fbelt, fhw, fbot, fcab, side_sign=+1, is_front=False)
+
+    # =========================================================================
+    # 10. ERGONOMIC MULTI-BOLSTER BUCKET SEATS & REAR BENCH
+    # =========================================================================
+    _add_bucket_seat(mb, x_seat_f,  y_drv, z_floor)
+    _add_bucket_seat(mb, x_seat_f, -y_drv, z_floor)
+
     if K.get('wins') and len(K['wins']) >= 2:
-        box(mb, x_seat_r + 0.05, 0.0, z_floor + 0.08, 0.46, hw_cab * 1.68, 0.15, 'car_interior')
-        box(mb, x_seat_r - 0.20, 0.0, z_floor + 0.22, 0.14, hw_cab * 1.64, 0.54, 'car_interior')
-        for sy in (-0.42, 0.42):
-            box(mb, x_seat_r - 0.22, sy, z_floor + 0.78, 0.10, 0.22, 0.16, 'leather_dark')
+        _rbox(mb, x_seat_r + 0.05, 0.0, z_floor + 0.11, 0.48, hw_cab * 1.66, 0.16, 'car_leather_perf', bevel=0.028)
+        _rbox(mb, x_seat_r - 0.21, 0.0, z_floor + 0.44, 0.15, hw_cab * 1.62, 0.56, 'car_leather_perf', bevel=0.030)
+        for sy_r in (-0.42, 0.42):
+            for hr in (-0.055, 0.055):
+                cyl(mb, x_seat_r - 0.22, sy_r + hr, z_floor + 0.71, 0.007, 0.075, 8, 'car_chrome', cap_top=True)
+            _rbox(mb, x_seat_r - 0.22, sy_r, z_floor + 0.82, 0.105, 0.22, 0.165, 'car_leather', bevel=0.026)
 
 
 def cart_body(color='car_white', include_wheel=False):
     """High-detail drivable Industrial Electric Plant Utility Cart (Taylor-Dunn / Cushman style):
-    Sculpted front nose cowl with LED headlights & rubber bumper, open walk-in floorboard with pedals,
-    sculpted dashboard with battery-state LCD, 2-person vinyl bench seat + hip bolsters, tubular steel
-    canopy with brushed aluminum roof, clear windshield frame, amber safety strobe beacon, side mirrors,
-    and rear diamond-plate aluminum utility cargo bed carrying a red steel toolbox & orange safety cones!"""
+    Sculpted molded front nose cowl with LED headlights & rubber bumper, ribbed rubber floor mat &
+    aluminum pedals, contoured dashboard with 2K backlit EV battery/speed LCD panel, key switch & F/N/R
+    selector, stitched marine-vinyl 2-person seat with bolsters, tubular steel canopy with woven
+    headliner, rearview & side mirrors, amber safety strobe beacon, and rear diamond-plate cargo bed!"""
     mb = MB('carb_%s_cart' % color)
     # Heavy powder-coated steel chassis frame + lower rocker skirts + rubber front/rear bumpers
     box(mb, 0.0, 0.0, 0.26, 2.70, 1.24, 0.14, 'steel_dark')
-    box(mb, 1.38, 0.0, 0.28, 0.12, 1.30, 0.16, 'rubber')
-    box(mb, -1.38, 0.0, 0.28, 0.12, 1.30, 0.16, 'rubber')
-    # Walk-in rubber ribbed footwell mat + accelerator & brake pedals
-    box(mb, 0.45, 0.0, 0.40, 0.85, 1.16, 0.03, 'rubber')
-    box(mb, 0.78, 0.22, 0.45, 0.06, 0.08, 0.12, 'steel_galv')
-    box(mb, 0.78, 0.36, 0.46, 0.06, 0.10, 0.10, 'steel_galv')
-    # Sculpted sloped front cowl & wheel fenders (painted body color)
-    box(mb, 0.98, 0.0, 0.40, 0.80, 1.26, 0.48, color)
-    box(mb, 1.22, 0.0, 0.40, 0.34, 1.22, 0.34, color)
+    _rbox(mb, 1.38, 0.0, 0.36, 0.12, 1.30, 0.16, 'car_rubber', bevel=0.025)
+    _rbox(mb, -1.38, 0.0, 0.36, 0.12, 1.30, 0.16, 'car_rubber', bevel=0.025)
+    # Walk-in ribbed rubber footwell mat + sculpted brushed-aluminum accelerator & brake pedals
+    box(mb, 0.45, 0.0, 0.40, 0.85, 1.16, 0.03, 'car_carpet', uvs=1.4)
+    for py_p, pw_p, ph_p in ((0.21, 0.065, 0.13), (0.35, 0.105, 0.09)):
+        strut(mb, (0.86, py_p, 0.62), (0.78, py_p, 0.50), 0.010, 'steel_dark')
+        _rbox(mb, 0.77, py_p, 0.50, 0.020, pw_p, ph_p, 'car_alu', bevel=0.004)
+    # Sculpted front cowl & wheel fenders (painted body color)
+    _rbox(mb, 0.98, 0.0, 0.64, 0.82, 1.26, 0.48, color, bevel=0.045)
+    _rbox(mb, 1.24, 0.0, 0.57, 0.32, 1.22, 0.34, color, bevel=0.035)
     # Front tubular steel brush guard + dark grille recess + twin bright LED headlights + amber turn signals
-    box(mb, 1.39, 0.0, 0.56, 0.04, 0.82, 0.16, 'paint_black')
+    box(mb, 1.39, 0.0, 0.56, 0.04, 0.82, 0.16, 'car_carbon')
     for sy_bg in (-0.48, 0.48):
         strut(mb, (1.42, sy_bg, 0.36), (1.44, sy_bg, 0.76), 0.022, 'steel_dark')
     strut(mb, (1.44, -0.50, 0.76), (1.44, 0.50, 0.76), 0.022, 'steel_dark')
@@ -372,51 +1167,65 @@ def cart_body(color='car_white', include_wheel=False):
     for sy in (-0.44, 0.44):
         box(mb, 1.38, sy, 0.62, 0.06, 0.20, 0.12, 'car_headlight')
         box(mb, 1.37, sy * 1.20, 0.62, 0.06, 0.07, 0.10, 'car_amber')
-    # Sculpted Dashboard + Battery Charge LED Bar + F/N/R toggle + key switch + steering column!
-    box(mb, 0.62, 0.0, 0.86, 0.26, 1.20, 0.16, 'car_interior')
-    box(mb, 0.50, 0.30, 0.96, 0.06, 0.30, 0.11, 'paint_black')
-    box(mb, 0.465, 0.30, 0.97, 0.012, 0.24, 0.07, 'car_dash_glow')
-    # Segmented Battery State-of-Charge bar + F/N/R switch + chrome key cylinder + clipboard clip
-    box(mb, 0.48, -0.15, 0.94, 0.04, 0.24, 0.09, 'paint_black')
-    for bi in range(4):
-        box(mb, 0.456, -0.22 + bi * 0.046, 0.96, 0.008, 0.032, 0.028, 'mcr_led_green' if bi < 3 else 'mcr_led_amber')
-    box(mb, 0.46, 0.06, 0.94, 0.035, 0.045, 0.055, 'steel_dark')   # F/N/R toggle housing
-    cyl(mb, 0.45, 0.14, 0.94, 0.016, 0.025, 8, 'car_chrome', cap_top=True)  # ignition key switch
-    box(mb, 0.54, -0.38, 1.02, 0.20, 0.15, 0.016, 'wood')           # plant rounds clipboard on passenger dash
-    box(mb, 0.54, -0.38, 1.036, 0.16, 0.12, 0.006, 'paint_white')
+
+    # Sculpted Pebbled-Vinyl Utility Cart Dashboard + 2K Backlit EV LCD Display!
+    _rbox(mb, 0.64, 0.0, 0.94, 0.30, 1.20, 0.18, 'car_dash_vinyl', bevel=0.024)
+    _rbox(mb, 0.52, 0.28, 1.045, 0.10, 0.34, 0.155, 'car_carbon', bevel=0.012)
+    # Exact 0..1 UV-mapped 2K Industrial EV LCD Dash (1024x512 = 2:1 aspect!)
+    _uv_quad(
+        mb,
+        (0.468, 0.28 + 0.145, 1.045 - 0.068),
+        (0.468, 0.28 - 0.145, 1.045 - 0.068),
+        (0.468, 0.28 - 0.145, 1.045 + 0.068),
+        (0.468, 0.28 + 0.145, 1.045 + 0.068),
+        'car_cart_dash',
+    )
+    # F/N/R heavy toggle switch + chrome ignition key cylinder + red emergency E-stop mushroom + cupholder + clipboard
+    _rbox(mb, 0.49, 0.02, 0.97, 0.036, 0.055, 0.068, 'car_carbon', bevel=0.006)
+    strut(mb, (0.47, 0.02, 0.97), (0.43, 0.02, 1.01), 0.009, 'car_chrome')
+    _bezel_ring_x(mb, 0.488, 0.095, 0.97, 0.012, 0.018, 0.012, 16, 'car_chrome')
+    _cyl_x(mb, 0.468, -0.065, 0.97, 0.019, 0.022, 16, 'paint_red', cap_neg=True)  # EV E-stop button
+    ring_wall(mb, 0.58, -0.18, 1.025, 0.036, 0.044, 0.014, 16, 'car_alu')
+    _rbox(mb, 0.58, -0.40, 1.038, 0.22, 0.16, 0.014, 'wood', bevel=0.003)
+    box(mb, 0.58, -0.40, 1.046, 0.17, 0.125, 0.005, 'paint_white')
     # Steering column (+Y driver side)
-    strut(mb, (0.72, 0.30, 0.50), (0.46, 0.30, 1.03), 0.036, 'paint_black')
+    strut(mb, (0.72, 0.30, 0.50), (0.46, 0.30, 1.03), 0.040, 'car_dash_vinyl')
     if include_wheel:
         mb.merge(steerwheel('cart'), 0.44, 0.30, 1.04)
-    # Contoured 2-seat bench + seat base battery box + hip guard bars + backrests
+
+    # Contoured Stitched Marine-Vinyl 2-Seat Bench + Hip Bolster Bars
     box(mb, -0.05, 0.0, 0.40, 0.58, 1.18, 0.34, color)
-    box(mb, 0.00, 0.0, 0.74, 0.48, 1.14, 0.13, 'car_interior')
-    box(mb, -0.22, 0.0, 0.88, 0.13, 1.12, 0.42, 'car_interior')
+    _rbox(mb, 0.00, 0.0, 0.805, 0.48, 1.14, 0.14, 'car_leather', bevel=0.028)
+    _rbox(mb, -0.22, 0.0, 1.08, 0.14, 1.12, 0.44, 'car_leather_perf', bevel=0.028)
     for sy in (-0.58, 0.58):
         strut(mb, (-0.18, sy, 0.82), (0.18, sy, 0.86), 0.022, 'steel_dark')
         strut(mb, (0.18, sy, 0.86), (0.18, sy, 0.72), 0.022, 'steel_dark')
-    # Tubular black steel overhead canopy struts + brushed roof canopy + amber revolving safety beacon!
+
+    # Tubular steel canopy struts + painted roof + soft woven headliner + rearview mirror + side mirrors!
     for sx_p, sy_p in ((0.68, -0.56), (0.68, 0.56), (-0.30, -0.56), (-0.30, 0.56)):
         strut(mb, (sx_p, sy_p, 0.88), (sx_p - (0.12 if sx_p > 0 else 0.0), sy_p, 1.84), 0.026, 'steel_dark')
-    box(mb, 0.14, 0.0, 1.84, 1.38, 1.26, 0.06, color)
-    box(mb, 0.14, 0.0, 1.81, 1.32, 1.20, 0.025, 'car_interior')
-    # Roof amber safety strobe beacon + side mirrors
-    cyl(mb, 0.14, 0.0, 1.90, 0.055, 0.04, 12, 'steel_dark', cap_top=True)
-    cyl(mb, 0.14, 0.0, 1.94, 0.062, 0.11, 12, 'car_amber', cap_top=True)
+    _rbox(mb, 0.14, 0.0, 1.865, 1.38, 1.26, 0.06, color, bevel=0.018)
+    _rbox(mb, 0.14, 0.0, 1.825, 1.30, 1.18, 0.024, 'car_headliner', bevel=0.006)
+    # Interior rearview mirror under canopy header
+    strut(mb, (0.52, 0.0, 1.81), (0.48, 0.0, 1.72), 0.010, 'car_rubber')
+    _rbox(mb, 0.47, 0.0, 1.71, 0.024, 0.22, 0.062, 'car_carbon', bevel=0.006)
+    box(mb, 0.456, 0.0, 1.685, 0.005, 0.205, 0.050, 'car_mirror_glass')
+    # Roof amber safety strobe beacon + reflective side mirrors
+    cyl(mb, 0.14, 0.0, 1.90, 0.055, 0.04, 14, 'steel_dark', cap_top=True)
+    cyl(mb, 0.14, 0.0, 1.94, 0.062, 0.11, 14, 'car_amber', cap_top=True)
     for sy in (-0.64, 0.64):
-        box(mb, 0.58, sy, 1.48, 0.06, 0.14, 0.11, 'paint_black')
-    # Windshield surround frame (leaving center glass clear for crisp 1st-person driving view!)
+        _rbox(mb, 0.58, sy, 1.48, 0.055, 0.145, 0.11, 'car_carbon', bevel=0.012)
+        box(mb, 0.550, sy, 1.435, 0.006, 0.125, 0.090, 'car_mirror_glass')
+    # Windshield surround frame
     box(mb, 0.61, 0.0, 1.04, 0.03, 1.12, 0.03, 'steel_dark')
     box(mb, 0.56, 0.0, 1.78, 0.03, 1.12, 0.03, 'steel_dark')
-    # Rear diamond-plate aluminum cargo flatbed + side stake rails + red mechanic toolbox + 2 orange traffic cones!
+    # Rear diamond-plate aluminum cargo flatbed + side rails + red toolbox + safety cones
     box(mb, -0.82, 0.0, 0.44, 1.08, 1.24, 0.10, 'metal_plate')
     box(mb, -1.34, 0.0, 0.54, 0.06, 1.24, 0.28, 'steel_galv')
     for sy in (-0.59, 0.59):
         box(mb, -0.82, sy, 0.54, 1.06, 0.05, 0.28, 'steel_galv')
-    # Rear LED taillights + "PLANT OPS" license tag
     for sy in (-0.46, 0.46):
         box(mb, -1.38, sy, 0.48, 0.04, 0.18, 0.09, 'car_taillight')
-    # Red steel plant mechanic toolbox + 2 safety cones in cargo bed!
     box(mb, -0.68, -0.22, 0.54, 0.52, 0.30, 0.28, 'cast_iron_red')
     box(mb, -0.68, -0.22, 0.82, 0.16, 0.04, 0.05, 'car_chrome')
     for cy_c in (0.24, 0.42):
@@ -430,7 +1239,6 @@ def car_door_left(color, kind):
     """Build separate hinged left (driver) door mesh pivoted at its front hinge (0,0,0) in Blender."""
     K = KINDS[kind]
     if K.get('is_cart'):
-        # Open-sided electric utility cart has a minimal hinged safety hip-bar (zero bulky door!)
         mb = MB('cardoor_%s_%s' % (color, kind))
         box(mb, -0.35, 0.0, 0.76, 0.55, 0.03, 0.03, 'steel_dark')
         return mb
@@ -450,12 +1258,11 @@ def car_door_left(color, kind):
         hgb = hw * 0.90
         tumble = 0.17 * min(1.0, k / 0.35) * (hw / 0.93)
         hgt = hgb - tumble
-        # Outer door skin from rocker to roof rail (relative to hinge)
         dx = (s - L / 2.0) - hx
         pts = [
             (hw * 0.94 - hy, zs),
             (hw * 1.00 - hy, zs + (belt - zs) * 0.28),
-            (hw * 1.015 - hy, zs + (belt - zs) * 0.62),  # crisp shoulder crease
+            (hw * 1.015 - hy, zs + (belt - zs) * 0.62),
             (hw * 0.98 - hy, belt - 0.05),
             (hw * 0.94 - hy, belt),
             (hgb - hy, belt + 0.025),
@@ -474,38 +1281,31 @@ def car_door_left(color, kind):
                  (dx1, p1[i + 1][0], p1[i + 1][1]), (dx0, p0[i + 1][0], p0[i + 1][1])]
             mat = color
             if i == 4:
-                mat = 'paint_black'  # beltline rubber seal
+                mat = 'car_rubber'  # beltline rubber seal
             elif i == 5:
                 in_win = any(a <= sm <= b for a, b in K['wins'])
-                mat = 'car_glass' if (kk > 0.14 and in_win) else 'paint_black'
+                mat = 'car_glass' if (kk > 0.14 and in_win) else 'car_rubber'
             mb.face(_facing(q, (0.0, 1.0, 0.15)), mat, smooth=True)
-            # Inner door panel (slightly inset in -Y)
-            qi = [(dx0, p0[i][0] - 0.05, p0[i][1]), (dx0, p0[i + 1][0] - 0.05, p0[i + 1][1]),
-                  (dx1, p1[i + 1][0] - 0.05, p1[i + 1][1]), (dx1, p1[i][0] - 0.05, p1[i][1])]
-            imat = 'car_glass' if mat == 'car_glass' else 'car_interior'
-            mb.face(_facing(qi, (0.0, -1.0, 0.0)), imat, smooth=False)
+            # Inner window frame & upper metal surround (lower door card is sculpted by _add_door_card!)
+            if i >= 4 and mat != 'car_glass':
+                qi = [(dx0, p0[i][0] - 0.045, p0[i][1]), (dx0, p0[i + 1][0] - 0.045, p0[i + 1][1]),
+                      (dx1, p1[i + 1][0] - 0.045, p1[i + 1][1]), (dx1, p1[i][0] - 0.045, p1[i][1])]
+                mb.face(_facing(qi, (0.0, -1.0, 0.0)), 'car_rubber', smooth=True)
 
-    # Interior door card details (armrest shelf, grab handle, chrome latch, window switches & speaker grille)
-    sm_c = 0.5 * (s0 + s1)
-    cx_d = (sm_c - L / 2.0) - hx
-    cy_in = fhw(sm_c) * 0.94 - hy - 0.065
-    zb_d = fbelt(sm_c)
-    box(mb, cx_d, cy_in, zb_d - 0.24, (s1 - s0) * 0.68, 0.075, 0.055, 'leather_dark')         # padded armrest
-    box(mb, cx_d + 0.14, cy_in - 0.015, zb_d - 0.21, 0.16, 0.032, 0.022, 'paint_black')       # power window switch pod
-    box(mb, cx_d + 0.14, cy_in - 0.015, zb_d - 0.198, 0.10, 0.012, 0.008, 'car_dash_glow')    # backlit switches
-    box(mb, cx_d + 0.24, cy_in - 0.010, zb_d - 0.10, 0.11, 0.022, 0.034, 'car_chrome')        # interior chrome door latch
-    box(mb, cx_d + 0.26, cy_in - 0.005, zb_d - 0.44, 0.16, 0.020, 0.16, 'paint_black')        # lower door speaker grille
+    # Full sculpted luxury driver interior door card (relative to door hinge!)
+    _add_door_card(mb, s0, s1, L, fbelt, fhw, fbot, fcab, side_sign=+1, hx=hx, hy=hy, is_front=True)
 
-    # Door handle + aerodynamic driver side mirror (attached to door so mirror swings with door!)
+    # Exterior handle + Aerodynamic Driver Side Mirror with real reflective silvered mirror glass!
     sh = s0 + (s1 - s0) * 0.24
-    box(mb, (sh - L / 2.0) - hx, fhw(sh) * 1.01 - hy + 0.015, fbelt(sh) - 0.13, 0.16, 0.032, 0.032, 'car_chrome')
+    _rbox(mb, (sh - L / 2.0) - hx, fhw(sh) * 1.01 - hy + 0.015, fbelt(sh) - 0.115, 0.16, 0.032, 0.030, 'car_chrome', bevel=0.008)
     sm_x = K['mir']
     mx = (sm_x - L / 2.0) - hx
-    my = (fhw(sm_x) * 0.96 + 0.13) - hy
-    mz = fbelt(sm_x) + 0.11
-    strut(mb, (mx + 0.02, fhw(sm_x) * 0.92 - hy, mz - 0.05), (mx, my - 0.04, mz), 0.026, 'paint_black')
-    box(mb, mx, my, mz - 0.04, 0.12, 0.19, 0.10, color)
-    box(mb, mx - 0.055, my + 0.01, mz - 0.03, 0.015, 0.15, 0.075, 'car_glass')
+    my = (fhw(sm_x) * 0.96 + 0.14) - hy
+    mz = fbelt(sm_x) + 0.105
+    strut(mb, (mx + 0.025, fhw(sm_x) * 0.91 - hy, mz - 0.055), (mx + 0.005, my - 0.045, mz - 0.005), 0.024, 'car_carbon')
+    _rbox(mb, mx + 0.008, my, mz - 0.005, 0.115, 0.195, 0.108, color, bevel=0.026)
+    _rbox(mb, mx - 0.045, my, mz - 0.005, 0.018, 0.180, 0.094, 'car_carbon', bevel=0.008)
+    box(mb, mx - 0.055, my + 0.004, mz - 0.045, 0.005, 0.166, 0.080, 'car_mirror_glass')
     return mb
 
 
@@ -669,7 +1469,7 @@ def car_body(color, kind, detail=True, open_driver_door=True):
 
     # ---- Recessed wheel wells + visible cabin interior
     _add_wheel_wells(mb, K)
-    _add_interior(mb, K, include_wheel=(not open_driver_door))
+    _add_interior(mb, K, kind=kind, include_wheel=(not open_driver_door))
 
     # ---- Sculpted Front Fascia: grille, slats, chrome surround, badge, multi-element headlights, fogs, plate
     zf = fbelt(L - 0.12)
@@ -688,18 +1488,18 @@ def car_body(color, kind, detail=True, open_driver_door=True):
         box(mb, xf + 0.08, 0.0, gr_z + gr_h * slat, 0.05, gr_w * 0.94, 0.016, 'steel_dark')
     box(mb, xf + 0.095, 0.0, gr_z, 0.03, 0.11, 0.07, 'car_chrome')  # grille emblem
 
-    # Multi-element wrap-around headlights (housing + bright projector/DRL + outer amber turn signal + fogs)
+    # Multi-element wrap-around headlights (recessed flush into tapered fascia so they NEVER float!)
     for sd in (-1, 1):
-        hy = sd * hwf * 0.68
+        hy = sd * hwf * 0.62
         # Dark recessed headlight housing
-        box(mb, xf - 0.01, hy, zf - 0.12, 0.16, 0.40, 0.12, 'paint_black')
+        box(mb, xf - 0.08, hy, zf - 0.12, 0.16, 0.36, 0.11, 'paint_black')
         # Main bright headlight lens + DRL bar
-        box(mb, xf + 0.03, hy - sd * 0.03, zf - 0.10, 0.10, 0.30, 0.085, 'car_headlight', top='car_headlight')
+        box(mb, xf - 0.03, hy - sd * 0.02, zf - 0.10, 0.09, 0.28, 0.08, 'car_headlight', top='car_headlight')
         # Outer wrap-around amber turn indicator
-        box(mb, xf - 0.03, hy + sd * 0.15, zf - 0.11, 0.13, 0.09, 0.08, 'car_amber')
+        box(mb, xf - 0.09, hy + sd * 0.13, zf - 0.11, 0.12, 0.08, 0.075, 'car_amber')
         # Lower fog light bezel + bulb
-        box(mb, xf + 0.02, hy + sd * 0.02, fbot(L - 0.1) + 0.12, 0.08, 0.18, 0.08, 'paint_black')
-        box(mb, xf + 0.05, hy + sd * 0.02, fbot(L - 0.1) + 0.12, 0.04, 0.11, 0.05, 'car_headlight')
+        box(mb, xf - 0.04, hy + sd * 0.01, fbot(L - 0.1) + 0.12, 0.08, 0.16, 0.075, 'paint_black')
+        box(mb, xf - 0.01, hy + sd * 0.01, fbot(L - 0.1) + 0.12, 0.04, 0.10, 0.048, 'car_headlight')
 
     # Front license plate
     plate = 'ABCDEFGHJKLMNPRSTUVWXYZ'
@@ -719,15 +1519,15 @@ def car_body(color, kind, detail=True, open_driver_door=True):
     xr = -L / 2.0
     # Rear lower diffuser
     box(mb, xr - 0.03, 0.0, fbot(0.15) + 0.08, 0.12, hwr * 1.56, 0.16, 'paint_black')
-    # Wrap-around taillights (red brake bar + white reverse + amber blinker)
+    # Wrap-around taillights (recessed flush into rear fascia so they NEVER float!)
     for sd in (-1, 1):
-        ty = sd * hwr * 0.67
-        box(mb, xr + 0.01, ty, zr - 0.13, 0.14, 0.44, 0.13, 'paint_black')
-        box(mb, xr - 0.03, ty, zr - 0.11, 0.09, 0.40, 0.085, 'car_taillight')
-        box(mb, xr - 0.035, ty - sd * 0.11, zr - 0.16, 0.06, 0.12, 0.035, 'paint_white')  # reverse lens
-        box(mb, xr + 0.01, ty + sd * 0.18, zr - 0.12, 0.12, 0.07, 0.075, 'car_amber')     # side marker
+        ty = sd * hwr * 0.62
+        box(mb, xr + 0.06, ty, zr - 0.13, 0.14, 0.38, 0.12, 'paint_black')
+        box(mb, xr + 0.02, ty, zr - 0.11, 0.09, 0.34, 0.08, 'car_taillight')
+        box(mb, xr + 0.015, ty - sd * 0.10, zr - 0.16, 0.06, 0.11, 0.035, 'paint_white')  # reverse lens
+        box(mb, xr + 0.06, ty + sd * 0.15, zr - 0.12, 0.12, 0.07, 0.07, 'car_amber')      # side marker
         # Lower bumper reflector
-        box(mb, xr - 0.04, ty + sd * 0.04, fbot(0.15) + 0.18, 0.05, 0.18, 0.03, 'car_taillight')
+        box(mb, xr + 0.01, ty + sd * 0.03, fbot(0.15) + 0.18, 0.05, 0.16, 0.03, 'car_taillight')
     # Center trunk trim bar & license plate
     pz = 0.48 if kind != 'pickup' else 0.62
     box(mb, xr - 0.06, 0.0, pz, 0.03, 0.36, 0.14, 'paint_white')
@@ -774,21 +1574,28 @@ def car_body(color, kind, detail=True, open_driver_door=True):
     mir_sides = (-1,) if open_driver_door else (-1, 1)
     for sd in mir_sides:
         sx = K['mir']
-        y = sd * (fhw(sx) * 0.96 + 0.13)
-        zb = fbelt(sx) + 0.11
-        strut(mb, (sx - L / 2.0 + 0.02, sd * fhw(sx) * 0.92, zb - 0.05),
-              (sx - L / 2.0, y - sd * 0.04, zb), 0.026, 'paint_black')
-        box(mb, sx - L / 2.0, y, zb - 0.04, 0.12, 0.19, 0.10, color)
-        box(mb, sx - L / 2.0 - 0.055, y + sd * 0.01, zb - 0.03, 0.015, 0.15, 0.075, 'car_glass')
+        mx_m = sx - L / 2.0
+        y = sd * (fhw(sx) * 0.96 + 0.14)
+        zb = fbelt(sx) + 0.105
+        strut(mb, (mx_m + 0.025, sd * fhw(sx) * 0.91, zb - 0.055),
+              (mx_m + 0.005, y - sd * 0.045, zb - 0.005), 0.024, 'car_carbon')
+        _rbox(mb, mx_m + 0.008, y, zb - 0.005, 0.115, 0.195, 0.108, color, bevel=0.026)
+        _rbox(mb, mx_m - 0.045, y, zb - 0.005, 0.018, 0.180, 0.094, 'car_carbon', bevel=0.008)
+        box(mb, mx_m - 0.055, y + sd * 0.004, zb - 0.045, 0.005, 0.166, 0.080, 'car_mirror_glass')
 
-    # Windshield wipers + modern shark-fin roof antenna
-    wx = cab1 - 0.06 - L / 2.0
-    wz_w = fbelt(cab1) + 0.04
-    box(mb, wx, 0.28, wz_w, 0.03, 0.52, 0.02, 'paint_black')
-    box(mb, wx - 0.02, -0.26, wz_w, 0.03, 0.48, 0.02, 'paint_black')
+    # Articulated Windshield Wipers + Recessed Black Cowl Grille + Shark-Fin Roof Antenna
+    wx = cab1 - 0.05 - L / 2.0
+    wz_w = fbelt(cab1) + 0.025
+    # Recessed matte black windshield cowl valance
+    _rbox(mb, wx + 0.06, 0.0, wz_w - 0.010, 0.14, fhw(cab1) * 1.62, 0.024, 'car_rubber', bevel=0.005)
+    # Driver & Passenger wiper pivot hubs, articulated arms & curved aeroblades visible right above dash!
+    for (py_piv, py_tip, bl_len) in ((0.06, 0.56, 0.54), (-0.42, 0.04, 0.48)):
+        cyl(mb, wx + 0.05, py_piv, wz_w, 0.016, 0.020, 10, 'car_rubber', cap_top=True)
+        strut(mb, (wx + 0.05, py_piv, wz_w + 0.016), (wx - 0.02, 0.5 * (py_piv + py_tip), wz_w + 0.036), 0.007, 'car_carbon')
+        strut(mb, (wx - 0.02, py_tip - bl_len * 0.5, wz_w + 0.032), (wx - 0.04, py_tip + bl_len * 0.5, wz_w + 0.040), 0.008, 'car_rubber')
     arx = K['roof'][0] + 0.35 - L / 2.0
     arz = fcab(K['roof'][0] + 0.35) + 0.045
-    box(mb, arx, 0.0, arz, 0.18, 0.045, 0.075, 'paint_black')
+    _rbox(mb, arx, 0.0, arz + 0.03, 0.18, 0.045, 0.075, 'car_carbon', bevel=0.012)
     return mb
 
 

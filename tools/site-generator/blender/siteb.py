@@ -685,23 +685,52 @@ def switchyard(mb, cx, cy, sx, sy, rng):
     for i in range(bays):
         x = cx - sx / 2 + 8 + i * 14.0
         place('gantry', x, cy, Z, 0.0)
+        # Tall lightning-arrestor static masts on gantry legs
+        for s_m in (-1, 1):
+            cyl(mb, x, cy + s_m * 6.0, Z + 14.2, 0.14, 5.2, 8, 'steel_galv', r_top=0.04, cap_top=True)
         place('breaker', x - 3.5, cy - 8.0, Z, 90.0)
         place('breaker', x - 3.5, cy + 8.0, Z, 90.0)
         place('disconnect', x + 3.5, cy, Z, 0.0)
+        # Porcelain post insulators supporting North & South 500 kV rigid tubular aluminum main busbars!
+        for bus_s in (-1, 1):
+            for k in range(3):
+                by_p = cy + bus_s * (11.8 + k * 2.2)
+                cyl(mb, x, by_p, Z, 0.22, 3.8, 8, 'steel_galv', cap_top=True)
+                cyl(mb, x, by_p, Z + 3.8, 0.14, 2.6, 8, 'insulator', r_top=0.11, cap_top=True)
+                for q in range(5):
+                    cyl(mb, x, by_p, Z + 4.1 + q * 0.45, 0.26, 0.06, 8, 'insulator')
+                if i < bays - 1:
+                    tube(mb, [(x, by_p, Z + 6.45), (x + 14.0, by_p, Z + 6.45)], 0.085, 6, 'steel', caps=False)
+        # Vertical dropper leads from overhead gantry insulators down to breakers & disconnects
         for k in range(3):
-            tube(mb, [(x, cy - 3.0 + k * 3.0, Z + 13.0), (x + 14.0, cy - 3.0 + k * 3.0, Z + 13.0 - 0.5), ], 0.05, 5, 'steel', caps=False) if i < bays - 1 else None
-            # droop lines (catenary) between gantries
+            ky = cy - 3.0 + k * 3.0
+            tube(mb, [(x, ky, Z + 10.9), (x + 3.5, ky, Z + 5.2)], 0.045, 5, 'cable', caps=False)
+            tube(mb, [(x, ky, Z + 10.9), (x - 3.5, cy - 8.0 + (k - 1) * 2.0, Z + 5.2)], 0.045, 5, 'cable', caps=False)
+            tube(mb, [(x, ky, Z + 10.9), (x - 3.5, cy + 8.0 + (k - 1) * 2.0, Z + 5.2)], 0.045, 5, 'cable', caps=False)
             if i < bays - 1:
-                a = (x, cy - 3.0 + k * 3.0, Z + 11.0)
-                b = (x + 14.0, cy - 3.0 + k * 3.0, Z + 11.0)
-                pts = [(a[0] + (b[0] - a[0]) * t, a[1], a[2] - 1.8 * 4 * t * (1 - t)) for t in [j / 6 for j in range(7)]]
-                tube(mb, pts, 0.04, 5, 'steel', caps=False)
+                # Overhead static shield wire + twin-bundled catenary phase conductors between gantries
+                if k in (0, 2):
+                    sw_y = cy + (-6.0 if k == 0 else 6.0)
+                    tube(mb, [(x, sw_y, Z + 19.3), (x + 14.0, sw_y, Z + 19.3)], 0.035, 4, 'steel_galv', caps=False)
+                a = (x, ky, Z + 10.9)
+                b = (x + 14.0, ky, Z + 10.9)
+                for boff in (-0.18, 0.18):
+                    pts = [(a[0] + (b[0] - a[0]) * t, a[1] + boff, a[2] - 1.35 * 4 * t * (1 - t)) for t in [j / 8 for j in range(9)]]
+                    tube(mb, pts, 0.052, 5, 'cable', caps=False)
     # control house
     shell(mb, cx - sx / 2 + 10, cy + sy / 2 - 8, 14.0, 7.0, Z, 3.6, 0.25, 'concrete', 0.0, ops=[O('S', 0, 1.2, 2.2)], parapet=0.4, floor_mat='tile_floor')
     sign(mb, "SWITCHYARD CONTROL", cx - sx / 2 + 10, cy + sy / 2 - 8 - 3.55, Z + 2.6, 8.0, 0.55, -90.0, bg='steel_dark', fg='paint_white')
     cabinet_row(mb, cx - sx / 2 + 4.5, cy + sy / 2 - 8, Z, 8, 0.0, 0.9, 0.8, 2.1, 'steel_paint_green', screens=True)
     ceiling_lights(mb, cx - sx / 2 + 4, cy + sy / 2 - 10, cx - sx / 2 + 16, cy + sy / 2 - 6, Z + 3.5, 3, 1, i=1800.0, r=700.0, every=1)
+    # 4 Main 500 kV GSU Step-Up Transformers + 3-phase HV takeoff conductors up to the switchyard bus!
     for k in range(4):
-        place('transformer', cx - sx / 2 + 12 + k * 20, cy - sy / 2 + 6.0, Z, 90.0)
+        tx = cx - sx / 2 + 12 + k * 20
+        ty = cy - sy / 2 + 6.0
+        place('transformer', tx, ty, Z, 90.0)
+        for ph in (-2.0, 0.0, 2.0):
+            p_a = (tx, ty + ph, Z + 10.1)
+            p_b = (tx, cy - 11.8 - (ph + 2.0) * 1.1, Z + 6.45)
+            mid = ((p_a[0] + p_b[0]) * 0.5, (p_a[1] + p_b[1]) * 0.5, max(p_a[2], p_b[2]) + 1.4)
+            tube(mb, [p_a, mid, p_b], 0.055, 5, 'cable', caps=False)
     # perimeter fence
     fence_poly(mb, [(cx - sx / 2 - 2, cy - sy / 2 - 2), (cx + sx / 2 + 2, cy - sy / 2 - 2), (cx + sx / 2 + 2, cy + sy / 2 + 2), (cx - sx / 2 - 2, cy + sy / 2 + 2)], lambda x, y: Z, 2.6, razor=True)

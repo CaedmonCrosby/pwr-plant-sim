@@ -128,11 +128,20 @@ def export_cars():
     CAR_KINDS = ('sedan', 'hatch', 'suv', 'pickup')
 
     objs = []
-    # Wheels
+    # Separate 3D illuminated gauge needle mesh (used live by C++ SpeedNeedle & RpmNeedle!)
+    gn = cars.gauge_needle()
+    gn.name = 'gauge_needle'
+    objs.append(gn.to_obj())
+
+    # Wheels + sculpted steering wheels for ALL vehicle kinds (sedan, hatch, suv, pickup, van, cart)
     for k in cars.KINDS:
         mb = cars.wheel(k)
         mb.name = 'wheel_' + k
         objs.append(mb.to_obj())
+
+        sw = cars.steerwheel(k)
+        sw.name = 'steerwheel_' + k
+        objs.append(sw.to_obj())
 
     # Bodies, hinged doors, and merged static cars
     for c in CAR_COLORS:
@@ -149,11 +158,15 @@ def export_cars():
             f.name = 'car_%s_%s' % (c, k)
             objs.append(f.to_obj())
 
-    # Fleet white van
+    # Fleet white van + Electric Plant Utility Carts (white & yellow)
     for name, mb in (
         ('carb_car_white_van', cars.car_body('car_white', 'van', detail=True, open_driver_door=True)),
         ('cardoor_car_white_van', cars.car_door_left('car_white', 'van')),
         ('van_white', cars.car_full('car_white', 'van')),
+        ('carb_car_white_cart', cars.car_body('car_white', 'cart', detail=True, open_driver_door=True)),
+        ('carb_car_yellow_cart', cars.car_body('car_yellow', 'cart', detail=True, open_driver_door=True)),
+        ('cardoor_car_white_cart', cars.car_door_left('car_white', 'cart')),
+        ('car_car_white_cart', cars.car_full('car_white', 'cart')),
     ):
         mb.name = name
         objs.append(mb.to_obj())

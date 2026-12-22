@@ -57,6 +57,22 @@ void APWRTraffic::Init()
 
 	BuildLaneTopology();
 
+	TArray<int32> RoadMeshIndices;
+	for (int32 m = 0; m < CarMeshes.Num(); ++m)
+	{
+		if (!CarMeshes[m]) continue;
+		FString DummyC, MKind;
+		APWRVehicle::ParseCarMeshName(CarMeshes[m]->GetName(), DummyC, MKind);
+		if (MKind != TEXT("cart") && !CarMeshes[m]->GetName().Contains(TEXT("cart"), ESearchCase::IgnoreCase))
+		{
+			RoadMeshIndices.Add(m);
+		}
+	}
+	if (RoadMeshIndices.Num() == 0)
+	{
+		for (int32 m = 0; m < CarMeshes.Num(); ++m) RoadMeshIndices.Add(m);
+	}
+
 	MeshCount.Init(0, CarMeshes.Num());
 	for (int32 p = 0; p < Paths.Num(); ++p)
 	{
@@ -72,7 +88,7 @@ void APWRTraffic::Init()
 			FCar Car;
 			Car.Path = p;
 			Car.S = S;
-			Car.Mesh = Rng.RandRange(0, CarMeshes.Num() - 1);
+			Car.Mesh = RoadMeshIndices[Rng.RandRange(0, RoadMeshIndices.Num() - 1)];
 			Car.Slot = MeshCount[Car.Mesh]++;
 
 			// Realistic individual driver speed spread & vehicle-type factor!

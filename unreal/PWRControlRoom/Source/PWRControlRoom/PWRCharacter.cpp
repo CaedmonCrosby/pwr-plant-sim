@@ -152,7 +152,7 @@ const TArray<FPWRRoleDescriptor>& PWRGetAllPlayerRoles()
 			TEXT("Licensed NRC control room operator stationed at the Unit 2/3 horseshoe consoles. Full vital area & MCR key access."),
 			TEXT("control"),
 			TEXT("MI_cloth_navy"), TEXT("MI_cloth_khaki"), nullptr, false,
-			EPWRItem::Badge | EPWRItem::Keycard | EPWRItem::Radio, 5
+			EPWRItem::Badge, 5
 		},
 		{
 			EPWRPlayerRole::ShiftSupervisor,
@@ -163,7 +163,7 @@ const TArray<FPWRRoleDescriptor>& PWRGetAllPlayerRoles()
 			TEXT("Senior Reactor Operator overseeing plant operations, switchyard coordination, and shift turnover across both units."),
 			TEXT("ctrlobby"),
 			TEXT("MI_cloth_white"), TEXT("MI_cloth_navy"), TEXT("hardhat_white"), false,
-			EPWRItem::Badge | EPWRItem::Keycard | EPWRItem::Radio, 3
+			EPWRItem::Badge, 3
 		},
 		{
 			EPWRPlayerRole::SecurityOfficer,
@@ -174,7 +174,7 @@ const TArray<FPWRRoleDescriptor>& PWRGetAllPlayerRoles()
 			TEXT("Armed physical protection officer responsible for SAF portal screening, guard towers, vehicle sally port & perimeter patrols."),
 			TEXT("saf"),
 			TEXT("MI_cloth_navy"), TEXT("MI_anodized_black"), TEXT("cap_security"), false,
-			EPWRItem::Badge | EPWRItem::Radio, 3
+			EPWRItem::Badge, 3
 		},
 		{
 			EPWRPlayerRole::HealthPhysicist,
@@ -185,7 +185,7 @@ const TArray<FPWRRoleDescriptor>& PWRGetAllPlayerRoles()
 			TEXT("Radiation Protection specialist monitoring RCA vestibules, containment entries, fuel pool dose rates & Ludlum survey meters."),
 			TEXT("rca2"),
 			TEXT("MI_cloth_white"), TEXT("MI_cloth_khaki"), TEXT("hardhat_yellow"), true,
-			EPWRItem::Badge | EPWRItem::Geiger | EPWRItem::Radio, 4
+			EPWRItem::Badge, 4
 		},
 		{
 			EPWRPlayerRole::FieldOperator,
@@ -196,7 +196,7 @@ const TArray<FPWRRoleDescriptor>& PWRGetAllPlayerRoles()
 			TEXT("Auxiliary & turbine deck rounds operator driving plant electric utility carts, checking pumps, valves, and heat exchangers."),
 			TEXT("carts"),
 			TEXT("MI_cloth_khaki"), TEXT("MI_cloth_navy"), TEXT("hardhat_white"), true,
-			EPWRItem::Badge | EPWRItem::Wrench | EPWRItem::Radio, 2
+			EPWRItem::Badge, 2
 		},
 		{
 			EPWRPlayerRole::MaintenanceTech,
@@ -207,7 +207,7 @@ const TArray<FPWRRoleDescriptor>& PWRGetAllPlayerRoles()
 			TEXT("Mechanical & I&C technician performing heavy valve overhauls, pump alignments, and crane/ladder inspections across the plant."),
 			TEXT("turb1"),
 			TEXT("MI_cloth_denim"), TEXT("MI_cloth_navy"), TEXT("hardhat_orange"), true,
-			EPWRItem::Badge | EPWRItem::Wrench | EPWRItem::Radio, 2
+			EPWRItem::Badge, 2
 		},
 		{
 			EPWRPlayerRole::PlantVisitor,
@@ -900,7 +900,7 @@ void APWRCharacter::UpdateHandPropVisual()
 	}
 	if (FPHandPropR)
 	{
-		if (RightMesh)
+		if (RightMesh && ActiveBit != EPWRItem::Badge)
 		{
 			FPHandPropR->SetStaticMesh(RightMesh);
 			FPHandPropR->SetRelativeLocation(BaseFPRLoc);
@@ -1076,6 +1076,7 @@ void APWRCharacter::BuildInput()
 	IA_Interact   = MakeAction(TEXT("PWR_Interact"),   EInputActionValueType::Boolean);
 	IA_Antagonize = MakeAction(TEXT("PWR_Antagonize"), EInputActionValueType::Boolean);
 	IA_Melee      = MakeAction(TEXT("PWR_Melee"),      EInputActionValueType::Boolean);
+	IA_Shove      = MakeAction(TEXT("PWR_Shove"),      EInputActionValueType::Boolean);
 	IA_Flashlight = MakeAction(TEXT("PWR_Flashlight"), EInputActionValueType::Boolean);
 	IA_Pause      = MakeAction(TEXT("PWR_Pause"),      EInputActionValueType::Boolean, true);
 
@@ -1118,6 +1119,7 @@ void APWRCharacter::BuildInput()
 	IMC->MapKey(IA_Antagonize, EKeys::Q);
 	IMC->MapKey(IA_Melee, EKeys::F);
 	IMC->MapKey(IA_Melee, EKeys::LeftMouseButton);
+	IMC->MapKey(IA_Shove, EKeys::G);
 	IMC->MapKey(IA_Flashlight, EKeys::T);
 	IMC->MapKey(IA_Pause, EKeys::Escape);
 	IMC->MapKey(IA_Pause, EKeys::Tab);
@@ -1145,6 +1147,7 @@ void APWRCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	E->BindAction(IA_Interact,   ETriggerEvent::Started,   this, &APWRCharacter::OnInteract);
 	E->BindAction(IA_Antagonize, ETriggerEvent::Started,   this, &APWRCharacter::OnAntagonize);
 	E->BindAction(IA_Melee,      ETriggerEvent::Started,   this, &APWRCharacter::OnMelee);
+	E->BindAction(IA_Shove,      ETriggerEvent::Started,   this, &APWRCharacter::OnShove);
 	E->BindAction(IA_Flashlight, ETriggerEvent::Started,   this, &APWRCharacter::OnToggleFlashlight);
 	E->BindAction(IA_Pause,      ETriggerEvent::Started,   this, &APWRCharacter::OnTogglePause);
 }
@@ -1598,7 +1601,7 @@ FString APWRCharacter::GetInteractPrompt() const
 		const float D = FVector::Dist(It->GetActorLocation(), MyLoc);
 		if (D < 340.f)
 		{
-			return FString::Printf(TEXT("[E] Talk to %s (%s)   |   [Q] Antagonize   |   [F] Punch"), *It->PersonName, *It->GetRoleTitle());
+			return FString::Printf(TEXT("[E] Talk to %s (%s)   |   [Q] Antagonize   |   [F] Punch   |   [G] Shove"), *It->PersonName, *It->GetRoleTitle());
 		}
 	}
 	return FString();
@@ -1768,6 +1771,35 @@ void APWRCharacter::OnAntagonize()
 	}
 }
 
+void APWRCharacter::PlayActionAnim(const TCHAR* AssetPath, float Duration, float PlayRate, bool bLoop)
+{
+	USkeletalMeshComponent* M = GetMesh();
+	if (!M || bRagdoll) return;
+	if (UAnimSequence* Seq = LoadObject<UAnimSequence>(nullptr, AssetPath))
+	{
+		M->PlayAnimation(Seq, bLoop);
+		M->SetPlayRate(PlayRate);
+		bPlayingActionAnim = true;
+		ActionAnimTimer = Duration;
+	}
+}
+
+void APWRCharacter::StopActionAnim()
+{
+	if (!bPlayingActionAnim) return;
+	bPlayingActionAnim = false;
+	ActionAnimTimer = 0.f;
+	if (USkeletalMeshComponent* M = GetMesh())
+	{
+		M->SetPlayRate(1.f);
+		if (UClass* Abp = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed.ABP_Unarmed_C")))
+		{
+			M->SetAnimationMode(EAnimationMode::AnimationBlueprint);
+			M->SetAnimInstanceClass(Abp);
+		}
+	}
+}
+
 void APWRCharacter::OnMelee()
 {
 	if (bRagdoll || bMantling || bOnLadder || MeleeCooldown > 0.f || !GetWorld()) return;
@@ -1779,15 +1811,33 @@ void APWRCharacter::OnMelee()
 			if (HUD->IsMenuOpen()) return;
 		}
 	}
-	MeleeCooldown = 0.52f;
+
+	const bool bSprintHit = bSprintHeld && GetVelocity().Size2D() > 380.f;
+	if (bSprintHit)
+	{
+		OnShove();
+		return;
+	}
+
+	MeleeCooldown = 0.44f;
+	static const TCHAR* ComboAnims[3] = {
+		TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_01.MM_Attack_01"),
+		TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_02.MM_Attack_02"),
+		TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_03.MM_Attack_03")
+	};
+	const int32 Step = PunchComboIdx % 3;
+	PunchComboIdx = (PunchComboIdx + 1) % 3;
+	PunchComboResetTimer = 1.35f;
+	PlayActionAnim(ComboAnims[Step], 0.46f, 1.28f, false);
+	CameraPunchRecoil = (Step == 2) ? 1.15f : 0.78f;
 
 	const FVector Fwd = Controller ? FRotator(0, Controller->GetControlRotation().Yaw, 0).Vector() : GetActorForwardVector();
 	SetActorRotation(FRotator(0, Fwd.Rotation().Yaw, 0));
-	LaunchCharacter(Fwd * 240.f + FVector(0, 0, 55.f), false, false);
+	LaunchCharacter(Fwd * ((Step == 2) ? 260.f : 185.f) + FVector(0, 0, 35.f), false, false);
 
 	const FVector MyLoc = GetActorLocation();
 	APWRNPC* HitNPC = nullptr;
-	float BestD = 210.f;
+	float BestD = 215.f;
 	for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
 	{
 		if (It->IsSeatedInCar()) continue;
@@ -1801,17 +1851,65 @@ void APWRCharacter::OnMelee()
 	}
 	if (HitNPC)
 	{
-		const bool bSprintHit = bSprintHeld && GetVelocity().Size2D() > 380.f;
-		const FVector Imp = Fwd * (bSprintHit ? 480.f : 310.f) + FVector(0, 0, bSprintHit ? 190.f : 115.f);
+		const bool bHeavyHook = (Step == 2);
+		const FVector Imp = Fwd * (bHeavyHook ? 430.f : 290.f) + FVector(0, 0, bHeavyHook ? 165.f : 105.f);
 		if (!HasAuthority())
 		{
 			ServerInteractNPC(HitNPC, 2, Imp);
 		}
 		else
 		{
-			HitNPC->ReceiveMeleeHit(this, Imp, bSprintHit ? 45.f : 30.f);
+			HitNPC->ReceiveMeleeHit(this, Imp, bHeavyHook ? 42.f : 28.f);
 		}
 		PlayPunchThud(this, HitNPC->GetActorLocation());
+	}
+}
+
+void APWRCharacter::OnShove()
+{
+	if (bRagdoll || bMantling || bOnLadder || MeleeCooldown > 0.f || !GetWorld()) return;
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		if (APWRHUD* HUD = Cast<APWRHUD>(PC->GetHUD()))
+		{
+			if (HUD->IsMenuOpen()) return;
+		}
+	}
+	MeleeCooldown = 0.62f;
+	PlayActionAnim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_ChargedAttack.MM_ChargedAttack"), 0.58f, 1.35f, false);
+	CameraPunchRecoil = 1.35f;
+
+	const FVector Fwd = Controller ? FRotator(0, Controller->GetControlRotation().Yaw, 0).Vector() : GetActorForwardVector();
+	SetActorRotation(FRotator(0, Fwd.Rotation().Yaw, 0));
+	LaunchCharacter(Fwd * 310.f + FVector(0, 0, 50.f), false, false);
+
+	const FVector MyLoc = GetActorLocation();
+	bool bShovedSomething = false;
+	for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
+	{
+		if (It->IsSeatedInCar()) continue;
+		const FVector To = It->GetActorLocation() - MyLoc;
+		const float D = To.Size2D();
+		if (D < 235.f && FVector::DotProduct(To.GetSafeNormal2D(), Fwd) > 0.15f)
+		{
+			const FVector Imp = Fwd * 520.f + FVector(0, 0, 175.f);
+			if (!HasAuthority()) ServerInteractNPC(*It, 2, Imp);
+			else It->ReceiveMeleeHit(this, Imp, 36.f);
+			PlayPunchThud(this, It->GetActorLocation());
+			bShovedSomething = true;
+		}
+	}
+	if (!bShovedSomething)
+	{
+		// Allow physically shoving a nearby parked car/cart slightly!
+		for (TActorIterator<APWRVehicle> It(GetWorld()); It; ++It)
+		{
+			if (FVector::Dist(It->GetActorLocation(), MyLoc) < 340.f)
+			{
+				PlayPunchThud(this, MyLoc + Fwd * 90.f);
+				break;
+			}
+		}
 	}
 }
 
@@ -1821,7 +1919,16 @@ void APWRCharacter::ReceiveNPCMeleeHit(AActor* Attacker, const FVector& Impulse)
 	if (bOnLadder) ExitLadder(false);
 	PlayPunchThud(this, GetActorLocation());
 	if (FMath::FRand() < 0.35f) PWRRagdoll(Impulse * 1.15f, 2.2f);
-	else LaunchCharacter(Impulse, true, false);
+	else
+	{
+		LaunchCharacter(Impulse, true, false);
+		PlayActionAnim(
+			(FMath::FRand() < 0.5f)
+				? TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Med_01.MM_HitReact_Front_Med_01")
+				: TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Med_02.MM_HitReact_Front_Med_02"),
+			0.48f, 1.15f, false);
+		CameraPunchRecoil = 1.0f;
+	}
 	if (GEngine)
 	{
 		GEngine->AddOnScreenDebugMessage(-1, 2.5f, FColor(255, 95, 75), TEXT("You got punched!"));
@@ -1979,6 +2086,20 @@ void APWRCharacter::Tick(float Dt)
 	MantleCooldown = FMath::Max(0.f, MantleCooldown - Dt);
 	MeleeCooldown  = FMath::Max(0.f, MeleeCooldown - Dt);
 	LadderCooldown = FMath::Max(0.f, LadderCooldown - Dt);
+	if (PunchComboResetTimer > 0.f)
+	{
+		PunchComboResetTimer -= Dt;
+		if (PunchComboResetTimer <= 0.f) PunchComboIdx = 0;
+	}
+	if (bPlayingActionAnim)
+	{
+		ActionAnimTimer -= Dt;
+		if (ActionAnimTimer <= 0.f) StopActionAnim();
+	}
+	if (CameraPunchRecoil > 0.f)
+	{
+		CameraPunchRecoil = FMath::Max(0.f, CameraPunchRecoil - Dt * 4.5f);
+	}
 	if (HealthRegenDelay > 0.f) HealthRegenDelay -= Dt;
 	else if (HasAuthority() && PlayerHealth < 100.f) PlayerHealth = FMath::Min(100.f, PlayerHealth + 6.f * Dt);
 
@@ -2528,6 +2649,18 @@ void APWRCharacter::PWRCar(const FString& Kind)
 	if (APWRVehicle::SpawnDrivableCar(GetWorld(), XF, Colors[FMath::RandHelper(6)], K))
 	{
 		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Green, FString::Printf(TEXT("Spawned %s — press E to drive"), *K));
+	}
+}
+
+void APWRCharacter::PWRCabinTest(const FString& Kind, float LookYaw, float LookPitch, float PreviewRpm, float PreviewMph)
+{
+	const FString K = Kind.IsEmpty() ? TEXT("sedan") : Kind.ToLower();
+	const FString Col = (K == TEXT("van") || K == TEXT("cart")) ? TEXT("car_white") : TEXT("car_blue");
+	const FVector Loc = GetActorLocation() + GetActorForwardVector() * 480.f + FVector(0, 0, 20.f);
+	const FTransform XF(FRotator(0.f, GetActorRotation().Yaw, 0.f), Loc, FVector::OneVector);
+	if (APWRVehicle* V = APWRVehicle::SpawnDrivableCar(GetWorld(), XF, Col, K))
+	{
+		V->EnterCabinImmediate(this, LookYaw, LookPitch, PreviewRpm, PreviewMph);
 	}
 }
 

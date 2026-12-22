@@ -240,8 +240,8 @@ FText SPWRMenuWidget::GetLiveStatusText() const
 	{
 		if (GI->IsHostingListenServer())
 		{
-			return FText::FromString(FString::Printf(TEXT("HOST LIVE  •  %d / 16 CREW  •  %s:7777"),
-				GI->GetConnectedPlayerCount(), *GI->GetLocalLanIP()));
+			return FText::FromString(FString::Printf(TEXT("HOST LIVE  •  %d / 16 CREW  •  %s"),
+				GI->GetConnectedPlayerCount(), *GI->GetBestJoinAddress()));
 		}
 		if (GI->IsConnectedClient())
 		{
@@ -1591,6 +1591,10 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildMultiplayerDrawer()
 				]
 			);
 
+			const FString BestAddr = GI ? GI->GetBestJoinAddress() : FString::Printf(TEXT("%s:7777"), *LanIP);
+			const FString OnlineStat = GI ? GI->GetOnlineStatusText() : TEXT("LAN ONLY");
+			const bool bUpnpOk = GI && GI->IsUpnpPortForwarded();
+
 			OnlineCard->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 10.f))
 			[
 				SNew(SBorder)
@@ -1598,17 +1602,28 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildMultiplayerDrawer()
 				.BorderBackgroundColor(FLinearColor(0.01f, 0.03f, 0.05f, 0.92f))
 				.Padding(FMargin(12.f, 8.f))
 				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(FString::Printf(TEXT("Online Join Address:   %s"), *BestAddr)))
+							.Font(PWRUI::Font(10, true))
+							.ColorAndOpacity(PWRUI::TextPrimary)
+						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+						[
+							CopyBtn.ToSharedRef()
+						]
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
 					[
 						SNew(STextBlock)
-						.Text(FText::FromString(FString::Printf(TEXT("LAN / Direct IP:   %s:7777"), *LanIP)))
-						.Font(PWRUI::Font(10, true))
-						.ColorAndOpacity(PWRUI::TextPrimary)
-					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-					[
-						CopyBtn.ToSharedRef()
+						.Text(FText::FromString(FString::Printf(TEXT("%s   |   Local LAN: %s:7777"), *OnlineStat, *LanIP)))
+						.Font(PWRUI::Font(8, false))
+						.ColorAndOpacity(bUpnpOk ? PWRUI::Emerald : FLinearColor(0.98f, 0.74f, 0.22f, 1.f))
 					]
 				]
 			];
@@ -2153,7 +2168,7 @@ FReply SPWRMenuWidget::OnCopyLanAddressClicked()
 	PlayClick(false);
 	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
 	{
-		const FString Addr = FString::Printf(TEXT("%s:7777"), *GI->GetLocalLanIP());
+		const FString Addr = GI->GetBestJoinAddress();
 		FPlatformApplicationMisc::ClipboardCopy(*Addr);
 		bCopiedAddressFlash = true;
 		RebuildAll();

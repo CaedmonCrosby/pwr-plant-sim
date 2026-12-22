@@ -124,6 +124,8 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UStaticMeshComponent> Body;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UStaticMeshComponent> DoorL;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UStaticMeshComponent> SteerWheel;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UStaticMeshComponent> RpmNeedle;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UStaticMeshComponent> SpeedNeedle;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UProceduralMeshComponent> CrumpleMesh;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UStaticMeshComponent> WheelFL;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UStaticMeshComponent> WheelFR;
@@ -137,6 +139,8 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UPointLightComponent> TaillightL;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UPointLightComponent> TaillightR;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UPointLightComponent> FireLight;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UPointLightComponent> CabinFillLight;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UPointLightComponent> DashGlowLight;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UAudioComponent> EngineAudio;
 
 	// ---- vehicle tuning
@@ -158,8 +162,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") float WheelTrackY = 80.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") float WheelRadiusCm = 34.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") bool bIsElectricCart = false;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") FVector SteerWheelRelPos = FVector(62.f, -38.f, 102.f);
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") FVector DriverEyeRelPos = FVector(22.f, -38.f, 128.f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") FVector SteerWheelRelPos = FVector(71.f, -38.f, 92.8f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") FVector DriverEyeRelPos = FVector(23.f, -38.f, 121.9f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") FVector TachNeedleRelPos = FVector(87.4f, -48.07f, 101.29f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") FVector SpeedNeedleRelPos = FVector(87.4f, -27.93f, 101.29f);
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") TObjectPtr<UStaticMesh> SteerWheelMeshAsset;
 
 	/** Closed AI path in UE cm. Empty = parked. */
@@ -221,6 +227,8 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "PWR") void ConfigureWheels(float FrontX, float RearX, float TrackY, float RadiusCm, UStaticMesh* WheelMesh);
 	void ApplyKindTuning();
+	/** Instantly seat driver in closed 1st-person cabin camera for deterministic cockpit QA inspection. */
+	void EnterCabinImmediate(APawn* Driver, float LookYawDeg = 0.f, float LookPitchDeg = -7.f, float PreviewRpm = -1.f, float PreviewMph = -1.f);
 
 	static APWRVehicle* SpawnDrivableCar(UWorld* World, const FTransform& XF, const FString& InColor, const FString& InKind, const FVector& InitialVel = FVector::ZeroVector);
 	static bool ParseCarMeshName(const FString& MeshName, FString& OutColor, FString& OutKind);
@@ -253,6 +261,7 @@ protected:
 
 	void TickGearboxAndAudio(float Dt);
 	void TickVFXAndFire(float Dt);
+	void TickCockpitVisuals(float Dt);
 	void TickCamera(float Dt);
 
 	void ApplyCrashDamage(const FVector& WorldHitPoint, const FVector& WorldNormal, float ImpactSpeedCms);
@@ -324,7 +333,14 @@ protected:
 	float CamPullback = 0.f;
 	int32 CamMode = 0; // 0=close chase, 1=far chase, 2=1st-person interior cabin view
 	float CabinLookYaw = 0.f;
-	float CabinLookPitch = -4.f;
+	float CabinLookPitch = -7.f;
+	bool bCabinPreviewHold = false;
+	float PreviewNeedleRpm = -1.f;
+	float PreviewNeedleMph = -1.f;
+	float SmoothNeedleRpmDeg = -130.f;
+	float SmoothNeedleMphDeg = -130.f;
+	bool bDisplayDynInit = false;
+	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> DisplayDynMats;
 	UPROPERTY(Replicated) float CurrentSteerVisual = 0.f;
 	float ReverseBeepTimer = 0.f;
 
