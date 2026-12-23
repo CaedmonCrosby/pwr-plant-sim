@@ -8,6 +8,22 @@
 #include "PWRMultiplayer.generated.h"
 
 class FSocket;
+class FInternetAddr;
+class IWebSocket;
+
+/** One public online shift returned by the global server browser (play with anyone, cross-platform Win64 + macOS). */
+USTRUCT(BlueprintType)
+struct FPWROnlineSessionInfo
+{
+	GENERATED_BODY()
+	UPROPERTY(BlueprintReadOnly) FString RoomCode;
+	UPROPERTY(BlueprintReadOnly) FString SessionName;
+	UPROPERTY(BlueprintReadOnly) FString HostName;
+	UPROPERTY(BlueprintReadOnly) int32 PlayerCount = 1;
+	UPROPERTY(BlueprintReadOnly) int32 MaxPlayers = 16;
+	UPROPERTY(BlueprintReadOnly) FString TimeWeather;
+	UPROPERTY(BlueprintReadOnly) FString Platform = TEXT("Win64");
+};
 
 /** One auto-discovered LAN multiplayer shift broadcast over UDP port 7788 (zero backend required). */
 USTRUCT(BlueprintType)
@@ -79,25 +95,32 @@ public:
 
 	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") FString PlayerCallsign = TEXT("Operator");
 	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") FString HostSessionTitle = TEXT("San Onofre Shift");
-	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") FString LastJoinAddress = TEXT("127.0.0.1:7777");
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") FString LastJoinAddress = TEXT("");
 	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") uint8 PreferredRoleIdx = 4; // FieldOperator
 	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") bool bSkipTitleMenuNextLoad = false;
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") bool bHostPublicOnline = true;
 
 	UFUNCTION(BlueprintCallable, Category = "PWR|MP") void HostShift(const FString& SessionTitle = TEXT(""), int32 Port = 7777);
-	UFUNCTION(BlueprintCallable, Category = "PWR|MP") void JoinShift(const FString& AddressOrIpPort);
+	UFUNCTION(BlueprintCallable, Category = "PWR|MP") void JoinShift(const FString& AddressOrRoomCode);
+	UFUNCTION(BlueprintCallable, Category = "PWR|MP") void JoinByRoomCode(const FString& RawCode);
 	UFUNCTION(BlueprintCallable, Category = "PWR|MP") void LeaveMultiplayerToSolo();
 
 	UFUNCTION(BlueprintPure, Category = "PWR|MP") FString GetLocalLanIP() const;
 	UFUNCTION(BlueprintPure, Category = "PWR|MP") FString GetPublicIP() const { return CachedPublicIP; }
+	UFUNCTION(BlueprintPure, Category = "PWR|MP") FString GetActiveRoomCode() const { return ActiveRoomCode; }
+	UFUNCTION(BlueprintPure, Category = "PWR|MP") bool IsRelayConnected() const { return bHostRelayConnected || bClientRelayConnected; }
 	UFUNCTION(BlueprintPure, Category = "PWR|MP") bool IsUpnpPortForwarded() const { return bUpnpMapped; }
 	UFUNCTION(BlueprintPure, Category = "PWR|MP") FString GetOnlineStatusText() const { return OnlineStatusText; }
+	UFUNCTION(BlueprintPure, Category = "PWR|MP") FString GetOnlineBrowserStatus() const { return OnlineBrowserStatus; }
 	UFUNCTION(BlueprintPure, Category = "PWR|MP") FString GetBestJoinAddress() const;
 	UFUNCTION(BlueprintCallable, Category = "PWR|MP") void RefreshOnlineReachability();
+	UFUNCTION(BlueprintCallable, Category = "PWR|MP") void RefreshOnlineRooms();
 	UFUNCTION(BlueprintPure, Category = "PWR|MP") bool IsHostingListenServer() const;
 	UFUNCTION(BlueprintPure, Category = "PWR|MP") bool IsConnectedClient() const;
 	UFUNCTION(BlueprintPure, Category = "PWR|MP") bool IsInMultiplayer() const;
 	UFUNCTION(BlueprintPure, Category = "PWR|MP") int32 GetConnectedPlayerCount() const;
 	const TArray<FPWRLanSessionInfo>& GetDiscoveredLanSessions() const { return DiscoveredSessions; }
+	const TArray<FPWROnlineSessionInfo>& GetOnlineSessions() const { return OnlineSessions; }
 
 	static constexpr int32 DefaultGamePort = 7777;
 	static constexpr int32 LanBeaconPort   = 7788;
@@ -116,14 +139,46 @@ private:
 	void FetchUpnpDeviceXml(const FString& LocationUrl);
 	void SendUpnpPortMapping(bool bAdd);
 
+	// Global Online Relay + Public Server Browser (WSS-to-UDP tunnel, zero port forwarding)
+	void FetchRelayEndpointConfig();
+	void RegisterOrHeartbeatOnlineRoom();
+	void UnregisterOnlineRoom();
+	void ConnectHostRelaySocket();
+	void StopAllRelaySockets();
+	bool TickRelayPump(float DeltaTime);
+	FString GetCurrentClockWeather() const;
+	FString GetRelayWebSocketUrl(const FString& RoomCode, bool bHost, const FString& Token = TEXT("")) const;
+
 	FSocket* ListenSocket = nullptr;
 	FSocket* SendSocket   = nullptr;
 	FSocket* UpnpSocket   = nullptr;
 	FTSTicker::FDelegateHandle TickerHandle;
+	FTSTicker::FDelegateHandle RelayTickerHandle;
 	float BroadcastAccum = 0.f;
 	float UpnpSearchTimer = 0.f;
+	float OnlineHeartbeatAccum = 0.f;
+	float RelayKeepaliveAccum = 0.f;
 	int32 ActiveHostPort = DefaultGamePort;
 	TArray<FPWRLanSessionInfo> DiscoveredSessions;
+	TArray<FPWROnlineSessionInfo> OnlineSessions;
+
+	FString RelayBaseUrl = TEXT("https://pwr-sim-relay.caedmoncrosby.workers.dev");
+	FString ActiveRoomCode;
+	FString ActiveRoomToken;
+	FString OnlineBrowserStatus = TEXT("Click Refresh to browse public shifts worldwide");
+	bool bPendingHostRelay = false;
+	bool bHostRelayConnected = false;
+	bool bClientRelayConnected = false;
+
+	TSharedPtr<IWebSocket> HostRelayWs;
+	TArray<uint8> HostWsRxBuf;
+	TMap<uint16, FSocket*> HostRelayClientSockets;
+
+	TSharedPtr<IWebSocket> ClientRelayWs;
+	TArray<uint8> ClientWsRxBuf;
+	FSocket* ClientProxySocket = nullptr;
+	int32 ClientProxyPort = 0;
+	TSharedPtr<FInternetAddr> ClientUEPeerAddr;
 
 	FString CachedPublicIP;
 	FString OnlineStatusText = TEXT("CHECKING ONLINE...");

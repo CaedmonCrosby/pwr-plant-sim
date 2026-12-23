@@ -571,9 +571,12 @@ void APWRHUD::DrawHUD()
 			{
 				const int32 Players = GI->GetConnectedPlayerCount();
 				const bool bHosting = GI->IsHostingListenServer();
+				const FString RoomCode = GI->GetActiveRoomCode();
 				const FString MpLine = bHosting
-					? FString::Printf(TEXT("HOST LIVE  •  %d / 16 CREW  •  %s  (%s)"), Players, *GI->GetBestJoinAddress(), GI->IsUpnpPortForwarded() ? TEXT("ONLINE") : TEXT("LAN/FWD"))
-					: FString::Printf(TEXT("MULTIPLAYER  •  %d / 16 CREW ONLINE"), Players);
+					? (!RoomCode.IsEmpty()
+						? FString::Printf(TEXT("HOST LIVE  •  ROOM CODE: %s  •  %d / 16 CREW"), *RoomCode, Players)
+						: FString::Printf(TEXT("HOST LIVE  •  %d / 16 CREW  •  %s"), Players, *GI->GetBestJoinAddress()))
+					: FString::Printf(TEXT("MULTIPLAYER  •  %d / 16 CREW ONLINE  •  [Enter] CHAT"), Players);
 				const float MY = BY + BH + 6.f;
 				DrawRect(FLinearColor(0.025f, 0.055f, 0.070f, 0.82f), BX, MY, BW, 24.f);
 				DrawRect(bHosting ? FLinearColor(0.12f, 0.86f, 0.48f, 0.95f) : FLinearColor(0.20f, 0.78f, 0.98f, 0.95f), BX, MY, 3.f, 24.f);

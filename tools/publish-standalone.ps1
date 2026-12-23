@@ -99,16 +99,13 @@ foreach ($p in $Packages) {
     }
 }
 
-$ManifestObj = @{
+$ManifestObj = [ordered]@{
     version  = 1
     commit   = $Commit
     built_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     notes    = $Notes
     packages = $Packages
 }
-$ManifestPath = Join-Path $StageDir "standalone-manifest.json"
-$ManifestJson = $ManifestObj | ConvertTo-Json -Depth 6
-[System.IO.File]::WriteAllText($ManifestPath, $ManifestJson, (New-Object System.Text.UTF8Encoding($false)))
 
 # Fetch GitHub token from git credential manager (exact ASCII LF bytes via Python)
 $CredOut = (& python -c "import subprocess; print(subprocess.check_output(['git','credential','fill'], input=b'protocol=https\nhost=github.com\n\n').decode())") -join "`n"
@@ -139,18 +136,19 @@ try {
     $Release = $null
 }
 
-$BodyText = "Standalone Windows build of **PWR Plant Simulator (San Onofre)** — no Unreal Engine required.`n`n" +
+$BodyText = "Standalone build of **PWR Plant Simulator (San Onofre)** — Windows & macOS cross-play, global online multiplayer, no Unreal Engine required.`n`n" +
+    "- **Easy Download Page:** https://caedmoncrosby.github.io/pwr-plant-sim/`n" +
     "- **Commit:** ``$Commit```n" +
     "- **Built:** $($ManifestObj.built_at)`n" +
     "- **Latest change:** $Notes`n`n" +
-    "### First-time setup on another Windows PC`n" +
-    "1. Download ``Play-PWRSim.bat`` from this release (or ``standalone/Play-PWRSim.bat`` in the repo) into any folder.`n" +
-    "2. Double-click ``Play-PWRSim.bat`` — it automatically downloads the game and auto-updates whenever new builds are pushed."
+    "### Easy 1-Click Install (Windows)`n" +
+    "1. Download **``PWRSim-Launcher.exe``** from this release (or from the download page above).`n" +
+    "2. Double-click it — it installs automatically, adds a Desktop shortcut, and auto-updates every time you play."
 
 if (-not $Release) {
     $CreateBody = @{
         tag_name = $Tag
-        name = "PWR Plant Simulator (Standalone Windows - Auto-Updating)"
+        name = "PWR Plant Simulator (Standalone - Auto-Updating)"
         body = $BodyText
         draft = $false
         prerelease = $false
@@ -160,21 +158,28 @@ if (-not $Release) {
 } else {
     $PatchBody = @{
         tag_name = $Tag
-        name = "PWR Plant Simulator (Standalone Windows - Auto-Updating)"
+        name = "PWR Plant Simulator (Standalone - Auto-Updating)"
         body = $BodyText
     } | ConvertTo-Json
     $Release = Invoke-RestMethod -Method Patch -Headers $Headers -ContentType "application/json" `
         -Uri "https://api.github.com/repos/$Owner/$Repo/releases/$($Release.id)" -Body $PatchBody
 }
 
-# Check existing remote manifest so we skip re-uploading unchanged big zips (like Engine)!
+# Check existing remote manifest so we skip unchanged big zips AND preserve any published macOS section!
 $OldHashes = @{}
 try {
     $OldResp = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 -Uri "https://github.com/$Owner/$Repo/releases/download/$Tag/standalone-manifest.json"
     $OldText = if ($OldResp.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($OldResp.Content) } else { [string]$OldResp.Content }
     $OldMan = ($OldText -replace '^\uFEFF', '') | ConvertFrom-Json
     foreach ($op in $OldMan.packages) { $OldHashes[$op.file] = $op.sha256.ToLower() }
+    if ($OldMan.PSObject.Properties['macos'] -and $OldMan.macos) {
+        $ManifestObj["macos"] = $OldMan.macos
+    }
 } catch {}
+
+$ManifestPath = Join-Path $StageDir "standalone-manifest.json"
+$ManifestJson = $ManifestObj | ConvertTo-Json -Depth 8
+[System.IO.File]::WriteAllText($ManifestPath, $ManifestJson, (New-Object System.Text.UTF8Encoding($false)))
 
 $UploadBase = $Release.upload_url -replace "\{\?.*$", ""
 
@@ -203,7 +208,12 @@ foreach ($z in @($EngZip, $BinZip, $PakZip)) {
     }
 }
 
+$LauncherExe = Join-Path $RepoRoot "standalone\PWRSim-Launcher.exe"
+if (Test-Path $LauncherExe) {
+    Upload-Asset -LocalPath $LauncherExe -AssetName "PWRSim-Launcher.exe" -ContentType "application/vnd.microsoft.portable-executable"
+}
 Upload-Asset -LocalPath (Join-Path $RepoRoot "standalone\Play-PWRSim.bat") -AssetName "Play-PWRSim.bat" -ContentType "application/octet-stream"
+Upload-Asset -LocalPath (Join-Path $RepoRoot "standalone\Play-PWRSim.command") -AssetName "Play-PWRSim.command" -ContentType "application/octet-stream"
 Upload-Asset -LocalPath $ManifestPath -AssetName "standalone-manifest.json" -ContentType "application/json"
 
 Write-Host "=== Published standalone build ($Commit) to https://github.com/$Owner/$Repo/releases/tag/$Tag ===" -ForegroundColor Green

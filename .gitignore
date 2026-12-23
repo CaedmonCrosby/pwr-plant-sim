@@ -28,3 +28,7 @@ tools/site-generator/tex/pbr2k/
 tools/site-generator/audio/voices/
 tools/site-generator/blender/__pycache__/
 **/__pycache__/
+
+## Cloudflare multiplayer relay build scratch
+relay/node_modules/
+relay/.wrangler/

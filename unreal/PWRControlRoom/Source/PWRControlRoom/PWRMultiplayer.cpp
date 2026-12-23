@@ -15,6 +15,13 @@
 #include "HttpModule.h"
 #include "Interfaces/IHttpRequest.h"
 #include "Interfaces/IHttpResponse.h"
+#include "WebSocketsModule.h"
+#include "IWebSocket.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
+#include "Modules/ModuleManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPWRMP, Log, All);
 
@@ -81,12 +88,17 @@ void UPWRGameInstance::Init()
 		PlayerCallsign = User;
 	}
 	InitLanSockets();
+	FetchRelayEndpointConfig();
 	QueryPublicIP();
+	RefreshOnlineRooms();
 	TickerHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateUObject(this, &UPWRGameInstance::TickLanBeacon), 0.35f);
+	RelayTickerHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateUObject(this, &UPWRGameInstance::TickRelayPump), 0.0f);
 }
 
 void UPWRGameInstance::Shutdown()
 {
+	UnregisterOnlineRoom();
+	StopAllRelaySockets();
 	if (bUpnpMapped)
 	{
 		SendUpnpPortMapping(false);
@@ -95,6 +107,11 @@ void UPWRGameInstance::Shutdown()
 	{
 		FTSTicker::GetCoreTicker().RemoveTicker(TickerHandle);
 		TickerHandle.Reset();
+	}
+	if (RelayTickerHandle.IsValid())
+	{
+		FTSTicker::GetCoreTicker().RemoveTicker(RelayTickerHandle);
+		RelayTickerHandle.Reset();
 	}
 	CloseLanSockets();
 	Super::Shutdown();
@@ -153,11 +170,11 @@ bool UPWRGameInstance::TickLanBeacon(float DeltaTime)
 		if (UpnpSearchTimer > 5.0f)
 		{
 			bUpnpSearching = false;
-			if (!bUpnpMapped)
+			if (!bUpnpMapped && !bHostRelayConnected)
 			{
 				OnlineStatusText = CachedPublicIP.IsEmpty()
-					? TEXT("LAN ONLY (UPnP not found — forward UDP 7777 or use Tailscale)")
-					: TEXT("PUBLIC IP FOUND — forward UDP 7777 on router or use Tailscale");
+					? TEXT("LAN ONLY (Online relay connecting...)")
+					: TEXT("PUBLIC IP FOUND — waiting for Online Relay or UDP 7777");
 			}
 			if (UpnpSocket)
 			{
@@ -177,6 +194,23 @@ bool UPWRGameInstance::TickLanBeacon(float DeltaTime)
 		{
 			BroadcastAccum = 0.f;
 			BroadcastHostBeacon();
+		}
+
+		// Maintain live global room listing + relay WebSocket while hosting
+		OnlineHeartbeatAccum += DeltaTime;
+		if (bPendingHostRelay || ActiveRoomCode.IsEmpty() || OnlineHeartbeatAccum >= 12.f)
+		{
+			bPendingHostRelay = false;
+			OnlineHeartbeatAccum = 0.f;
+			RegisterOrHeartbeatOnlineRoom();
+		}
+		if (!ActiveRoomCode.IsEmpty() && (!HostRelayWs.IsValid() || (!HostRelayWs->IsConnected() && !bHostRelayConnected)))
+		{
+			// Auto-reconnect host relay if disconnected
+			if (OnlineHeartbeatAccum > 3.f)
+			{
+				ConnectHostRelaySocket();
+			}
 		}
 	}
 	// Prune stale LAN hosts (> 5s silent)
@@ -342,10 +376,16 @@ int32 UPWRGameInstance::GetConnectedPlayerCount() const
 
 void UPWRGameInstance::HostShift(const FString& SessionTitle, int32 Port)
 {
+	StopAllRelaySockets();
+	UnregisterOnlineRoom();
 	if (!SessionTitle.IsEmpty()) HostSessionTitle = SessionTitle;
 	ActiveHostPort = (Port > 0 && Port <= 65535) ? Port : DefaultGamePort;
 	bSkipTitleMenuNextLoad = true;
+	bPendingHostRelay = true;
+	OnlineHeartbeatAccum = 0.f;
+	OnlineStatusText = TEXT("CONNECTING TO GLOBAL ONLINE RELAY...");
 	RefreshOnlineReachability();
+	RegisterOrHeartbeatOnlineRoom();
 	UE_LOG(LogPWRMP, Display, TEXT("Hosting Listen Server '%s' on UDP %d (LAN IP %s, Public IP %s)"),
 		*HostSessionTitle, ActiveHostPort, *GetLocalLanIP(), *CachedPublicIP);
 	FString SafeName = PlayerCallsign.TrimStartAndEnd().Left(24);
@@ -355,11 +395,28 @@ void UPWRGameInstance::HostShift(const FString& SessionTitle, int32 Port)
 	UGameplayStatics::OpenLevel(GetWorld(), FName(TEXT("/Game/PWRSite/PWRSite")), true, Opts);
 }
 
-void UPWRGameInstance::JoinShift(const FString& AddressOrIpPort)
+void UPWRGameInstance::JoinShift(const FString& AddressOrRoomCode)
 {
-	FString Addr = AddressOrIpPort;
-	Addr.TrimStartAndEndInline();
-	if (Addr.IsEmpty()) Addr = TEXT("127.0.0.1:7777");
+	FString Input = AddressOrRoomCode;
+	Input.TrimStartAndEndInline();
+	if (Input.IsEmpty()) Input = TEXT("127.0.0.1:7777");
+
+	// Smart detection: 4-10 alphanumeric characters (with optional dashes) and no dots/colons -> Global Room Code!
+	if (!Input.Contains(TEXT(".")) && !Input.Contains(TEXT(":")))
+	{
+		FString CleanCode = Input.ToUpper();
+		CleanCode.ReplaceInline(TEXT("-"), TEXT(""));
+		CleanCode.ReplaceInline(TEXT(" "), TEXT(""));
+		if (CleanCode.Len() >= 4 && CleanCode.Len() <= 10)
+		{
+			JoinByRoomCode(CleanCode);
+			return;
+		}
+	}
+
+	StopAllRelaySockets();
+	UnregisterOnlineRoom();
+	FString Addr = Input;
 	if (!Addr.Contains(TEXT(":")))
 	{
 		Addr += FString::Printf(TEXT(":%d"), DefaultGamePort);
@@ -379,6 +436,8 @@ void UPWRGameInstance::JoinShift(const FString& AddressOrIpPort)
 
 void UPWRGameInstance::LeaveMultiplayerToSolo()
 {
+	UnregisterOnlineRoom();
+	StopAllRelaySockets();
 	if (bUpnpMapped)
 	{
 		SendUpnpPortMapping(false);
@@ -389,18 +448,526 @@ void UPWRGameInstance::LeaveMultiplayerToSolo()
 }
 
 // =========================================================================
+// Global Online Relay + Public Server Browser (WSS-to-UDP Tunnel)
+// =========================================================================
+
+FString UPWRGameInstance::GetCurrentClockWeather() const
+{
+	if (UWorld* W = GetWorld())
+	{
+		for (TActorIterator<APWRWeather> It(W); It; ++It)
+		{
+			const int32 Mins = FMath::FloorToInt(FMath::Fmod(It->TimeOfDay + 24.f, 24.f) * 60.f);
+			const TCHAR* WS = (It->Rain > 0.65f) ? TEXT("Storm") : (It->Rain > 0.15f) ? TEXT("Rain")
+				: (It->Fog > 0.35f) ? TEXT("Fog") : (It->Overcast > 0.45f) ? TEXT("Cloudy") : TEXT("Clear");
+			return FString::Printf(TEXT("%02d:%02d %s"), (Mins / 60) % 24, Mins % 60, WS);
+		}
+	}
+	return TEXT("10:30 Clear");
+}
+
+FString UPWRGameInstance::GetRelayWebSocketUrl(const FString& RoomCode, bool bHost, const FString& Token) const
+{
+	FString Base = RelayBaseUrl;
+	Base.TrimStartAndEndInline();
+	while (Base.EndsWith(TEXT("/"))) Base.LeftChopInline(1);
+	if (Base.StartsWith(TEXT("https://")))
+	{
+		Base = TEXT("wss://") + Base.Mid(8);
+	}
+	else if (Base.StartsWith(TEXT("http://")))
+	{
+		Base = TEXT("ws://") + Base.Mid(7);
+	}
+	if (bHost)
+	{
+		return FString::Printf(TEXT("%s/relay/%s?role=host&token=%s"), *Base, *RoomCode, *Token);
+	}
+	return FString::Printf(TEXT("%s/relay/%s?role=client"), *Base, *RoomCode);
+}
+
+void UPWRGameInstance::FetchRelayEndpointConfig()
+{
+	TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Req = FHttpModule::Get().CreateRequest();
+	Req->SetURL(TEXT("https://raw.githubusercontent.com/CaedmonCrosby/pwr-plant-sim/main/relay/endpoint.txt"));
+	Req->SetVerb(TEXT("GET"));
+	Req->SetTimeout(6.f);
+	TWeakObjectPtr<UPWRGameInstance> WeakThis(this);
+	Req->OnProcessRequestComplete().BindLambda([WeakThis](FHttpRequestPtr, FHttpResponsePtr Resp, bool bOk)
+	{
+		if (!WeakThis.IsValid() || !bOk || !Resp.IsValid() || Resp->GetResponseCode() != 200) return;
+		FString Url = Resp->GetContentAsString().TrimStartAndEnd();
+		while (Url.EndsWith(TEXT("/"))) Url.LeftChopInline(1);
+		if (Url.StartsWith(TEXT("https://")) || Url.StartsWith(TEXT("http://")))
+		{
+			WeakThis->RelayBaseUrl = Url;
+			UE_LOG(LogPWRMP, Display, TEXT("Loaded online relay endpoint: %s"), *Url);
+			WeakThis->RefreshOnlineRooms();
+		}
+	});
+	Req->ProcessRequest();
+}
+
+void UPWRGameInstance::RefreshOnlineRooms()
+{
+	if (RelayBaseUrl.IsEmpty()) return;
+	OnlineBrowserStatus = TEXT("Refreshing public shifts worldwide...");
+	TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Req = FHttpModule::Get().CreateRequest();
+	Req->SetURL(RelayBaseUrl + TEXT("/api/rooms"));
+	Req->SetVerb(TEXT("GET"));
+	Req->SetTimeout(7.f);
+	TWeakObjectPtr<UPWRGameInstance> WeakThis(this);
+	Req->OnProcessRequestComplete().BindLambda([WeakThis](FHttpRequestPtr, FHttpResponsePtr Resp, bool bOk)
+	{
+		if (!WeakThis.IsValid()) return;
+		if (!bOk || !Resp.IsValid() || Resp->GetResponseCode() != 200)
+		{
+			WeakThis->OnlineBrowserStatus = TEXT("Online server browser unreachable (LAN & direct IP still work)");
+			return;
+		}
+		TSharedPtr<FJsonObject> Root;
+		TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Resp->GetContentAsString());
+		if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid())
+		{
+			WeakThis->OnlineBrowserStatus = TEXT("Could not parse server browser response");
+			return;
+		}
+		TArray<FPWROnlineSessionInfo> Parsed;
+		const TArray<TSharedPtr<FJsonValue>>* RoomsArr = nullptr;
+		if (Root->TryGetArrayField(TEXT("rooms"), RoomsArr) && RoomsArr)
+		{
+			for (const TSharedPtr<FJsonValue>& Val : *RoomsArr)
+			{
+				const TSharedPtr<FJsonObject>* ObjPtr = nullptr;
+				if (!Val.IsValid() || !Val->TryGetObject(ObjPtr) || !ObjPtr || !ObjPtr->IsValid()) continue;
+				const TSharedPtr<FJsonObject>& O = *ObjPtr;
+				FPWROnlineSessionInfo Info;
+				O->TryGetStringField(TEXT("code"), Info.RoomCode);
+				O->TryGetStringField(TEXT("name"), Info.SessionName);
+				O->TryGetStringField(TEXT("host"), Info.HostName);
+				O->TryGetNumberField(TEXT("players"), Info.PlayerCount);
+				O->TryGetNumberField(TEXT("maxPlayers"), Info.MaxPlayers);
+				O->TryGetStringField(TEXT("timeWeather"), Info.TimeWeather);
+				O->TryGetStringField(TEXT("platform"), Info.Platform);
+				if (!Info.RoomCode.IsEmpty())
+				{
+					// Skip our own hosted room in the join list
+					if (WeakThis->IsHostingListenServer() && Info.RoomCode == WeakThis->ActiveRoomCode) continue;
+					Parsed.Add(Info);
+				}
+			}
+		}
+		WeakThis->OnlineSessions = MoveTemp(Parsed);
+		WeakThis->OnlineBrowserStatus = WeakThis->OnlineSessions.Num() > 0
+			? FString::Printf(TEXT("%d public shift(s) live worldwide — click JOIN to connect!"), WeakThis->OnlineSessions.Num())
+			: TEXT("No public shifts live right now — click HOST ONLINE to start one!");
+	});
+	Req->ProcessRequest();
+}
+
+void UPWRGameInstance::RegisterOrHeartbeatOnlineRoom()
+{
+	if (RelayBaseUrl.IsEmpty()) return;
+
+	TSharedRef<FJsonObject> Body = MakeShared<FJsonObject>();
+	if (!ActiveRoomCode.IsEmpty()) Body->SetStringField(TEXT("code"), ActiveRoomCode);
+	if (!ActiveRoomToken.IsEmpty()) Body->SetStringField(TEXT("token"), ActiveRoomToken);
+	Body->SetStringField(TEXT("name"), HostSessionTitle.IsEmpty() ? TEXT("San Onofre Shift") : HostSessionTitle);
+	Body->SetStringField(TEXT("host"), PlayerCallsign.IsEmpty() ? TEXT("Operator") : PlayerCallsign);
+	Body->SetNumberField(TEXT("players"), GetConnectedPlayerCount());
+	Body->SetNumberField(TEXT("maxPlayers"), 16);
+	Body->SetStringField(TEXT("timeWeather"), GetCurrentClockWeather());
+	Body->SetBoolField(TEXT("isPublic"), bHostPublicOnline);
+#if PLATFORM_MAC
+	Body->SetStringField(TEXT("platform"), TEXT("macOS"));
+#else
+	Body->SetStringField(TEXT("platform"), TEXT("Windows"));
+#endif
+
+	FString JsonStr;
+	TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&JsonStr);
+	FJsonSerializer::Serialize(Body, Writer);
+
+	TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Req = FHttpModule::Get().CreateRequest();
+	Req->SetURL(RelayBaseUrl + TEXT("/api/rooms"));
+	Req->SetVerb(TEXT("POST"));
+	Req->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
+	Req->SetContentAsString(JsonStr);
+	Req->SetTimeout(7.f);
+	TWeakObjectPtr<UPWRGameInstance> WeakThis(this);
+	Req->OnProcessRequestComplete().BindLambda([WeakThis](FHttpRequestPtr, FHttpResponsePtr Resp, bool bOk)
+	{
+		if (!WeakThis.IsValid()) return;
+		if (!bOk || !Resp.IsValid() || Resp->GetResponseCode() != 200)
+		{
+			if (!WeakThis->bHostRelayConnected && !WeakThis->bUpnpMapped)
+			{
+				WeakThis->OnlineStatusText = TEXT("ONLINE RELAY OFFLINE (LAN / Direct IP still active)");
+			}
+			return;
+		}
+		TSharedPtr<FJsonObject> Root;
+		TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Resp->GetContentAsString());
+		if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid()) return;
+		FString NewCode, NewToken;
+		if (Root->TryGetStringField(TEXT("code"), NewCode) && !NewCode.IsEmpty())
+		{
+			const bool bCodeChanged = (WeakThis->ActiveRoomCode != NewCode);
+			WeakThis->ActiveRoomCode = NewCode;
+			Root->TryGetStringField(TEXT("token"), NewToken);
+			if (!NewToken.IsEmpty()) WeakThis->ActiveRoomToken = NewToken;
+			if (bCodeChanged || !WeakThis->HostRelayWs.IsValid() || !WeakThis->HostRelayWs->IsConnected())
+			{
+				WeakThis->ConnectHostRelaySocket();
+			}
+		}
+	});
+	Req->ProcessRequest();
+}
+
+void UPWRGameInstance::UnregisterOnlineRoom()
+{
+	if (ActiveRoomCode.IsEmpty() || RelayBaseUrl.IsEmpty())
+	{
+		ActiveRoomCode.Empty();
+		ActiveRoomToken.Empty();
+		return;
+	}
+	TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Req = FHttpModule::Get().CreateRequest();
+	Req->SetURL(FString::Printf(TEXT("%s/api/rooms/%s?token=%s"), *RelayBaseUrl, *ActiveRoomCode, *ActiveRoomToken));
+	Req->SetVerb(TEXT("DELETE"));
+	Req->SetTimeout(4.f);
+	Req->ProcessRequest();
+	ActiveRoomCode.Empty();
+	ActiveRoomToken.Empty();
+}
+
+void UPWRGameInstance::ConnectHostRelaySocket()
+{
+	if (ActiveRoomCode.IsEmpty()) return;
+	if (HostRelayWs.IsValid())
+	{
+		HostRelayWs->Close();
+		HostRelayWs.Reset();
+	}
+	HostWsRxBuf.Reset();
+	bHostRelayConnected = false;
+
+	FWebSocketsModule& WsMod = FModuleManager::Get().LoadModuleChecked<FWebSocketsModule>(TEXT("WebSockets"));
+	const FString WsUrl = GetRelayWebSocketUrl(ActiveRoomCode, true, ActiveRoomToken);
+	HostRelayWs = WsMod.CreateWebSocket(WsUrl);
+	if (!HostRelayWs.IsValid()) return;
+
+	TWeakObjectPtr<UPWRGameInstance> WeakThis(this);
+	HostRelayWs->OnConnected().AddLambda([WeakThis]()
+	{
+		if (!WeakThis.IsValid()) return;
+		WeakThis->bHostRelayConnected = true;
+		WeakThis->OnlineStatusText = FString::Printf(TEXT("GLOBAL ONLINE LIVE  •  ROOM CODE: %s  (%s)"),
+			*WeakThis->ActiveRoomCode, WeakThis->bHostPublicOnline ? TEXT("PUBLIC") : TEXT("FRIENDS ONLY"));
+		UE_LOG(LogPWRMP, Display, TEXT("Host Relay Connected! Global Room Code: %s"), *WeakThis->ActiveRoomCode);
+	});
+
+	HostRelayWs->OnConnectionError().AddLambda([WeakThis](const FString& Err)
+	{
+		if (!WeakThis.IsValid()) return;
+		WeakThis->bHostRelayConnected = false;
+		UE_LOG(LogPWRMP, Warning, TEXT("Host Relay WS Error: %s"), *Err);
+	});
+
+	HostRelayWs->OnClosed().AddLambda([WeakThis](int32, const FString&, bool)
+	{
+		if (!WeakThis.IsValid()) return;
+		WeakThis->bHostRelayConnected = false;
+	});
+
+	HostRelayWs->OnRawMessage().AddLambda([WeakThis](const void* Data, SIZE_T Size, SIZE_T BytesRemaining)
+	{
+		if (!WeakThis.IsValid()) return;
+		if (Size > 0)
+		{
+			const int32 OldLen = WeakThis->HostWsRxBuf.Num();
+			WeakThis->HostWsRxBuf.AddUninitialized(static_cast<int32>(Size));
+			FMemory::Memcpy(WeakThis->HostWsRxBuf.GetData() + OldLen, Data, Size);
+		}
+		if (BytesRemaining > 0) return;
+
+		TArray<uint8> Msg = MoveTemp(WeakThis->HostWsRxBuf);
+		WeakThis->HostWsRxBuf.Reset();
+		if (Msg.Num() < 2) return;
+
+		const uint16 ClientId = static_cast<uint16>(Msg[0]) | (static_cast<uint16>(Msg[1]) << 8);
+		ISocketSubsystem* SS = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+		if (!SS) return;
+
+		// 2-byte zero-payload frame = client disconnected
+		if (Msg.Num() == 2)
+		{
+			if (FSocket** Found = WeakThis->HostRelayClientSockets.Find(ClientId))
+			{
+				if (*Found) { (*Found)->Close(); SS->DestroySocket(*Found); }
+				WeakThis->HostRelayClientSockets.Remove(ClientId);
+			}
+			return;
+		}
+
+		FSocket* ClientSock = nullptr;
+		if (FSocket** Existing = WeakThis->HostRelayClientSockets.Find(ClientId))
+		{
+			ClientSock = *Existing;
+		}
+		else
+		{
+			ClientSock = SS->CreateSocket(NAME_DGram, *FString::Printf(TEXT("PWRRelayHostC%u"), ClientId), false);
+			if (ClientSock)
+			{
+				ClientSock->SetNonBlocking(true);
+				int32 NewSz = 0;
+				ClientSock->SetSendBufferSize(256 * 1024, NewSz);
+				ClientSock->SetReceiveBufferSize(256 * 1024, NewSz);
+				bool bValid = false;
+				TSharedRef<FInternetAddr> LocalBind = SS->CreateInternetAddr();
+				LocalBind->SetIp(TEXT("127.0.0.1"), bValid);
+				LocalBind->SetPort(0);
+				if (bValid && ClientSock->Bind(*LocalBind))
+				{
+					WeakThis->HostRelayClientSockets.Add(ClientId, ClientSock);
+				}
+				else
+				{
+					ClientSock->Close();
+					SS->DestroySocket(ClientSock);
+					ClientSock = nullptr;
+				}
+			}
+		}
+
+		if (ClientSock)
+		{
+			bool bValid = false;
+			TSharedRef<FInternetAddr> HostDest = SS->CreateInternetAddr();
+			HostDest->SetIp(TEXT("127.0.0.1"), bValid);
+			HostDest->SetPort(WeakThis->ActiveHostPort);
+			int32 Sent = 0;
+			if (bValid)
+			{
+				ClientSock->SendTo(Msg.GetData() + 2, Msg.Num() - 2, Sent, *HostDest);
+			}
+		}
+	});
+
+	HostRelayWs->Connect();
+}
+
+void UPWRGameInstance::JoinByRoomCode(const FString& RawCode)
+{
+	FString Code = RawCode.TrimStartAndEnd().ToUpper();
+	Code.ReplaceInline(TEXT("-"), TEXT(""));
+	Code.ReplaceInline(TEXT(" "), TEXT(""));
+	if (Code.Len() < 4) return;
+
+	StopAllRelaySockets();
+	UnregisterOnlineRoom();
+
+	ISocketSubsystem* SS = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+	if (!SS) return;
+
+	ClientProxySocket = SS->CreateSocket(NAME_DGram, TEXT("PWRRelayClientProxy"), false);
+	if (!ClientProxySocket) return;
+	ClientProxySocket->SetNonBlocking(true);
+	int32 NewSz = 0;
+	ClientProxySocket->SetSendBufferSize(256 * 1024, NewSz);
+	ClientProxySocket->SetReceiveBufferSize(256 * 1024, NewSz);
+
+	bool bValid = false;
+	TSharedRef<FInternetAddr> BindAddr = SS->CreateInternetAddr();
+	BindAddr->SetIp(TEXT("127.0.0.1"), bValid);
+	BindAddr->SetPort(0);
+	if (!bValid || !ClientProxySocket->Bind(*BindAddr))
+	{
+		StopAllRelaySockets();
+		return;
+	}
+	ClientProxyPort = ClientProxySocket->GetPortNo();
+	LastJoinAddress = Code;
+	ActiveRoomCode = Code;
+	OnlineStatusText = FString::Printf(TEXT("CONNECTING TO ROOM %s..."), *Code);
+
+	FWebSocketsModule& WsMod = FModuleManager::Get().LoadModuleChecked<FWebSocketsModule>(TEXT("WebSockets"));
+	const FString WsUrl = GetRelayWebSocketUrl(Code, false);
+	ClientRelayWs = WsMod.CreateWebSocket(WsUrl);
+	if (!ClientRelayWs.IsValid())
+	{
+		StopAllRelaySockets();
+		return;
+	}
+
+	TWeakObjectPtr<UPWRGameInstance> WeakThis(this);
+	ClientRelayWs->OnConnected().AddLambda([WeakThis, Code]()
+	{
+		if (!WeakThis.IsValid()) return;
+		WeakThis->bClientRelayConnected = true;
+		WeakThis->bSkipTitleMenuNextLoad = true;
+		WeakThis->OnlineStatusText = FString::Printf(TEXT("CONNECTED VIA GLOBAL RELAY (%s)"), *Code);
+		FString SafeName = WeakThis->PlayerCallsign.TrimStartAndEnd().Left(24);
+		SafeName.ReplaceInline(TEXT(" "), TEXT("_"));
+		if (SafeName.IsEmpty()) SafeName = TEXT("Operator");
+		const FString TravelUrl = FString::Printf(TEXT("127.0.0.1:%d?Name=%s"), WeakThis->ClientProxyPort, *SafeName);
+		UE_LOG(LogPWRMP, Display, TEXT("Client Relay Connected to %s -> ClientTravel %s"), *Code, *TravelUrl);
+		if (APlayerController* PC = WeakThis->GetFirstLocalPlayerController())
+		{
+			PC->ClientTravel(TravelUrl, ETravelType::TRAVEL_Absolute);
+		}
+	});
+
+	ClientRelayWs->OnConnectionError().AddLambda([WeakThis, Code](const FString& Err)
+	{
+		if (!WeakThis.IsValid()) return;
+		WeakThis->bClientRelayConnected = false;
+		WeakThis->OnlineStatusText = FString::Printf(TEXT("COULD NOT JOIN ROOM %s (%s)"), *Code, *Err);
+	});
+
+	ClientRelayWs->OnClosed().AddLambda([WeakThis, Code](int32 StatusCode, const FString& Reason, bool)
+	{
+		if (!WeakThis.IsValid()) return;
+		if (!WeakThis->bClientRelayConnected)
+		{
+			WeakThis->OnlineStatusText = FString::Printf(TEXT("ROOM %s NOT FOUND OR HOST OFFLINE"), *Code);
+		}
+		WeakThis->bClientRelayConnected = false;
+	});
+
+	ClientRelayWs->OnRawMessage().AddLambda([WeakThis](const void* Data, SIZE_T Size, SIZE_T BytesRemaining)
+	{
+		if (!WeakThis.IsValid()) return;
+		if (Size > 0)
+		{
+			const int32 OldLen = WeakThis->ClientWsRxBuf.Num();
+			WeakThis->ClientWsRxBuf.AddUninitialized(static_cast<int32>(Size));
+			FMemory::Memcpy(WeakThis->ClientWsRxBuf.GetData() + OldLen, Data, Size);
+		}
+		if (BytesRemaining > 0) return;
+
+		TArray<uint8> Msg = MoveTemp(WeakThis->ClientWsRxBuf);
+		WeakThis->ClientWsRxBuf.Reset();
+		if (Msg.Num() > 0 && WeakThis->ClientProxySocket && WeakThis->ClientUEPeerAddr.IsValid())
+		{
+			int32 Sent = 0;
+			WeakThis->ClientProxySocket->SendTo(Msg.GetData(), Msg.Num(), Sent, *WeakThis->ClientUEPeerAddr);
+		}
+	});
+
+	ClientRelayWs->Connect();
+}
+
+void UPWRGameInstance::StopAllRelaySockets()
+{
+	ISocketSubsystem* SS = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+	if (HostRelayWs.IsValid())
+	{
+		HostRelayWs->Close();
+		HostRelayWs.Reset();
+	}
+	bHostRelayConnected = false;
+	HostWsRxBuf.Reset();
+	for (auto& KV : HostRelayClientSockets)
+	{
+		if (KV.Value && SS) { KV.Value->Close(); SS->DestroySocket(KV.Value); }
+	}
+	HostRelayClientSockets.Empty();
+
+	if (ClientRelayWs.IsValid())
+	{
+		ClientRelayWs->Close();
+		ClientRelayWs.Reset();
+	}
+	bClientRelayConnected = false;
+	ClientWsRxBuf.Reset();
+	if (ClientProxySocket && SS)
+	{
+		ClientProxySocket->Close();
+		SS->DestroySocket(ClientProxySocket);
+	}
+	ClientProxySocket = nullptr;
+	ClientProxyPort = 0;
+	ClientUEPeerAddr.Reset();
+}
+
+bool UPWRGameInstance::TickRelayPump(float DeltaTime)
+{
+	ISocketSubsystem* SS = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+	if (!SS) return true;
+
+	// Host side: pump replies from local UE Listen Server -> Cloudflare Relay WebSocket
+	if (HostRelayWs.IsValid() && HostRelayWs->IsConnected() && HostRelayClientSockets.Num() > 0)
+	{
+		uint8 Buf[2050];
+		TSharedRef<FInternetAddr> FromAddr = SS->CreateInternetAddr();
+		for (auto& KV : HostRelayClientSockets)
+		{
+			FSocket* Sock = KV.Value;
+			if (!Sock) continue;
+			uint32 Pending = 0;
+			int32 Guard = 0;
+			while (Sock->HasPendingData(Pending) && Guard++ < 64)
+			{
+				int32 BytesRead = 0;
+				if (!Sock->RecvFrom(Buf + 2, 2048, BytesRead, *FromAddr) || BytesRead <= 0) break;
+				Buf[0] = static_cast<uint8>(KV.Key & 0xFF);
+				Buf[1] = static_cast<uint8>((KV.Key >> 8) & 0xFF);
+				HostRelayWs->Send(Buf, BytesRead + 2, true);
+			}
+		}
+	}
+
+	// Client side: pump outgoing packets from local UE Client -> Cloudflare Relay WebSocket
+	if (ClientProxySocket && ClientRelayWs.IsValid() && ClientRelayWs->IsConnected())
+	{
+		uint8 Buf[2048];
+		uint32 Pending = 0;
+		int32 Guard = 0;
+		while (ClientProxySocket->HasPendingData(Pending) && Guard++ < 64)
+		{
+			TSharedRef<FInternetAddr> FromAddr = SS->CreateInternetAddr();
+			int32 BytesRead = 0;
+			if (!ClientProxySocket->RecvFrom(Buf, sizeof(Buf), BytesRead, *FromAddr) || BytesRead <= 0) break;
+			ClientUEPeerAddr = FromAddr;
+			ClientRelayWs->Send(Buf, BytesRead, true);
+		}
+	}
+
+	// Keep WebSockets alive across idle periods
+	RelayKeepaliveAccum += DeltaTime;
+	if (RelayKeepaliveAccum >= 20.f)
+	{
+		RelayKeepaliveAccum = 0.f;
+		if (HostRelayWs.IsValid() && HostRelayWs->IsConnected()) HostRelayWs->Send(TEXT("ping"));
+		if (ClientRelayWs.IsValid() && ClientRelayWs->IsConnected()) ClientRelayWs->Send(TEXT("ping"));
+	}
+
+	return true;
+}
+
+// =========================================================================
 // Automatic Online Reachability: Public IP + UPnP IGD Port Forwarding
 // =========================================================================
 
 FString UPWRGameInstance::GetBestJoinAddress() const
 {
+	if (!ActiveRoomCode.IsEmpty())
+	{
+		return ActiveRoomCode;
+	}
 	const FString IP = !CachedPublicIP.IsEmpty() ? CachedPublicIP : GetLocalLanIP();
 	return FString::Printf(TEXT("%s:%d"), *IP, ActiveHostPort);
 }
 
 void UPWRGameInstance::RefreshOnlineReachability()
 {
-	OnlineStatusText = TEXT("OPENING UDP PORT VIA UPNP...");
+	if (!bHostRelayConnected)
+	{
+		OnlineStatusText = TEXT("CONNECTING TO ONLINE RELAY...");
+	}
 	QueryPublicIP();
 	StartUpnpDiscovery();
 }

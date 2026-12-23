@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PWR Plant Simulator — San Onofre (Windows &amp; macOS)</title>
+  <style>
+    :root {
+      --bg: #080f17;
+      --surface: #0f1b28;
+      --surface-hi: #142436;
+      --border: #1e354d;
+      --text: #ebf3fa;
+      --muted: #8ea9c2;
+      --emerald: #22d38a;
+      --emerald-dark: #109862;
+      --cyan: #38bdf8;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(1200px 600px at 50% -120px, #122a40 0%, var(--bg) 62%);
+      color: var(--text);
+      line-height: 1.55;
+      min-height: 100vh;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 48px 20px 80px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 12px; border-radius: 999px;
+      background: rgba(34, 211, 138, 0.12); border: 1px solid rgba(34, 211, 138, 0.35);
+      color: var(--emerald); font-size: 12px; font-weight: 700; letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--emerald); }
+    h1 {
+      font-size: clamp(32px, 5vw, 52px);
+      line-height: 1.08; margin: 16px 0 12px; letter-spacing: -0.02em;
+    }
+    .lead {
+      font-size: 18px; color: var(--muted); max-width: 680px; margin: 0 0 32px;
+    }
+    .cards {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 18px; margin-bottom: 28px;
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 24px;
+      display: flex; flex-direction: column; justify-content: space-between;
+    }
+    .card.primary {
+      border-color: rgba(34, 211, 138, 0.55);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+    }
+    .card h2 { margin: 0 0 6px; font-size: 21px; }
+    .card p { margin: 0 0 18px; color: var(--muted); font-size: 14.5px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+      padding: 14px 20px; border-radius: 10px; text-decoration: none;
+      font-weight: 700; font-size: 15px; transition: transform 0.12s ease, background 0.12s ease;
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn-win { background: var(--emerald-dark); color: #fff; }
+    .btn-win:hover { background: #14b072; }
+    .btn-mac { background: #1c3148; color: var(--text); border: 1px solid #2d4e70; }
+    .btn-mac:hover { background: #243f5c; }
+    .btn-mac.ready { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    .meta {
+      margin-top: 10px; font-size: 12.5px; color: var(--muted);
+    }
+    .mp-banner {
+      background: linear-gradient(135deg, rgba(16, 152, 98, 0.14), rgba(56, 189, 248, 0.10));
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 14px; padding: 24px; margin-bottom: 28px;
+    }
+    .mp-banner h3 { margin: 0 0 8px; font-size: 19px; color: #fff; }
+    .mp-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px; margin-top: 14px;
+    }
+    .mp-item {
+      background: rgba(8, 15, 23, 0.55); border: 1px solid var(--border);
+      border-radius: 10px; padding: 14px; font-size: 13.5px; color: var(--muted);
+    }
+    .mp-item strong { display: block; color: var(--text); margin-bottom: 4px; font-size: 14px; }
+    .steps {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 24px;
+    }
+    .steps h3 { margin: 0 0 12px; font-size: 18px; }
+    .steps ol { margin: 0; padding-left: 20px; color: var(--muted); }
+    .steps li { margin-bottom: 8px; }
+    .steps code {
+      background: var(--bg); color: var(--cyan); padding: 2px 6px;
+      border-radius: 5px; font-size: 13px;
+    }
+    footer {
+      margin-top: 36px; text-align: center; color: var(--muted); font-size: 13px;
+    }
+    footer a { color: var(--cyan); text-decoration: none; }
+    #live-ver { color: var(--emerald); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="badge"><span class="dot"></span> Free Standalone Download &bull; Auto-Updating</div>
+    <h1>PWR Plant Simulator</h1>
+    <p class="lead">
+      Explore a coastal San Onofre nuclear generating station in Unreal Engine 5.8 — drive realistic vehicles, explore the Main Control Room and containment domes, and play online with anyone worldwide.
+    </p>
+
+    <div class="cards">
+      <div class="card primary">
+        <div>
+          <h2>Windows (64-bit)</h2>
+          <p>Download the tiny auto-updating launcher (~40 KB). Double-click it once — it installs the game, adds a Desktop shortcut, and keeps itself up to date automatically.</p>
+        </div>
+        <div>
+          <a class="btn btn-win" href="https://github.com/CaedmonCrosby/pwr-plant-sim/releases/download/standalone-latest/PWRSim-Launcher.exe">
+            Download for Windows (.exe)
+          </a>
+          <div class="meta">Windows 10 / 11 &bull; No Unreal Engine required &bull; Latest build: <span id="live-ver">checking...</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div>
+          <h2>macOS (Apple Silicon)</h2>
+          <p id="mac-desc">Cross-play ready with Windows. Checking if a native macOS Apple Silicon binary has been uploaded to the latest release...</p>
+        </div>
+        <div>
+          <a id="mac-btn" class="btn btn-mac" href="https://github.com/CaedmonCrosby/pwr-plant-sim/blob/main/docs/MACOS_CLOUD_BUILD.md">
+            macOS Build Guide &amp; Launcher
+          </a>
+          <div id="mac-meta" class="meta">Requires Apple Silicon Mac (M1/M2/M3/M4)</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="mp-banner">
+      <h3>Play Online With Anyone — Zero Router Setup</h3>
+      <p style="margin:0;color:var(--muted);font-size:14.5px;">
+        Built-in global multiplayer relay works behind every Wi-Fi router, Nest Wi-Fi, apartment/school network, and firewall — with Windows &amp; macOS cross-play.
+      </p>
+      <div class="mp-grid">
+        <div class="mp-item">
+          <strong>1. Public Server Browser</strong>
+          Open <em>Multiplayer</em> in the main or pause menu to see every live public shift worldwide and click <strong>JOIN</strong>.
+        </div>
+        <div class="mp-item">
+          <strong>2. 6-Character Room Codes</strong>
+          Click <strong>Host Online</strong> to get a short Room Code (like <code>A7K2P9</code>) you can text to friends.
+        </div>
+        <div class="mp-item">
+          <strong>3. Up to 16 Crew + Radio Chat</strong>
+          Drive together, share weather &amp; time-of-day, and press <code>Enter</code> for Station Radio chat.
+        </div>
+      </div>
+    </div>
+
+    <div class="steps">
+      <h3>Quick Start (30 Seconds)</h3>
+      <ol>
+        <li>Click <strong>Download for Windows</strong> above to get <code>PWRSim-Launcher.exe</code>.</li>
+        <li>Double-click it (if Windows SmartScreen appears on first launch, click <em>More info &rarr; Run anyway</em>).</li>
+        <li>It automatically downloads the latest build (~1 GB once; tiny delta updates after that), adds a Desktop shortcut, and launches straight into San Onofre.</li>
+      </ol>
+    </div>
+
+    <footer>
+      <a href="https://github.com/CaedmonCrosby/pwr-plant-sim">Source on GitHub</a> &nbsp;&bull;&nbsp;
+      <a href="https://github.com/CaedmonCrosby/pwr-plant-sim/releases/tag/standalone-latest">All Release Assets</a>
+    </footer>
+  </div>
+
+  <script>
+    (async () => {
+      const verEl = document.getElementById("live-ver");
+      const macBtn = document.getElementById("mac-btn");
+      const macDesc = document.getElementById("mac-desc");
+      const macMeta = document.getElementById("mac-meta");
+      try {
+        const res = await fetch("https://api.github.com/repos/CaedmonCrosby/pwr-plant-sim/releases/tags/standalone-latest");
+        const rel = await res.json();
+        const assets = rel.assets || [];
+        const hasDmg = assets.find(a => a.name === "PWRSim-macOS.dmg");
+        const hasLauncher = assets.find(a => a.name === "PWRSim-Launcher.exe");
+        verEl.textContent = rel.target_commitish ? rel.published_at.slice(0, 10) : "latest";
+        if (hasDmg) {
+          macBtn.href = hasDmg.browser_download_url;
+          macBtn.textContent = "Download for macOS (.dmg)";
+          macBtn.classList.add("ready");
+          macDesc.textContent = "Native Apple Silicon macOS build. Open the DMG, drag to Applications, and play online with Windows and Mac friends.";
+          macMeta.textContent = (hasDmg.size / 1048576).toFixed(0) + " MB • Apple Silicon (M1/M2/M3/M4)";
+        } else {
+          macDesc.textContent = "Code, Metal config, and cross-play are macOS-ready. Run ./tools/publish-macos.sh on a cloud Mac once to activate the direct .dmg download here.";
+        }
+      } catch {
+        verEl.textContent = "standalone-latest";
+      }
+    })();
+  </script>
+</body>
+</html>

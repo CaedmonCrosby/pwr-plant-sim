@@ -1576,6 +1576,11 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildMultiplayerDrawer()
 				.OnClicked(this, &SPWRMenuWidget::OnCopyLanAddressClicked);
 			TWeakPtr<SButton> WCopy = CopyBtn;
 
+			const FString RoomCode = GI ? GI->GetActiveRoomCode() : TEXT("");
+			const FString BestAddr = GI ? GI->GetBestJoinAddress() : FString::Printf(TEXT("%s:7777"), *LanIP);
+			const FString OnlineStat = GI ? GI->GetOnlineStatusText() : TEXT("CONNECTING...");
+			const bool bGlobalOk = GI && (GI->IsRelayConnected() || GI->IsUpnpPortForwarded());
+
 			CopyBtn->SetContent(
 				SNew(SBorder)
 				.BorderImage(PWRUI::Rounded4())
@@ -1585,15 +1590,11 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildMultiplayerDrawer()
 				.Padding(FMargin(12.f, 6.f))
 				[
 					SNew(STextBlock)
-					.Text(FText::FromString(bCopiedAddressFlash ? TEXT("COPIED!") : TEXT("COPY IP")))
+					.Text(FText::FromString(bCopiedAddressFlash ? TEXT("COPIED!") : (!RoomCode.IsEmpty() ? TEXT("COPY CODE") : TEXT("COPY IP"))))
 					.Font(PWRUI::Font(8, true))
 					.ColorAndOpacity(PWRUI::TextPrimary)
 				]
 			);
-
-			const FString BestAddr = GI ? GI->GetBestJoinAddress() : FString::Printf(TEXT("%s:7777"), *LanIP);
-			const FString OnlineStat = GI ? GI->GetOnlineStatusText() : TEXT("LAN ONLY");
-			const bool bUpnpOk = GI && GI->IsUpnpPortForwarded();
 
 			OnlineCard->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 10.f))
 			[
@@ -1609,9 +1610,11 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildMultiplayerDrawer()
 						+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
 						[
 							SNew(STextBlock)
-							.Text(FText::FromString(FString::Printf(TEXT("Online Join Address:   %s"), *BestAddr)))
-							.Font(PWRUI::Font(10, true))
-							.ColorAndOpacity(PWRUI::TextPrimary)
+							.Text(FText::FromString(!RoomCode.IsEmpty()
+								? FString::Printf(TEXT("ROOM CODE:   %s"), *RoomCode)
+								: FString::Printf(TEXT("Join Address:   %s"), *BestAddr)))
+							.Font(PWRUI::Font(!RoomCode.IsEmpty() ? 13 : 10, true))
+							.ColorAndOpacity(!RoomCode.IsEmpty() ? PWRUI::Emerald : PWRUI::TextPrimary)
 						]
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 						[
@@ -1623,7 +1626,7 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildMultiplayerDrawer()
 						SNew(STextBlock)
 						.Text(FText::FromString(FString::Printf(TEXT("%s   |   Local LAN: %s:7777"), *OnlineStat, *LanIP)))
 						.Font(PWRUI::Font(8, false))
-						.ColorAndOpacity(bUpnpOk ? PWRUI::Emerald : FLinearColor(0.98f, 0.74f, 0.22f, 1.f))
+						.ColorAndOpacity(bGlobalOk ? PWRUI::Emerald : FLinearColor(0.98f, 0.74f, 0.22f, 1.f))
 					]
 				]
 			];
@@ -1684,7 +1687,7 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildMultiplayerDrawer()
 					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
 					[
 						SNew(STextBlock)
-						.Text(FText::FromString(FString::Printf(TEXT("Listen Server on %s:7777  •  Auto-broadcasts on LAN  •  Up to 16 Crew"), *LanIP)))
+						.Text(FText::FromString(TEXT("Global Relay + Room Code + LAN  •  Zero Port Forwarding  •  Windows & Mac Cross-Play")))
 						.Font(PWRUI::Font(8, false))
 						.ColorAndOpacity(PWRUI::TextSecondary)
 					]
@@ -1699,6 +1702,31 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildMultiplayerDrawer()
 			]
 		);
 
+		const bool bPub = !GI || GI->bHostPublicOnline;
+		TSharedPtr<SButton> PubBtn;
+		SAssignNew(PubBtn, SButton)
+			.ButtonStyle(&PWRUI::NoBorderBtn())
+			.ContentPadding(FMargin(0.f))
+			.OnClicked(this, &SPWRMenuWidget::OnToggleHostPublicClicked);
+		TWeakPtr<SButton> WPub = PubBtn;
+		PubBtn->SetContent(
+			SNew(SBorder)
+			.BorderImage(PWRUI::Rounded4())
+			.BorderBackgroundColor_Lambda([WPub, bPub]() {
+				if (PWRUI::IsBtnHovered(WPub)) return PWRUI::PrimaryHover;
+				return bPub ? FLinearColor(0.04f, 0.19f, 0.13f, 0.92f) : FLinearColor(0.06f, 0.08f, 0.11f, 0.92f);
+			})
+			.Padding(FMargin(12.f, 7.f))
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(bPub
+					? TEXT("VISIBILITY:  PUBLIC  (LISTED IN WORLDWIDE SERVER BROWSER — ANYONE CAN JOIN)")
+					: TEXT("VISIBILITY:  FRIENDS ONLY  (JOIN WITH 6-CHARACTER ROOM CODE)")))
+				.Font(PWRUI::Font(8, true))
+				.ColorAndOpacity(bPub ? PWRUI::Emerald : PWRUI::TextSecondary)
+			]
+		);
+
 		Box->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 14.f))
 		[
 			SNew(SBorder)
@@ -1709,14 +1737,18 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildMultiplayerDrawer()
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
 				[
-					MakeSectionHeader(TEXT("HOST A ZERO-BACKEND SHIFT"))
+					MakeSectionHeader(TEXT("HOST AN ONLINE SHIFT (ZERO ROUTER SETUP)"))
 				]
-				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 10.f))
+				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
 				[
 					SAssignNew(SessionTitleBox, SEditableTextBox)
 					.Text(FText::FromString(SessionTitle))
 					.HintText(FText::FromString(TEXT("Shift / server name...")))
 					.Font(PWRUI::Font(10, false))
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 10.f))
+				[
+					PubBtn.ToSharedRef()
 				]
 				+ SVerticalBox::Slot().AutoHeight()
 				[
@@ -1726,7 +1758,56 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildMultiplayerDrawer()
 		];
 	}
 
-	// 3) Auto-Discovered LAN Shifts
+	// 3) Global Public Server Browser (Play With Anyone Worldwide — Windows + Mac)
+	TSharedPtr<SButton> RefreshBtn;
+	SAssignNew(RefreshBtn, SButton)
+		.ButtonStyle(&PWRUI::NoBorderBtn())
+		.ContentPadding(FMargin(0.f))
+		.OnClicked(this, &SPWRMenuWidget::OnRefreshOnlineRoomsClicked);
+	TWeakPtr<SButton> WRef = RefreshBtn;
+	RefreshBtn->SetContent(
+		SNew(SBorder)
+		.BorderImage(PWRUI::Rounded4())
+		.BorderBackgroundColor_Lambda([WRef]() {
+			return PWRUI::IsBtnHovered(WRef) ? PWRUI::PrimaryHover : PWRUI::PrimaryBg;
+		})
+		.Padding(FMargin(10.f, 4.f))
+		[
+			SNew(STextBlock)
+			.Text(FText::FromString(TEXT("REFRESH")))
+			.Font(PWRUI::Font(8, true))
+			.ColorAndOpacity(PWRUI::TextPrimary)
+		]
+	);
+
+	Box->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 14.f))
+	[
+		SNew(SBorder)
+		.BorderImage(PWRUI::Rounded8Selected())
+		.BorderBackgroundColor(PWRUI::Surface)
+		.Padding(FMargin(16.f, 14.f))
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+				[
+					MakeSectionHeader(TEXT("ONLINE SHIFTS  —  PLAY WITH ANYONE WORLDWIDE"))
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					RefreshBtn.ToSharedRef()
+				]
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SAssignNew(OnlineSessionsBox, SVerticalBox)
+			]
+		]
+	];
+
+	// 4) Auto-Discovered LAN Shifts
 	Box->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 14.f))
 	[
 		SNew(SBorder)
@@ -1746,7 +1827,7 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildMultiplayerDrawer()
 		]
 	];
 
-	// 4) Direct IP Connect (LAN, Tailscale, ZeroTier, Port-Forward)
+	// 5) Join by Room Code or Direct IP
 	TSharedPtr<SButton> ConnectBtn;
 	SAssignNew(ConnectBtn, SButton)
 		.ButtonStyle(&PWRUI::NoBorderBtn())
@@ -1763,7 +1844,7 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildMultiplayerDrawer()
 		.Padding(FMargin(18.f, 9.f))
 		[
 			SNew(STextBlock)
-			.Text(FText::FromString(TEXT("CONNECT")))
+			.Text(FText::FromString(TEXT("JOIN")))
 			.Font(PWRUI::Font(10, true))
 			.ColorAndOpacity(PWRUI::TextPrimary)
 		]
@@ -1779,12 +1860,12 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildMultiplayerDrawer()
 			SNew(SVerticalBox)
 			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
 			[
-				MakeSectionHeader(TEXT("DIRECT IP CONNECT  (LAN  •  TAILSCALE  •  ZEROTIER  •  PORT 7777)"))
+				MakeSectionHeader(TEXT("JOIN BY ROOM CODE OR DIRECT IP"))
 			]
 			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
 			[
 				SNew(STextBlock)
-				.Text(FText::FromString(TEXT("Enter your friend's LAN, Tailscale, or public IP address (default port 7777).")))
+				.Text(FText::FromString(TEXT("Type a friend's 6-character Room Code (e.g. A7K2P9) or any LAN / IP:Port.")))
 				.Font(PWRUI::Font(8, false))
 				.ColorAndOpacity(PWRUI::TextMuted)
 			]
@@ -1795,7 +1876,7 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildMultiplayerDrawer()
 				[
 					SAssignNew(DirectJoinBox, SEditableTextBox)
 					.Text(FText::FromString(JoinAddr))
-					.HintText(FText::FromString(TEXT("192.168.1.42:7777")))
+					.HintText(FText::FromString(TEXT("Room Code (e.g. A7K2P9) or IP:7777")))
 					.Font(PWRUI::Font(10, true))
 					.OnTextCommitted_Lambda([this](const FText&, ETextCommit::Type CommitType)
 					{
@@ -1810,6 +1891,7 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildMultiplayerDrawer()
 		]
 	];
 
+	if (GI) GI->RefreshOnlineRooms();
 	RefreshMultiplayerLists();
 	return SNew(SScrollBox) + SScrollBox::Slot().Padding(FMargin(0.f, 0.f, 6.f, 0.f))[ Box ];
 }
@@ -1873,6 +1955,85 @@ void SPWRMenuWidget::RefreshMultiplayerLists()
 						.ColorAndOpacity(PWRUI::TextMuted)
 					];
 				}
+			}
+		}
+	}
+
+	if (OnlineSessionsBox.IsValid())
+	{
+		OnlineSessionsBox->ClearChildren();
+		const TArray<FPWROnlineSessionInfo> Rooms = GI ? GI->GetOnlineSessions() : TArray<FPWROnlineSessionInfo>();
+		if (Rooms.Num() == 0)
+		{
+			const FString Status = GI ? GI->GetOnlineBrowserStatus() : TEXT("Click REFRESH to scan public shifts worldwide");
+			OnlineSessionsBox->AddSlot().AutoHeight()
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(Status))
+				.Font(PWRUI::Font(9, false))
+				.ColorAndOpacity(PWRUI::TextMuted)
+			];
+		}
+		else
+		{
+			for (const FPWROnlineSessionInfo& R : Rooms)
+			{
+				const FString Code = R.RoomCode;
+				TSharedPtr<SButton> JoinBtn;
+				SAssignNew(JoinBtn, SButton)
+					.ButtonStyle(&PWRUI::NoBorderBtn())
+					.ContentPadding(FMargin(0.f))
+					.OnClicked_Lambda([this, Code]() { return OnJoinLanSessionClicked(Code); });
+				TWeakPtr<SButton> WJoin = JoinBtn;
+
+				JoinBtn->SetContent(
+					SNew(SBorder)
+					.BorderImage(PWRUI::Rounded4())
+					.BorderBackgroundColor_Lambda([WJoin]() {
+						return PWRUI::IsBtnHovered(WJoin) ? PWRUI::PrimaryHover : FLinearColor(0.06f, 0.28f, 0.18f, 0.96f);
+					})
+					.Padding(FMargin(14.f, 7.f))
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(TEXT("JOIN")))
+						.Font(PWRUI::Font(9, true))
+						.ColorAndOpacity(PWRUI::TextPrimary)
+					]
+				);
+
+				OnlineSessionsBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
+				[
+					SNew(SBorder)
+					.BorderImage(PWRUI::Rounded4())
+					.BorderBackgroundColor(FLinearColor(0.012f, 0.036f, 0.042f, 0.94f))
+					.Padding(FMargin(12.f, 9.f))
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+						[
+							SNew(SVerticalBox)
+							+ SVerticalBox::Slot().AutoHeight()
+							[
+								SNew(STextBlock)
+								.Text(FText::FromString(FString::Printf(TEXT("%s   [%s]"), *R.SessionName, *R.RoomCode)))
+								.Font(PWRUI::Font(10, true))
+								.ColorAndOpacity(PWRUI::Emerald)
+							]
+							+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
+							[
+								SNew(STextBlock)
+								.Text(FText::FromString(FString::Printf(TEXT("Host: %s   •   %d / %d Crew   •   %s   •   %s"),
+									*R.HostName, R.PlayerCount, R.MaxPlayers, *R.TimeWeather, *R.Platform)))
+								.Font(PWRUI::Font(8, false))
+								.ColorAndOpacity(PWRUI::TextSecondary)
+							]
+						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+						[
+							JoinBtn.ToSharedRef()
+						]
+					]
+				];
 			}
 		}
 	}
@@ -2114,6 +2275,28 @@ FReply SPWRMenuWidget::OnHostShiftClicked()
 			? SessionTitleBox->GetText().ToString().TrimStartAndEnd()
 			: GI->HostSessionTitle;
 		GI->HostShift(Title);
+	}
+	return FReply::Handled();
+}
+
+FReply SPWRMenuWidget::OnToggleHostPublicClicked()
+{
+	PlayClick(false);
+	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
+	{
+		GI->bHostPublicOnline = !GI->bHostPublicOnline;
+		RebuildAll();
+	}
+	return FReply::Handled();
+}
+
+FReply SPWRMenuWidget::OnRefreshOnlineRoomsClicked()
+{
+	PlayClick(false);
+	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
+	{
+		GI->RefreshOnlineRooms();
+		RefreshMultiplayerLists();
 	}
 	return FReply::Handled();
 }

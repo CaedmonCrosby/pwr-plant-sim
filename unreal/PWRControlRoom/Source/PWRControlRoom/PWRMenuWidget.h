@@ -63,6 +63,8 @@ private:
 	FReply OnReturnToMainMenuClicked();
 	FReply OnQuitClicked();
 	FReply OnHostShiftClicked();
+	FReply OnToggleHostPublicClicked();
+	FReply OnRefreshOnlineRoomsClicked();
 	FReply OnDirectJoinClicked();
 	FReply OnJoinLanSessionClicked(FString Address);
 	FReply OnLeaveMultiplayerClicked();
@@ -97,6 +99,7 @@ private:
 	TSharedPtr<SEditableTextBox> CallsignBox;
 	TSharedPtr<SEditableTextBox> SessionTitleBox;
 	TSharedPtr<SEditableTextBox> DirectJoinBox;
+	TSharedPtr<SVerticalBox> OnlineSessionsBox;
 	TSharedPtr<SVerticalBox> LanSessionsBox;
 	TSharedPtr<SVerticalBox> CrewRosterBox;
 

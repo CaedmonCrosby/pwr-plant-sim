@@ -1,0 +1,13 @@
+name = "pwr-sim-relay"
+main = "src/index.js"
+compatibility_date = "2025-03-01"
+
+[durable_objects]
+bindings = [
+  { name = "LOBBY", class_name = "LobbyDO" },
+  { name = "ROOM", class_name = "RoomRelayDO" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LobbyDO", "RoomRelayDO"]

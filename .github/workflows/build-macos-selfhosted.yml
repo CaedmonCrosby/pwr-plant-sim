@@ -1,0 +1,28 @@
+name: Build & Publish macOS Standalone
+
+on:
+  workflow_dispatch:
+    inputs:
+      ue_root:
+        description: "Path to UE_5.8 on your Mac runner"
+        required: false
+        default: "/Users/Shared/Epic Games/UE_5.8"
+
+jobs:
+  build-macos:
+    # Requires a self-hosted Apple Silicon Mac runner with Xcode + Unreal Engine 5.8 installed
+    # (UE 5.8 is ~35 GB, which exceeds standard GitHub-hosted runner disk space).
+    runs-on: [self-hosted, macOS, ARM64]
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build, package DMG & publish to standalone-latest
+        env:
+          UE_ROOT: ${{ inputs.ue_root }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          chmod +x tools/publish-macos.sh standalone/Play-PWRSim.command standalone/Update-PWRSim.sh
+          ./tools/publish-macos.sh
