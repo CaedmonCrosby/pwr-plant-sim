@@ -119,6 +119,11 @@ public:
 	UFUNCTION(Server, Reliable) void ServerSetFlashlight(bool bEnable);
 	UFUNCTION(Server, Reliable) void ServerTeleportToPlace(const FString& Place);
 	UFUNCTION(Server, Reliable) void ServerRequestEnterVehicle(APWRVehicle* Vehicle, bool bHijack);
+	UFUNCTION(Server, Reliable) void ServerRequestExitPassenger();
+	UFUNCTION(BlueprintPure, Category = "PWR") bool IsPassengerInVehicle() const { return PassengerVehicle != nullptr; }
+	void EnterPassengerSeat(APWRVehicle* Vehicle, int32 SeatIdx);
+	void ExitPassengerSeat(const FVector& ExitLoc, const FRotator& ExitRot, float VehicleSpeedCms);
+	UFUNCTION() void OnRep_PassengerSeat();
 	UFUNCTION(Server, Reliable) void ServerInteractNPC(APWRNPC* NPC, int32 ActionType, FVector Impulse);
 	UFUNCTION(Server, Reliable) void ServerSendChat(const FString& Message);
 	UFUNCTION(Server, Reliable) void ServerSetTimeOfDay(float Hours);
@@ -287,6 +292,8 @@ protected:
 
 	// Ladder state
 	UPROPERTY(Replicated) bool bOnLadder = false;
+	UPROPERTY(ReplicatedUsing = OnRep_PassengerSeat) TObjectPtr<APWRVehicle> PassengerVehicle;
+	UPROPERTY(ReplicatedUsing = OnRep_PassengerSeat) int32 PassengerSeatIndex = -1;
 	TWeakObjectPtr<APWRLadder> ActiveLadder;
 	float LadderClimbZ = 0.f;
 	float LadderInputVert = 0.f;

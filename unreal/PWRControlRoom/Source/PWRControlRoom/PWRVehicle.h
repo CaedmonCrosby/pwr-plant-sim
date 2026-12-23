@@ -16,6 +16,7 @@ class UPointLightComponent;
 class UAudioComponent;
 class USoundWaveProcedural;
 class ACharacter;
+class APWRCharacter;
 class APWRNPC;
 class APWRTraffic;
 class UStaticMesh;
@@ -199,6 +200,8 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "PWR") void Enter(APawn* Driver);
 	UFUNCTION(BlueprintCallable, Category = "PWR") void Hijack(APawn* Hijacker);
+	UFUNCTION(BlueprintCallable, Category = "PWR") bool EnterAsPassenger(APWRCharacter* Passenger);
+	UFUNCTION(BlueprintCallable, Category = "PWR") void ExitPassenger(APWRCharacter* Passenger);
 	UFUNCTION(BlueprintCallable, Category = "PWR") void Exit();
 	void ExitImmediate();
 	UFUNCTION(BlueprintCallable, Category = "PWR") void RepairCar();
@@ -214,6 +217,12 @@ public:
 	static void SetCharacterSeatedVisuals(ACharacter* Ch, bool bSeated);
 
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsOccupied() const { return DriverPawn != nullptr || ActionState != EPWRCarAction::None; }
+	UFUNCTION(BlueprintPure, Category = "PWR") int32 GetMaxPassengers() const { return (bIsElectricCart || Kind == TEXT("cart")) ? 1 : 3; }
+	UFUNCTION(BlueprintPure, Category = "PWR") int32 GetPassengerCount() const;
+	UFUNCTION(BlueprintPure, Category = "PWR") bool HasFreePassengerSeat() const;
+	int32 FindFreePassengerSeat() const;
+	FVector GetPassengerSeatLocalPos(int32 SeatIdx) const;
+	bool IsPassenger(const AActor* Actor) const;
 	UFUNCTION(BlueprintPure, Category = "PWR") float SpeedCms() const { return Velocity.Size(); }
 	UFUNCTION(BlueprintPure, Category = "PWR") float SpeedMph() const { return Velocity.Size() * 0.0223694f; }
 	UFUNCTION(BlueprintPure, Category = "PWR") float SpeedKmh() const { return Velocity.Size() * 0.036f; }
@@ -250,7 +259,7 @@ protected:
 	bool IsEngineAudioPlaying() const;
 	void EnsureNPCDriver();
 	void SeatDriverVisibly(APawn* Driver);
-	void ComputeCleanExitTransform(FVector& OutLoc, FRotator& OutRot) const;
+	void ComputeCleanExitTransform(FVector& OutLoc, FRotator& OutRot, bool bPreferRightSide = false) const;
 
 	void TickCarAction(float Dt);
 	void TickDoor(float Dt);
@@ -285,6 +294,7 @@ protected:
 	void ApplyPedestrianHit(AActor* Other, const FVector& ImpactVel, const FVector& ContactPt);
 
 	UPROPERTY(Replicated) TObjectPtr<APawn> DriverPawn;
+	UPROPERTY(Replicated) TArray<TObjectPtr<APWRCharacter>> PassengerPawns;
 	UPROPERTY() TObjectPtr<APWRNPC> SeatedNPCDriver;
 	UPROPERTY() TObjectPtr<APWRNPC> HijackVictim;
 	UPROPERTY() TArray<FPWRWheel> Wheels;

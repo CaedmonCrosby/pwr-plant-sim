@@ -353,6 +353,8 @@ void APWRCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 	DOREPLIFETIME(APWRCharacter, PlayerHealth);
 	DOREPLIFETIME(APWRCharacter, PlayerCallsign);
 	DOREPLIFETIME(APWRCharacter, bOnLadder);
+	DOREPLIFETIME(APWRCharacter, PassengerVehicle);
+	DOREPLIFETIME(APWRCharacter, PassengerSeatIndex);
 }
 
 void APWRCharacter::UpdateOverheadNameTag()
@@ -444,10 +446,89 @@ void APWRCharacter::ServerTeleportToPlace_Implementation(const FString& Place)
 
 void APWRCharacter::ServerRequestEnterVehicle_Implementation(APWRVehicle* Vehicle, bool bHijack)
 {
-	if (!Vehicle || Vehicle->IsOccupied() || Vehicle->bWrecked) return;
+	if (!Vehicle || Vehicle->bWrecked) return;
 	if (FVector::Dist(Vehicle->GetActorLocation(), GetActorLocation()) > 900.f) return;
+	if (Vehicle->IsOccupied())
+	{
+		if (Vehicle->HasFreePassengerSeat())
+		{
+			Vehicle->EnterAsPassenger(this);
+		}
+		return;
+	}
 	if (bHijack && Vehicle->IsMoving()) Vehicle->Hijack(this);
 	else Vehicle->Enter(this);
+}
+
+void APWRCharacter::ServerRequestExitPassenger_Implementation()
+{
+	if (PassengerVehicle)
+	{
+		PassengerVehicle->ExitPassenger(this);
+	}
+}
+
+void APWRCharacter::EnterPassengerSeat(APWRVehicle* Vehicle, int32 SeatIdx)
+{
+	if (!Vehicle) return;
+	PassengerVehicle = Vehicle;
+	PassengerSeatIndex = SeatIdx;
+	OnRep_PassengerSeat();
+}
+
+void APWRCharacter::ExitPassengerSeat(const FVector& ExitLoc, const FRotator& ExitRot, float VehicleSpeedCms)
+{
+	PassengerVehicle = nullptr;
+	PassengerSeatIndex = -1;
+	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	SetActorHiddenInGame(false);
+	SetActorLocationAndRotation(ExitLoc, ExitRot, false, nullptr, ETeleportType::TeleportPhysics);
+	SetActorEnableCollision(true);
+	if (GetCapsuleComponent()) GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	if (GetCharacterMovement())
+	{
+		GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+		GetCharacterMovement()->Velocity = FVector::ZeroVector;
+	}
+	APWRVehicle::SetCharacterSeatedVisuals(this, false);
+	if (USkeletalMeshComponent* M = GetMesh())
+	{
+		M->SetRelativeLocation(FVector(0, 0, -96.f), false, nullptr, ETeleportType::TeleportPhysics);
+		M->SetRelativeRotation(FRotator(0, -90.f, 0), false, nullptr, ETeleportType::TeleportPhysics);
+	}
+	if (VehicleSpeedCms > 950.f)
+	{
+		const FVector EjectDir = ExitRot.RotateVector(FVector(0.5f, 0.85f, 0.35f)).GetSafeNormal();
+		PWRRagdoll(EjectDir * FMath::Clamp(VehicleSpeedCms * 0.45f, 350.f, 950.f), 3.5f);
+	}
+}
+
+void APWRCharacter::OnRep_PassengerSeat()
+{
+	if (PassengerVehicle && PassengerVehicle->Body)
+	{
+		SetActorEnableCollision(false);
+		if (GetCharacterMovement()) GetCharacterMovement()->DisableMovement();
+		if (GetCapsuleComponent()) GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		AttachToComponent(PassengerVehicle->Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		SetActorRelativeLocation(PassengerVehicle->GetPassengerSeatLocalPos(PassengerSeatIndex));
+		SetActorRelativeRotation(FRotator::ZeroRotator);
+		APWRVehicle::SetCharacterSeatedVisuals(this, true);
+	}
+	else
+	{
+		DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+		SetActorHiddenInGame(false);
+		SetActorEnableCollision(true);
+		if (GetCapsuleComponent()) GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		if (GetCharacterMovement()) GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+		APWRVehicle::SetCharacterSeatedVisuals(this, false);
+		if (USkeletalMeshComponent* M = GetMesh())
+		{
+			M->SetRelativeLocation(FVector(0, 0, -96.f), false, nullptr, ETeleportType::TeleportPhysics);
+			M->SetRelativeRotation(FRotator(0, -90.f, 0), false, nullptr, ETeleportType::TeleportPhysics);
+		}
+	}
 }
 
 void APWRCharacter::ServerInteractNPC_Implementation(APWRNPC* NPC, int32 ActionType, FVector Impulse)
@@ -1175,7 +1256,7 @@ void APWRCharacter::PawnClientRestart()
 
 void APWRCharacter::OnMove(const FInputActionValue& V)
 {
-	if (bMantling || !Controller)
+	if (bMantling || !Controller || IsPassengerInVehicle())
 	{
 		return;
 	}
@@ -1208,6 +1289,7 @@ void APWRCharacter::OnLook(const FInputActionValue& V)
 
 void APWRCharacter::OnJumpPressed()
 {
+	if (IsPassengerInVehicle()) return;
 	bJumpHeld = true;
 	if (bOnLadder)
 	{
@@ -1555,22 +1637,37 @@ FString APWRCharacter::GetInteractPrompt() const
 		return FString::Printf(TEXT("[E] Climb %s"), *L->LadderLabel);
 	}
 
+	if (IsPassengerInVehicle())
+	{
+		return TEXT("[E] Exit Vehicle  |  [V] Camera");
+	}
 	const FVector MyLoc = GetActorLocation();
 	float BestD = 680.f;
 	FString Prompt;
 
 	for (TActorIterator<APWRVehicle> It(GetWorld()); It; ++It)
 	{
-		if (It->IsOccupied() || It->bWrecked) continue;
+		if (It->bWrecked) continue;
+		const bool bDriverOccupied = It->IsOccupied();
+		if (bDriverOccupied && !It->HasFreePassengerSeat()) continue;
 		const float Limit = It->IsMoving() ? 650.f : 480.f;
 		const float D = FVector::Dist(It->GetActorLocation(), MyLoc);
 		if (D < Limit && D < BestD)
 		{
 			BestD = D;
 			const FString Label = It->Kind.Equals(TEXT("cart"), ESearchCase::IgnoreCase) ? TEXT("UTILITY CART") : It->Kind.ToUpper();
-			Prompt = It->IsMoving()
-				? FString::Printf(TEXT("[E] Hijack Moving %s"), *Label)
-				: FString::Printf(TEXT("[E] Drive %s"), *Label);
+			if (bDriverOccupied)
+			{
+				const int32 TotalSeats = 1 + It->GetMaxPassengers();
+				const int32 UsedSeats = 1 + It->GetPassengerCount();
+				Prompt = FString::Printf(TEXT("[E] Ride in %s (%d/%d)"), *Label, UsedSeats, TotalSeats);
+			}
+			else
+			{
+				Prompt = It->IsMoving()
+					? FString::Printf(TEXT("[E] Hijack Moving %s"), *Label)
+					: FString::Printf(TEXT("[E] Drive %s"), *Label);
+			}
 		}
 	}
 
@@ -1611,6 +1708,13 @@ void APWRCharacter::OnInteract()
 {
 	if (bRagdoll) return;
 
+	if (IsPassengerInVehicle())
+	{
+		if (!HasAuthority()) ServerRequestExitPassenger();
+		else if (PassengerVehicle) PassengerVehicle->ExitPassenger(this);
+		return;
+	}
+
 	if (bOnLadder)
 	{
 		ExitLadder(false);
@@ -1628,7 +1732,8 @@ void APWRCharacter::OnInteract()
 	float BestD = 680.f;
 	for (TActorIterator<APWRVehicle> It(GetWorld()); It; ++It)
 	{
-		if (It->IsOccupied() || It->bWrecked) continue;
+		if (It->bWrecked) continue;
+		if (It->IsOccupied() && !It->HasFreePassengerSeat()) continue;
 		const float Limit = It->IsMoving() ? 650.f : 480.f;
 		const float D = FVector::Dist(It->GetActorLocation(), MyLoc);
 		if (D < Limit && D < BestD)
@@ -1686,6 +1791,7 @@ void APWRCharacter::OnInteract()
 		{
 			ServerRequestEnterVehicle(BestCar, BestCar->IsMoving());
 		}
+		else if (BestCar->IsOccupied()) BestCar->EnterAsPassenger(this);
 		else if (BestCar->IsMoving()) BestCar->Hijack(this);
 		else BestCar->Enter(this);
 		return;

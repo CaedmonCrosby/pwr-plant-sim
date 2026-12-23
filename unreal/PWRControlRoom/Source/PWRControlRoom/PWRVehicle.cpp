@@ -406,6 +406,101 @@ FVector APWRVehicle::GetDriverDoorStandLocalPos() const
 	return FVector(Seat.X + 8.f, -HullHalfExtents.Y - 62.f, 94.f);
 }
 
+int32 APWRVehicle::GetPassengerCount() const
+{
+	int32 Count = 0;
+	for (const TObjectPtr<APWRCharacter>& P : PassengerPawns)
+	{
+		if (IsValid(P)) ++Count;
+	}
+	return Count;
+}
+
+int32 APWRVehicle::FindFreePassengerSeat() const
+{
+	const int32 MaxP = GetMaxPassengers();
+	for (int32 i = 0; i < MaxP; ++i)
+	{
+		if (!PassengerPawns.IsValidIndex(i) || !IsValid(PassengerPawns[i]))
+		{
+			return i;
+		}
+	}
+	return INDEX_NONE;
+}
+
+bool APWRVehicle::HasFreePassengerSeat() const
+{
+	return !bWrecked && FindFreePassengerSeat() != INDEX_NONE;
+}
+
+FVector APWRVehicle::GetPassengerSeatLocalPos(int32 SeatIdx) const
+{
+	const FVector DriverSeat = GetDriverSeatLocalPos();
+	// Seat 0: Front-Right passenger (mirror Y)
+	if (SeatIdx == 0)
+	{
+		return FVector(DriverSeat.X, -DriverSeat.Y, DriverSeat.Z);
+	}
+	// Seat 1: Rear-Left passenger
+	const float RearOffsetX = (Kind == TEXT("pickup")) ? -66.f : ((Kind == TEXT("van")) ? -88.f : -76.f);
+	if (SeatIdx == 1)
+	{
+		return FVector(DriverSeat.X + RearOffsetX, DriverSeat.Y, DriverSeat.Z);
+	}
+	// Seat 2: Rear-Right passenger
+	return FVector(DriverSeat.X + RearOffsetX, -DriverSeat.Y, DriverSeat.Z);
+}
+
+bool APWRVehicle::IsPassenger(const AActor* Actor) const
+{
+	if (!Actor) return false;
+	for (const TObjectPtr<APWRCharacter>& P : PassengerPawns)
+	{
+		if (P == Actor) return true;
+	}
+	return false;
+}
+
+bool APWRVehicle::EnterAsPassenger(APWRCharacter* Passenger)
+{
+	if (!Passenger || bWrecked || IsPassenger(Passenger) || Passenger == DriverPawn) return false;
+	const int32 SeatIdx = FindFreePassengerSeat();
+	if (SeatIdx == INDEX_NONE) return false;
+	if (PassengerPawns.Num() <= SeatIdx)
+	{
+		PassengerPawns.SetNumZeroed(SeatIdx + 1);
+	}
+	PassengerPawns[SeatIdx] = Passenger;
+	Passenger->EnterPassengerSeat(this, SeatIdx);
+	PlayProceduralOneShot(4, 0.85f); // Door close thud
+	return true;
+}
+
+void APWRVehicle::ExitPassenger(APWRCharacter* Passenger)
+{
+	if (!Passenger) return;
+	int32 FoundIdx = INDEX_NONE;
+	for (int32 i = 0; i < PassengerPawns.Num(); ++i)
+	{
+		if (PassengerPawns[i] == Passenger)
+		{
+			FoundIdx = i;
+			PassengerPawns[i] = nullptr;
+			break;
+		}
+	}
+	if (FoundIdx == INDEX_NONE) return;
+
+	FVector ExitLoc;
+	FRotator ExitRot;
+	// Front-right (0) and Rear-right (2) prefer right side; Rear-left (1) prefers left side
+	const bool bPreferRight = (FoundIdx == 0 || FoundIdx == 2);
+	ComputeCleanExitTransform(ExitLoc, ExitRot, bPreferRight);
+	Passenger->ExitPassengerSeat(ExitLoc, ExitRot, Velocity.Size2D());
+	PlayProceduralOneShot(4, 0.85f);
+}
+
 void APWRVehicle::ApplyKindTuning()
 {
 	if (Kind == TEXT("cart") || bIsElectricCart)
@@ -563,6 +658,7 @@ void APWRVehicle::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(APWRVehicle, DriverPawn);
+	DOREPLIFETIME(APWRVehicle, PassengerPawns);
 	DOREPLIFETIME(APWRVehicle, CurrentGear);
 	DOREPLIFETIME(APWRVehicle, EngineRPM);
 	DOREPLIFETIME(APWRVehicle, EngineHealth);
@@ -1505,24 +1601,27 @@ void APWRVehicle::TickCarAction(float Dt)
 	}
 }
 
-void APWRVehicle::ComputeCleanExitTransform(FVector& OutLoc, FRotator& OutRot) const
+void APWRVehicle::ComputeCleanExitTransform(FVector& OutLoc, FRotator& OutRot, bool bPreferRightSide) const
 {
 	const FVector CarLoc = GetActorLocation();
 	const FVector LeftDir = -GetActorRightVector().GetSafeNormal2D();
 	const FVector RightDir = GetActorRightVector().GetSafeNormal2D();
+	const FVector PrimaryDir = bPreferRightSide ? RightDir : LeftDir;
+	const FVector FallbackDir = bPreferRightSide ? LeftDir : RightDir;
 	const float SideDist = HullHalfExtents.Y + 76.f;
 
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(PWRExit), false, this);
 	Q.AddIgnoredActor(this);
 	if (DriverPawn) Q.AddIgnoredActor(DriverPawn);
+	for (const TObjectPtr<APWRCharacter>& P : PassengerPawns) { if (IsValid(P)) Q.AddIgnoredActor(P); }
 
 	FHitResult Hit;
-	FVector Candidate = CarLoc + LeftDir * SideDist + FVector(0, 0, 96.f);
+	FVector Candidate = CarLoc + PrimaryDir * SideDist + FVector(0, 0, 96.f);
 	if (GetWorld()->SweepSingleByChannel(Hit, CarLoc + FVector(0, 0, 96.f), Candidate, FQuat::Identity,
 		ECC_WorldStatic, FCollisionShape::MakeSphere(32.f), Q))
 	{
-		// Driver side blocked -> try passenger side
-		Candidate = CarLoc + RightDir * SideDist + FVector(0, 0, 96.f);
+		// Primary side blocked -> try opposite side
+		Candidate = CarLoc + FallbackDir * SideDist + FVector(0, 0, 96.f);
 		if (GetWorld()->SweepSingleByChannel(Hit, CarLoc + FVector(0, 0, 96.f), Candidate, FQuat::Identity,
 			ECC_WorldStatic, FCollisionShape::MakeSphere(32.f), Q))
 		{
@@ -2303,6 +2402,7 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 		Q.AddIgnoredActor(this);
 		if (DriverPawn) Q.AddIgnoredActor(DriverPawn);
 		if (SeatedNPCDriver) Q.AddIgnoredActor(SeatedNPCDriver);
+		for (const TObjectPtr<APWRCharacter>& P : PassengerPawns) { if (IsValid(P)) Q.AddIgnoredActor(P); }
 		const bool bHit = !bUpsideDown && GetWorld()->LineTraceSingleByChannel(Hit, WorldMount + Up * 80.f, RayEnd, ECC_Visibility, Q);
 
 		float Len = W.RestLength + 10.f;
@@ -2518,6 +2618,7 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 		FloorQ.AddIgnoredActor(this);
 		if (DriverPawn) FloorQ.AddIgnoredActor(DriverPawn);
 		if (SeatedNPCDriver) FloorQ.AddIgnoredActor(SeatedNPCDriver);
+		for (const TObjectPtr<APWRCharacter>& P : PassengerPawns) { if (IsValid(P)) FloorQ.AddIgnoredActor(P); }
 
 		const float MinClearance = bUpsideDown ? 42.f : 4.f;
 		FHitResult FloorHit;
@@ -2545,6 +2646,7 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 		FCollisionQueryParams RescueQ(SCENE_QUERY_STAT(PWRCarVoidRescue), false, this);
 		RescueQ.AddIgnoredActor(this);
 		if (DriverPawn) RescueQ.AddIgnoredActor(DriverPawn);
+		for (const TObjectPtr<APWRCharacter>& P : PassengerPawns) { if (IsValid(P)) RescueQ.AddIgnoredActor(P); }
 		FHitResult SkyHit;
 		const FVector SkyStart(NextLoc.X, NextLoc.Y, 12000.f);
 		const FVector SkyEnd(NextLoc.X, NextLoc.Y, -600.f);
@@ -2589,6 +2691,7 @@ void APWRVehicle::ResolveWorldCollisions(float SubDt)
 	Q.AddIgnoredActor(this);
 	if (DriverPawn) Q.AddIgnoredActor(DriverPawn);
 	if (SeatedNPCDriver) Q.AddIgnoredActor(SeatedNPCDriver);
+	for (const TObjectPtr<APWRCharacter>& P : PassengerPawns) { if (IsValid(P)) Q.AddIgnoredActor(P); }
 
 	FHitResult Hit;
 	const bool bHit = W->SweepSingleByChannel(Hit, Center, Center + Step * 1.25f, GetActorQuat(),
@@ -2762,7 +2865,7 @@ void APWRVehicle::ResolvePedestrianHits(float SubDt)
 
 	auto TestActor = [&](AActor* Ped, bool bAlreadyRagdoll)
 	{
-		if (!Ped || Ped == DriverPawn || Ped == SeatedNPCDriver || Ped == HijackVictim) return;
+		if (!Ped || Ped == DriverPawn || Ped == SeatedNPCDriver || Ped == HijackVictim || IsPassenger(Ped)) return;
 		if (VictimCooldowns.Contains(Ped)) return;
 		if (FVector::DistSquared2D(Ped->GetActorLocation(), MyLoc) > SearchRad * SearchRad) return;
 
@@ -3228,6 +3331,16 @@ void APWRVehicle::TriggerExplosion()
 		if (APWRCharacter* C = Cast<APWRCharacter>(D))
 		{
 			C->PWRRagdoll((C->GetActorLocation() - Loc).GetSafeNormal2D() * 820.f + FVector(0, 0, 420.f), 5.f);
+		}
+	}
+	// Eject all passengers on explosion
+	TArray<TObjectPtr<APWRCharacter>> EjectList = PassengerPawns;
+	for (APWRCharacter* P : EjectList)
+	{
+		if (IsValid(P))
+		{
+			ExitPassenger(P);
+			P->PWRRagdoll((P->GetActorLocation() - Loc).GetSafeNormal2D() * 820.f + FVector(0, 0, 420.f), 5.f);
 		}
 	}
 
