@@ -2303,7 +2303,7 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 		Q.AddIgnoredActor(this);
 		if (DriverPawn) Q.AddIgnoredActor(DriverPawn);
 		if (SeatedNPCDriver) Q.AddIgnoredActor(SeatedNPCDriver);
-		const bool bHit = !bUpsideDown && GetWorld()->LineTraceSingleByChannel(Hit, WorldMount + Up * 14.f, RayEnd, ECC_Visibility, Q);
+		const bool bHit = !bUpsideDown && GetWorld()->LineTraceSingleByChannel(Hit, WorldMount + Up * 80.f, RayEnd, ECC_Visibility, Q);
 
 		float Len = W.RestLength + 10.f;
 		if (bHit)
@@ -2503,7 +2503,70 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 		SteerWheel->SetRelativeRotation(FQuat(FRotator(TiltPitch, 0.f, 0.f)) * FQuat(FRotator(0.f, 0.f, CurrentSteerVisual * 13.f)));
 	}
 
-	SetActorLocationAndRotation(GetActorLocation() + Velocity * SubDt, Rot, false);
+	FVector NextLoc = GetActorLocation() + Velocity * SubDt;
+
+	// Track last safe grounded road/terrain position for void-recovery failsafe
+	if (Grounded >= 3 && !bUpsideDown && NextLoc.Z > -300.f)
+	{
+		LastSafeGroundPos = NextLoc;
+		bHasSafeGroundPos = true;
+	}
+
+	// Anti-tunneling vertical floor clamp: prevents cars from EVER sinking through roads, ramps, or thin terrain meshes!
+	{
+		FCollisionQueryParams FloorQ(SCENE_QUERY_STAT(PWRCarFloorClamp), false, this);
+		FloorQ.AddIgnoredActor(this);
+		if (DriverPawn) FloorQ.AddIgnoredActor(DriverPawn);
+		if (SeatedNPCDriver) FloorQ.AddIgnoredActor(SeatedNPCDriver);
+
+		const float MinClearance = bUpsideDown ? 42.f : 4.f;
+		FHitResult FloorHit;
+		const FVector TraceTop = NextLoc + FVector(0.f, 0.f, 130.f);
+		const FVector TraceBot = NextLoc - FVector(0.f, 0.f, 120.f);
+		bool bFloor = GetWorld()->LineTraceSingleByChannel(FloorHit, TraceTop, TraceBot, ECC_Visibility, FloorQ);
+		if (!bFloor)
+		{
+			bFloor = GetWorld()->LineTraceSingleByChannel(FloorHit, TraceTop, TraceBot, ECC_WorldStatic, FloorQ);
+		}
+		if (bFloor && FloorHit.ImpactNormal.Z > 0.35f && FloorHit.ImpactPoint.Z < NextLoc.Z + 85.f)
+		{
+			const float MinAllowedZ = FloorHit.ImpactPoint.Z + MinClearance;
+			if (NextLoc.Z < MinAllowedZ)
+			{
+				NextLoc.Z = MinAllowedZ;
+				if (Velocity.Z < 0.f) Velocity.Z = 0.f;
+			}
+		}
+	}
+
+	// Hard void / drop-out-of-world rescue failsafe: if a car ever somehow drops below the world, snap back onto terrain!
+	if (NextLoc.Z < -900.f)
+	{
+		FCollisionQueryParams RescueQ(SCENE_QUERY_STAT(PWRCarVoidRescue), false, this);
+		RescueQ.AddIgnoredActor(this);
+		if (DriverPawn) RescueQ.AddIgnoredActor(DriverPawn);
+		FHitResult SkyHit;
+		const FVector SkyStart(NextLoc.X, NextLoc.Y, 12000.f);
+		const FVector SkyEnd(NextLoc.X, NextLoc.Y, -600.f);
+		if (GetWorld()->LineTraceSingleByChannel(SkyHit, SkyStart, SkyEnd, ECC_Visibility, RescueQ) && SkyHit.ImpactNormal.Z > 0.4f)
+		{
+			NextLoc = SkyHit.ImpactPoint + FVector(0.f, 0.f, 75.f);
+		}
+		else if (bHasSafeGroundPos)
+		{
+			NextLoc = LastSafeGroundPos + FVector(0.f, 0.f, 95.f);
+		}
+		else
+		{
+			NextLoc.Z = 350.f;
+		}
+		Velocity = FVector::ZeroVector;
+		AngularVel = FVector::ZeroVector;
+		Rot.Pitch = 0.f;
+		Rot.Roll = 0.f;
+	}
+
+	SetActorLocationAndRotation(NextLoc, Rot, false);
 }
 
 // ============================================================================
@@ -2553,9 +2616,9 @@ void APWRVehicle::ResolveWorldCollisions(float SubDt)
 		}
 
 		const FVector N = Hit.ImpactNormal.GetSafeNormal();
-		// Ignore drivable road slopes / curbs when right-side up unless slamming hard vertically!
+		// Ignore drivable road slopes / curbs when right-side up unless slamming hard vertically or penetrating!
 		const float Closing = -FVector::DotProduct(Velocity, N);
-		if (N.Z > 0.65f && GetActorUpVector().Z > 0.45f && Closing < 700.f)
+		if (N.Z > 0.65f && GetActorUpVector().Z > 0.45f && Closing < 700.f && Hit.PenetrationDepth <= 1.0f)
 		{
 			return;
 		}

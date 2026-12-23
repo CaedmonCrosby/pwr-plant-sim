@@ -331,6 +331,8 @@ protected:
 	float FireTimer = 0.f;
 	float SmokeAccum = 0.f;
 	float UpsideDownTimer = 0.f;
+	FVector LastSafeGroundPos = FVector::ZeroVector;
+	bool bHasSafeGroundPos = false;
 	float CamShakeMag = 0.f;
 	float CamIdleTimer = 0.f;
 	float LastPlayerDriveTime = -100.f;
