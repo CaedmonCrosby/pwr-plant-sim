@@ -110,6 +110,13 @@ public:
 	/** Put NPC into full physics ragdoll (car hit, hijack throw, knockout). */
 	UFUNCTION(BlueprintCallable, Category = "PWR") void PWRRagdoll(FVector Impulse, float DurationSec = 6.f);
 
+	/** Assign this Security Officer to guard the SAF Holding Cell while a suspect is detained. */
+	void AssignDetentionGuard(AActor* Detainee, const FVector& PostLoc, float DurationSec);
+	/** Release officer from holding-cell guard duty back to normal patrol. */
+	void ReleaseDetentionGuard();
+	/** Speak a security detention line clearly to the detained suspect. */
+	void SayDetentionLine(const FString& Line, const FColor& Col = FColor(115, 205, 255), float Dur = 4.5f);
+
 	/** Seat this NPC visibly inside a vehicle's driver seat (for AI cars & live GTA hijacks). */
 	void SetSeatedInVehicle(APWRVehicle* Car);
 	/** Detach from seat during hijack pull-out animation (position driven by vehicle). */
@@ -156,6 +163,10 @@ protected:
 
 	float PrevNPCYaw = 0.f;
 	float SmoothedNPCLean = 0.f;
+
+	TWeakObjectPtr<AActor> DetentionTarget;
+	FVector DetentionPostLoc = FVector::ZeroVector;
+	float DetentionGuardTimer = 0.f;
 
 	FString VoiceProfile = TEXT("m0");
 	float VoicePitch = 1.f;

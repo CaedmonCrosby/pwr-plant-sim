@@ -643,20 +643,65 @@ void APWRHUD::DrawHUD()
 	// ---- On-foot HUD: Equipment Bar + Health Bar + Contextual Prompt
 	if (APWRCharacter* Char = Cast<APWRCharacter>(P))
 	{
-		// ---- Cinematic ARRESTED / BUSTED Overlay when detained by Plant Security!
-		if (Char->IsArrested())
+		// ---- Immersive Multi-Stage Arrest & SAF Holding Cell 01 HUD!
+		const EPWRArrestStage Stage = Char->GetArrestStage();
+		if (Stage != EPWRArrestStage::None)
 		{
 			const float T = GetWorld()->GetTimeSeconds();
-			const bool bRedPhase = FMath::Fmod(T, 0.5f) < 0.25f;
-			DrawRect(FLinearColor(0.02f, 0.03f, 0.06f, 0.62f), 0.f, 0.f, W, H);
-			const float BW = 660.f, BH = 158.f;
-			const float BX = (W - BW) * 0.5f, BY = (H - BH) * 0.42f;
-			DrawRect(FLinearColor(0.05f, 0.06f, 0.10f, 0.94f), BX, BY, BW, BH);
-			DrawRect(bRedPhase ? FLinearColor(0.95f, 0.14f, 0.14f, 1.f) : FLinearColor(0.14f, 0.48f, 1.0f, 1.f), BX, BY, BW, 5.f);
-			DrawRect(bRedPhase ? FLinearColor(0.14f, 0.48f, 1.0f, 1.f) : FLinearColor(0.95f, 0.14f, 0.14f, 1.f), BX, BY + BH - 5.f, BW, 5.f);
-			DrawText(TEXT("ARRESTED"), bRedPhase ? FLinearColor(1.f, 0.28f, 0.22f, 1.f) : FLinearColor(0.32f, 0.68f, 1.f, 1.f), BX + 245.f, BY + 22.f, Font, 2.2f);
-			DrawText(FString::Printf(TEXT("DETAINED BY PLANT SECURITY — %s"), *Char->GetArrestReason()), FLinearColor(0.92f, 0.94f, 0.98f, 1.f), BX + 42.f, BY + 82.f, Font, 1.0f);
-			DrawText(FString::Printf(TEXT("Transferring to SAF Security Station... (%.1fs)"), FMath::Max(0.f, Char->GetArrestTimer())), FLinearColor(0.68f, 0.78f, 0.90f, 1.f), BX + 168.f, BY + 114.f, Font, 0.95f);
+			const bool bRedPhase = FMath::Fmod(T, 0.7f) < 0.35f;
+
+			if (Stage == EPWRArrestStage::Cuffing)
+			{
+				// Compact top-center tactical bar so you clearly see the officer snapping cuffs onto your wrists!
+				const float BW = 660.f, BH = 96.f;
+				const float BX = (W - BW) * 0.5f, BY = 32.f;
+				DrawRect(FLinearColor(0.04f, 0.05f, 0.09f, 0.90f), BX, BY, BW, BH);
+				DrawRect(bRedPhase ? FLinearColor(0.95f, 0.16f, 0.16f, 1.f) : FLinearColor(0.18f, 0.54f, 1.0f, 1.f), BX, BY, BW, 4.f);
+				DrawText(TEXT("HANDCUFFED BY PLANT SECURITY"), bRedPhase ? FLinearColor(1.f, 0.35f, 0.28f, 1.f) : FLinearColor(0.42f, 0.78f, 1.f, 1.f), BX + 165.f, BY + 14.f, Font, 1.35f);
+				DrawText(FString::Printf(TEXT("CHARGE: %s"), *Char->GetArrestReason()), FLinearColor(0.94f, 0.96f, 1.0f, 1.f), BX + 24.f, BY + 48.f, Font, 0.95f);
+				DrawText(TEXT("Escorting to SAF Security Detention — Holding Cell 01..."), FLinearColor(0.70f, 0.82f, 0.94f, 1.f), BX + 24.f, BY + 70.f, Font, 0.88f);
+			}
+			else if (Stage == EPWRArrestStage::EscortFade)
+			{
+				// Smooth cinematic dark transition while escorting into Holding Cell 01
+				const float FadeA = Char->GetEscortFadeAlpha();
+				DrawRect(FLinearColor(0.01f, 0.015f, 0.025f, FadeA), 0.f, 0.f, W, H);
+				if (FadeA > 0.35f)
+				{
+					const float TextA = FMath::Clamp((FadeA - 0.35f) / 0.65f, 0.f, 1.f);
+					DrawText(TEXT("ESCORTING TO SAF SECURITY DETENTION — CELL 01"), FLinearColor(0.88f, 0.94f, 1.0f, TextA), W * 0.5f - 255.f, H * 0.46f, Font, 1.25f);
+					DrawText(FString::Printf(TEXT("Charge: %s   |   Confiscated: %s"), *Char->GetArrestReason(), *Char->GetConfiscatedSummary()),
+						FLinearColor(0.65f, 0.78f, 0.92f, TextA), W * 0.5f - 240.f, H * 0.46f + 34.f, Font, 0.95f);
+				}
+			}
+			else if (Stage == EPWRArrestStage::InHoldingCell)
+			{
+				// Clean, non-intrusive top status strip leaving the entire 3D cell, bars, cuffs & guard visible!
+				const float BW = 680.f, BH = 98.f;
+				const float BX = (W - BW) * 0.5f, BY = 26.f;
+				DrawRect(FLinearColor(0.04f, 0.05f, 0.08f, 0.86f), BX, BY, BW, BH);
+				DrawRect(FLinearColor(0.95f, 0.22f, 0.18f, 0.95f), BX, BY, BW, 3.f);
+				DrawText(TEXT("SAF SECURITY DETENTION — HOLDING CELL 01   [LOCKED]"), FLinearColor(1.0f, 0.42f, 0.35f, 1.f), BX + 20.f, BY + 12.f, Font, 1.08f);
+				DrawText(FString::Printf(TEXT("RELEASE IN: %.1fs"), FMath::Max(0.f, Char->GetArrestTimer())), FLinearColor(0.95f, 0.88f, 0.55f, 1.f), BX + BW - 165.f, BY + 12.f, Font, 1.05f);
+				DrawText(FString::Printf(TEXT("CHARGE: %s"), *Char->GetArrestReason()), FLinearColor(0.92f, 0.95f, 0.99f, 1.f), BX + 20.f, BY + 42.f, Font, 0.92f);
+				DrawText(FString::Printf(TEXT("CONFISCATED: %s   |   HANDCUFFED"), *Char->GetConfiscatedSummary()), FLinearColor(0.70f, 0.80f, 0.92f, 1.f), BX + 20.f, BY + 66.f, Font, 0.86f);
+
+				// Subtle bottom prompt explaining controls inside the cell
+				const FString CellHint = Char->HasCooperatedWithGuard()
+					? TEXT("Walk freely inside Holding Cell 01  •  [E] Check status with Detention Officer  •  Door unlocks automatically")
+					: TEXT("Walk freely inside Holding Cell 01  •  [E] Cooperate with Detention Officer (-6s)  •  Look through bars at guard");
+				DrawRect(FLinearColor(0.03f, 0.04f, 0.07f, 0.78f), W * 0.5f - 350.f, H - 104.f, 700.f, 30.f);
+				DrawText(CellHint, FLinearColor(0.84f, 0.93f, 1.0f, 1.f), W * 0.5f - 332.f, H - 96.f, Font, 0.88f);
+			}
+			else if (Stage == EPWRArrestStage::Released)
+			{
+				const float BW = 660.f, BH = 64.f;
+				const float BX = (W - BW) * 0.5f, BY = 28.f;
+				DrawRect(FLinearColor(0.04f, 0.10f, 0.06f, 0.90f), BX, BY, BW, BH);
+				DrawRect(FLinearColor(0.18f, 0.95f, 0.42f, 1.f), BX, BY, BW, 3.f);
+				DrawText(TEXT("DETENTION COMPLETE — CUFFS REMOVED & CELL DOOR UNLOCKED"), FLinearColor(0.35f, 1.0f, 0.55f, 1.f), BX + 26.f, BY + 12.f, Font, 1.02f);
+				DrawText(TEXT("Walk out through the open cell door onto SAF Security Plaza."), FLinearColor(0.86f, 0.96f, 0.90f, 1.f), BX + 26.f, BY + 36.f, Font, 0.90f);
+			}
 		}
 
 		const uint32 Mask = Char->GetEquippedItemMask();

@@ -28,6 +28,16 @@ void PWRAttachMeshOffsetFromRefBone(USkeletalMeshComponent* Skel, UStaticMeshCom
 
 /** Selectable player job roles from the Main Menu & Pause Menu. */
 UENUM(BlueprintType)
+enum class EPWRArrestStage : uint8
+{
+	None          = 0,
+	Cuffing       = 1, // Officer snaps 3D cuffs on right where caught
+	EscortFade    = 2, // Smooth dark transition escorting suspect into SAF Holding Cell 01
+	InHoldingCell = 3, // Walkable inside locked steel-barred Holding Cell 01 with guard outside
+	Released      = 4, // Cuffs unlocked, cell door slides open, walk out freely
+};
+
+UENUM(BlueprintType)
 enum class EPWRPlayerRole : uint8
 {
 	ReactorOperator = 0,
@@ -101,9 +111,16 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsOnLadder() const { return bOnLadder; }
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsRagdolling() const { return bRagdoll; }
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsArrested() const { return bArrested; }
+	UFUNCTION(BlueprintPure, Category = "PWR") bool IsHandcuffed() const { return ArrestStage == EPWRArrestStage::Cuffing || ArrestStage == EPWRArrestStage::EscortFade || ArrestStage == EPWRArrestStage::InHoldingCell; }
+	UFUNCTION(BlueprintPure, Category = "PWR") EPWRArrestStage GetArrestStage() const { return ArrestStage; }
 	float GetArrestTimer() const { return ArrestTimer; }
+	float GetArrestStageTotal() const { return ArrestStageTotal; }
+	float GetEscortFadeAlpha() const;
+	bool HasCooperatedWithGuard() const { return bCooperatedWithGuard; }
 	const FString& GetArrestReason() const { return ArrestReason; }
+	const FString& GetConfiscatedSummary() const { return ConfiscatedSummary; }
 	void TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reason);
+	UFUNCTION(Exec) void PWRArrestTest();
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsFlashlightOn() const { return bFlashlightOn; }
 	UFUNCTION(BlueprintCallable, Category = "PWR") void ToggleFlashlight();
 	UFUNCTION(BlueprintCallable, Category = "PWR") void SetFlashlight(bool bEnable, bool bPlaySound = true);
@@ -252,10 +269,21 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> HandPropL;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> FPHandPropR;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> FPHandPropL;
+	// 3D Metallic Handcuffs (visible in BOTH 3rd-person on wrists AND 1st-person view-model!)
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> CuffRingL;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> CuffRingR;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> CuffChain;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> FPCuffRingL;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> FPCuffRingR;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> FPCuffChain;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UTextRenderComponent> OverheadNameTag;
 
 	void ApplyPlayerLook();
 	void UpdateHandPropVisual();
+	void UpdateHandcuffsVisual();
+	void TickHandcuffs(float Dt);
+	void TickArrestSequence(float Dt);
+	void PlayHandcuffSound(bool bUnlocking = false);
 	void DismissMenusForTeleport();
 
 	UPROPERTY(ReplicatedUsing = OnRep_PlayerRole) EPWRPlayerRole CurrentRole = EPWRPlayerRole::FieldOperator;
@@ -304,8 +332,16 @@ protected:
 	UPROPERTY(ReplicatedUsing = OnRep_PassengerSeat) TObjectPtr<APWRVehicle> PassengerVehicle;
 	UPROPERTY(ReplicatedUsing = OnRep_PassengerSeat) int32 PassengerSeatIndex = -1;
 	UPROPERTY(Replicated) bool bArrested = false;
+	UPROPERTY(ReplicatedUsing = OnRep_ArrestState) EPWRArrestStage ArrestStage = EPWRArrestStage::None;
 	UPROPERTY(Replicated) float ArrestTimer = 0.f;
+	UPROPERTY(Replicated) float ArrestStageTotal = 0.f;
 	UPROPERTY(Replicated) FString ArrestReason;
+	UPROPERTY(Replicated) FString ConfiscatedSummary;
+	UPROPERTY(Replicated) bool bCooperatedWithGuard = false;
+	bool bEscortTransferred = false;
+	TWeakObjectPtr<APWRNPC> DetainingOfficer;
+	TWeakObjectPtr<class APWRHoldingCell> ActiveHoldingCell;
+	UFUNCTION() void OnRep_ArrestState();
 	TWeakObjectPtr<APWRLadder> ActiveLadder;
 	float LadderClimbZ = 0.f;
 	float LadderInputVert = 0.f;

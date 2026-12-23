@@ -70,3 +70,55 @@ protected:
 	int32 BeaconState = 0; // 0=idle green, 1=cleared bright green, 2=metal amber/red, 3=contraband red flash
 	float BeaconTimer = 0.f;
 };
+
+class UStaticMeshComponent;
+class UTextRenderComponent;
+
+/**
+ * Physical, walkable SAF Security Detention Annex & Holding Cell 01.
+ * Features reinforced concrete walls, steel prison bars, an animated sliding barred cell door
+ * with real collision, red/green lock beacon, steel detention bench, booking corridor, and
+ * procedural pneumatic iron-bar door audio.
+ */
+UCLASS()
+class PWRCONTROLROOM_API APWRHoldingCell : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	APWRHoldingCell();
+	virtual void Tick(float Dt) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	/** Finds existing SAF Holding Cell or spawns it cleanly beside SAF Security Plaza. */
+	static APWRHoldingCell* GetOrSpawn(UWorld* World);
+
+	FVector GetCellInteriorSpawn() const;
+	FVector GetGuardPostLocation() const;
+	FVector GetReleaseExitLocation() const;
+	bool IsPointInsideCell(const FVector& WorldPos) const;
+
+	void SetCellLocked(bool bLocked, bool bPlaySound = true);
+	bool IsCellLocked() const { return bCellLocked; }
+
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastCellDoorFeedback(bool bLocked, bool bPlaySound);
+
+protected:
+	void BuildCellGeometry();
+	void UpdateLockVisuals();
+	void PlayCellDoorSound(bool bLocking);
+
+	UPROPERTY(ReplicatedUsing = OnRep_CellLocked)
+	bool bCellLocked = false;
+	UFUNCTION() void OnRep_CellLocked();
+
+	UPROPERTY() TObjectPtr<USceneComponent> CellDoorPivot;
+	UPROPERTY() TObjectPtr<UPointLightComponent> CellInteriorLight;
+	UPROPERTY() TObjectPtr<UPointLightComponent> CorridorLight;
+	UPROPERTY() TObjectPtr<UPointLightComponent> LockBeaconLight;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> LockBeaconLens;
+	UPROPERTY() TObjectPtr<UTextRenderComponent> StatusSignText;
+
+	float DoorOpenAlpha = 1.f; // 0 = closed/locked, 1 = slid open
+};

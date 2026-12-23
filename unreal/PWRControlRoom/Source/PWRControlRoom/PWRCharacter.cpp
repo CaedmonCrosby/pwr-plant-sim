@@ -330,6 +330,21 @@ APWRCharacter::APWRCharacter()
 	FPHandPropR->SetVisibility(false);
 	FPHandPropL->SetVisibility(false);
 
+	// 3D Metallic Handcuffs (3rd-person wrist shackles + linking chain, and 1st-person foreground wrist cuffs!)
+	CuffRingL   = MakeAccessory(TEXT("CuffRingL"),   GetMesh(), true);
+	CuffRingR   = MakeAccessory(TEXT("CuffRingR"),   GetMesh(), true);
+	CuffChain   = MakeAccessory(TEXT("CuffChain"),   GetMesh(), true);
+	FPCuffRingL = MakeAccessory(TEXT("FPCuffRingL"), Cam, false);
+	FPCuffRingR = MakeAccessory(TEXT("FPCuffRingR"), Cam, false);
+	FPCuffChain = MakeAccessory(TEXT("FPCuffChain"), Cam, false);
+	FPCuffRingL->SetOnlyOwnerSee(true);
+	FPCuffRingR->SetOnlyOwnerSee(true);
+	FPCuffChain->SetOnlyOwnerSee(true);
+	for (UStaticMeshComponent* C : { CuffRingL, CuffRingR, CuffChain, FPCuffRingL, FPCuffRingR, FPCuffChain })
+	{
+		if (C) C->SetVisibility(false);
+	}
+
 	// Floating multiplayer nameplate visible to OTHER crew members (never blocks your own view!)
 	OverheadNameTag = CreateDefaultSubobject<UTextRenderComponent>(TEXT("OverheadNameTag"));
 	OverheadNameTag->SetupAttachment(RootComponent);
@@ -356,8 +371,12 @@ void APWRCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 	DOREPLIFETIME(APWRCharacter, PassengerVehicle);
 	DOREPLIFETIME(APWRCharacter, PassengerSeatIndex);
 	DOREPLIFETIME(APWRCharacter, bArrested);
+	DOREPLIFETIME(APWRCharacter, ArrestStage);
 	DOREPLIFETIME(APWRCharacter, ArrestTimer);
+	DOREPLIFETIME(APWRCharacter, ArrestStageTotal);
 	DOREPLIFETIME(APWRCharacter, ArrestReason);
+	DOREPLIFETIME(APWRCharacter, ConfiscatedSummary);
+	DOREPLIFETIME(APWRCharacter, bCooperatedWithGuard);
 }
 
 void APWRCharacter::UpdateOverheadNameTag()
@@ -961,7 +980,7 @@ void APWRCharacter::UpdateHandPropVisual()
 		break;
 	}
 
-	UStaticMesh* RightMesh = MeshName ? LoadCharMesh(MeshName) : nullptr;
+	UStaticMesh* RightMesh = (MeshName && !IsHandcuffed()) ? LoadCharMesh(MeshName) : nullptr;
 	if (HandProp)
 	{
 		if (M->DoesSocketExist(TEXT("hand_r")))
@@ -1259,7 +1278,8 @@ void APWRCharacter::PawnClientRestart()
 
 void APWRCharacter::OnMove(const FInputActionValue& V)
 {
-	if (bMantling || !Controller || IsPassengerInVehicle() || bArrested)
+	if (bMantling || !Controller || IsPassengerInVehicle()
+		|| ArrestStage == EPWRArrestStage::Cuffing || ArrestStage == EPWRArrestStage::EscortFade)
 	{
 		return;
 	}
@@ -1363,6 +1383,7 @@ void APWRCharacter::SetFirstPerson(bool bFirst)
 	if (HandProp)      HandProp->SetOwnerNoSee(bFirst);
 	if (HandPropL)     HandPropL->SetOwnerNoSee(bFirst);
 	UpdateHandPropVisual();
+	UpdateHandcuffsVisual();
 }
 
 // ------------------------------------------------------------------ climbable ladders (APWRLadder)
@@ -1719,6 +1740,34 @@ FString APWRCharacter::GetInteractPrompt() const
 void APWRCharacter::OnInteract()
 {
 	if (bRagdoll) return;
+
+	// While detained inside Holding Cell 01, [E] speaks / cooperates with the Detention Guard outside the bars!
+	if (ArrestStage == EPWRArrestStage::InHoldingCell)
+	{
+		APWRNPC* Guard = DetainingOfficer.Get();
+		if (!bCooperatedWithGuard)
+		{
+			bCooperatedWithGuard = true;
+			ArrestTimer = FMath::Max(2.5f, ArrestTimer - 6.0f);
+			if (Guard)
+			{
+				Guard->SayDetentionLine(TEXT("Appreciated. I've logged your cooperation — expediting your clearance review now."), FColor(130, 235, 165), 4.5f);
+			}
+			else if (GEngine)
+			{
+				GEngine->AddOnScreenDebugMessage(-1, 4.f, FColor(130, 235, 165), TEXT("Detention Officer: Cooperation logged — detention time reduced by 6 seconds."));
+			}
+		}
+		else
+		{
+			if (Guard)
+			{
+				Guard->SayDetentionLine(FString::Printf(TEXT("Hang tight behind the bars — your door unlocks in %.0f seconds."), FMath::CeilToFloat(ArrestTimer)), FColor(160, 210, 255), 3.2f);
+			}
+		}
+		return;
+	}
+	if (IsHandcuffed()) return;
 
 	if (IsPassengerInVehicle())
 	{
@@ -2296,20 +2345,207 @@ void APWRCharacter::EndMantle()
 	GetCharacterMovement()->bOrientRotationToMovement = !bFirstPerson;
 }
 
+void APWRCharacter::PlayHandcuffSound(bool bUnlocking)
+{
+	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
+	constexpr int32 SR = 22050;
+	Wave->SetSampleRate(SR);
+	Wave->NumChannels = 1;
+	Wave->Duration = 0.36f;
+	const int32 N = int32(SR * 0.36f);
+	TArray<int16> Buf;
+	Buf.SetNumUninitialized(N);
+	for (int32 i = 0; i < N; ++i)
+	{
+		const float T = float(i) / float(SR);
+		if (bUnlocking)
+		{
+			// Key turn click at 0.03s + shackle spring release snap at 0.14s
+			const float E1 = (T >= 0.03f) ? FMath::Exp(-(T - 0.03f) * 58.f) : 0.f;
+			const float E2 = (T >= 0.14f) ? FMath::Exp(-(T - 0.14f) * 42.f) : 0.f;
+			const float S = (FMath::Sin(2.f * PI * 2600.f * T) * 0.40f + FMath::Sin(2.f * PI * 4800.f * T) * 0.35f + FMath::FRandRange(-0.18f, 0.18f)) * (E1 + E2 * 0.9f) * 0.65f;
+			Buf[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
+		}
+		else
+		{
+			// Crisp double steel ratchet click at 0.02s, 0.12s, and 0.22s
+			const float E1 = (T >= 0.02f) ? FMath::Exp(-(T - 0.02f) * 70.f) : 0.f;
+			const float E2 = (T >= 0.12f) ? FMath::Exp(-(T - 0.12f) * 70.f) : 0.f;
+			const float E3 = (T >= 0.22f) ? FMath::Exp(-(T - 0.22f) * 60.f) : 0.f;
+			const float S = (FMath::Sin(2.f * PI * 3300.f * T) * 0.45f + FMath::Sin(2.f * PI * 5600.f * T) * 0.35f + FMath::FRandRange(-0.22f, 0.22f)) * (E1 + E2 + E3 * 0.85f) * 0.72f;
+			Buf[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
+		}
+	}
+	Wave->QueueAudio(reinterpret_cast<const uint8*>(Buf.GetData()), Buf.Num() * sizeof(int16));
+	UGameplayStatics::PlaySoundAtLocation(this, Wave, GetActorLocation());
+}
+
+void APWRCharacter::UpdateHandcuffsVisual()
+{
+	const bool bCuffed = IsHandcuffed();
+	UStaticMesh* Cyl  = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UMaterialInterface* ChromeMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PWRSite/Materials/MI_car_chrome.MI_car_chrome"));
+	if (!ChromeMat) ChromeMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PWRSite/Materials/MI_steel_galv.MI_steel_galv"));
+
+	USkeletalMeshComponent* M = GetMesh();
+	if (bCuffed && Cyl && Cube && M)
+	{
+		// 3rd-person wrist shackles on hand_l and hand_r sockets + steel chain bridge
+		if (CuffRingL)
+		{
+			if (M->DoesSocketExist(TEXT("hand_l")))
+				CuffRingL->AttachToComponent(M, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("hand_l"));
+			CuffRingL->SetStaticMesh(Cyl);
+			if (ChromeMat) CuffRingL->SetMaterial(0, ChromeMat);
+			CuffRingL->SetRelativeLocation(FVector(-6.f, 0.f, 0.f));
+			CuffRingL->SetRelativeRotation(FRotator(90.f, 0.f, 0.f));
+			CuffRingL->SetRelativeScale3D(FVector(0.115f, 0.115f, 0.055f));
+			CuffRingL->SetVisibility(true);
+			CuffRingL->SetOwnerNoSee(bFirstPerson);
+		}
+		if (CuffRingR)
+		{
+			if (M->DoesSocketExist(TEXT("hand_r")))
+				CuffRingR->AttachToComponent(M, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("hand_r"));
+			CuffRingR->SetStaticMesh(Cyl);
+			if (ChromeMat) CuffRingR->SetMaterial(0, ChromeMat);
+			CuffRingR->SetRelativeLocation(FVector(-6.f, 0.f, 0.f));
+			CuffRingR->SetRelativeRotation(FRotator(90.f, 0.f, 0.f));
+			CuffRingR->SetRelativeScale3D(FVector(0.115f, 0.115f, 0.055f));
+			CuffRingR->SetVisibility(true);
+			CuffRingR->SetOwnerNoSee(bFirstPerson);
+		}
+		if (CuffChain)
+		{
+			CuffChain->SetStaticMesh(Cube);
+			if (ChromeMat) CuffChain->SetMaterial(0, ChromeMat);
+			CuffChain->SetVisibility(true);
+			CuffChain->SetOwnerNoSee(bFirstPerson);
+		}
+
+		// 1st-person foreground cuffed wrists + linking steel chain (clearly visible when looking ahead/down!)
+		if (FPCuffRingL && FPCuffRingR && FPCuffChain)
+		{
+			FPCuffRingL->SetStaticMesh(Cyl);
+			FPCuffRingR->SetStaticMesh(Cyl);
+			FPCuffChain->SetStaticMesh(Cube);
+			if (ChromeMat)
+			{
+				FPCuffRingL->SetMaterial(0, ChromeMat);
+				FPCuffRingR->SetMaterial(0, ChromeMat);
+				FPCuffChain->SetMaterial(0, ChromeMat);
+			}
+			FPCuffRingL->SetRelativeScale3D(FVector(0.095f, 0.095f, 0.048f));
+			FPCuffRingR->SetRelativeScale3D(FVector(0.095f, 0.095f, 0.048f));
+			FPCuffChain->SetRelativeScale3D(FVector(0.022f, 0.16f, 0.022f));
+			FPCuffRingL->SetRelativeRotation(FRotator(68.f, 18.f, 0.f));
+			FPCuffRingR->SetRelativeRotation(FRotator(68.f, -18.f, 0.f));
+			FPCuffChain->SetRelativeRotation(FRotator::ZeroRotator);
+			FPCuffRingL->SetVisibility(bFirstPerson);
+			FPCuffRingR->SetVisibility(bFirstPerson);
+			FPCuffChain->SetVisibility(bFirstPerson);
+		}
+	}
+	else
+	{
+		for (UStaticMeshComponent* C : { CuffRingL, CuffRingR, CuffChain, FPCuffRingL, FPCuffRingR, FPCuffChain })
+		{
+			if (C) C->SetVisibility(false);
+		}
+	}
+}
+
+void APWRCharacter::TickHandcuffs(float Dt)
+{
+	if (!IsHandcuffed()) return;
+
+	// Dynamically bridge the 3rd-person steel chain between left & right cuffed wrists
+	if (CuffRingL && CuffRingR && CuffChain && CuffChain->IsVisible())
+	{
+		const FVector PL = CuffRingL->GetComponentLocation();
+		const FVector PR = CuffRingR->GetComponentLocation();
+		const FVector Mid = (PL + PR) * 0.5f;
+		const FVector Delta = PR - PL;
+		const float Dist = FMath::Clamp(Delta.Size(), 8.f, 85.f);
+		CuffChain->SetWorldLocation(Mid);
+		CuffChain->SetWorldRotation(Delta.GetSafeNormal().Rotation());
+		CuffChain->SetWorldScale3D(FVector(Dist / 100.f, 0.022f, 0.022f));
+	}
+
+	// Natural breathing & walking sway on the 1st-person foreground handcuffs
+	if (bFirstPerson && FPCuffRingL && FPCuffRingR && FPCuffChain)
+	{
+		const float T = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+		const float Speed2D = GetVelocity().Size2D();
+		const float MoveAlpha = FMath::Clamp(Speed2D / 180.f, 0.f, 1.f);
+		const float BobZ = FMath::Sin(WalkBobPhase * 2.f) * 0.9f * MoveAlpha + FMath::Sin(T * 2.1f) * 0.35f;
+		const float BobY = FMath::Cos(WalkBobPhase) * 1.1f * MoveAlpha - LookSwayX * 0.35f;
+		const FVector Center(38.f, BobY, -19.5f + BobZ + LookSwayY * 0.25f);
+		FPCuffRingL->SetRelativeLocation(Center + FVector(0.f, -8.5f, 0.f));
+		FPCuffRingR->SetRelativeLocation(Center + FVector(0.f,  8.5f, 0.f));
+		FPCuffChain->SetRelativeLocation(Center + FVector(0.f,  0.0f, -0.5f));
+	}
+}
+
+float APWRCharacter::GetEscortFadeAlpha() const
+{
+	if (ArrestStage != EPWRArrestStage::EscortFade || ArrestStageTotal <= 0.f) return 0.f;
+	const float Elapsed = FMath::Clamp(ArrestStageTotal - ArrestTimer, 0.f, ArrestStageTotal);
+	const float Half = ArrestStageTotal * 0.5f;
+	if (Elapsed <= Half)
+	{
+		return FMath::Clamp(Elapsed / FMath::Max(Half, 0.01f), 0.f, 1.f);
+	}
+	return FMath::Clamp(1.f - (Elapsed - Half) / FMath::Max(Half, 0.01f), 0.f, 1.f);
+}
+
+void APWRCharacter::OnRep_ArrestState()
+{
+	UpdateHandPropVisual();
+	UpdateHandcuffsVisual();
+}
+
+void APWRCharacter::PWRArrestTest()
+{
+	if (!GetWorld()) return;
+	APWRNPC* NearestSec = nullptr;
+	float BestD = 1e9f;
+	for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
+	{
+		if (It->JobRole == EPWRRole::SecurityOfficer)
+		{
+			const float D = FVector::Dist(It->GetActorLocation(), GetActorLocation());
+			if (D < BestD) { BestD = D; NearestSec = *It; }
+		}
+	}
+	TriggerArrest(NearestSec, TEXT("Security Detention Drill / Test"));
+}
+
 void APWRCharacter::TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reason)
 {
 	if (bArrested || !GetWorld()) return;
 	bArrested = true;
-	ArrestTimer = 4.5f;
+	ArrestStage = EPWRArrestStage::Cuffing;
+	ArrestStageTotal = 3.2f;
+	ArrestTimer = ArrestStageTotal;
 	ArrestReason = Reason.IsEmpty() ? TEXT("Plant Security Violation") : Reason;
+	bCooperatedWithGuard = false;
+	bEscortTransferred = false;
+	DetainingOfficer = ArrestingOfficer;
 
-	// Confiscate contraband & clear active security alert
-	EquippedItemMask &= ~EPWRItem::Contraband;
-	if (ActiveItemSlot == 6) ActiveItemSlot = 0;
-	UpdateHandPropVisual();
+	// Confiscate contraband & record exactly what was seized
+	TArray<FString> Seized;
+	if (EquippedItemMask & EPWRItem::Contraband)
+	{
+		Seized.Add(TEXT("Prohibited Device"));
+		EquippedItemMask &= ~EPWRItem::Contraband;
+		if (ActiveItemSlot == 6) ActiveItemSlot = 0;
+	}
+	ConfiscatedSummary = Seized.Num() > 0 ? FString::Join(Seized, TEXT(", ")) : TEXT("None (routine detention)");
 	APWRNPC::ClearSecurityAlert();
 
-	// Stop player movement & set surrender/cuffed posture
+	// Stop player movement briefly while officer snaps handcuffs onto wrists right where caught
 	if (GetCharacterMovement())
 	{
 		GetCharacterMovement()->StopMovementImmediately();
@@ -2328,27 +2564,22 @@ void APWRCharacter::TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reas
 		}
 	}
 
-	// Play crisp metallic handcuff ratchet double-click sound!
+	// Snap visible 3D handcuffs onto both wrists + holster tools + play metallic ratchet sound!
+	UpdateHandPropVisual();
+	UpdateHandcuffsVisual();
+	PlayHandcuffSound(false);
+
+	// Officer speaks clearly right next to the player during cuffing
+	if (ArrestingOfficer)
 	{
-		USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
-		constexpr int32 SR = 22050;
-		Wave->SetSampleRate(SR);
-		Wave->NumChannels = 1;
-		Wave->Duration = 0.34f;
-		const int32 N = int32(SR * 0.34f);
-		TArray<int16> Buf;
-		Buf.SetNumUninitialized(N);
-		for (int32 i = 0; i < N; ++i)
+		const FVector ToPlayer = (GetActorLocation() - ArrestingOfficer->GetActorLocation()).GetSafeNormal2D();
+		if (!ToPlayer.IsNearlyZero())
 		{
-			const float T = float(i) / float(SR);
-			// Two crisp metallic clicks at 0.02s and 0.16s
-			const float E1 = FMath::Exp(-FMath::Max(0.f, T - 0.02f) * 65.f) * (T >= 0.02f ? 1.f : 0.f);
-			const float E2 = FMath::Exp(-FMath::Max(0.f, T - 0.16f) * 65.f) * (T >= 0.16f ? 1.f : 0.f);
-			const float S = (FMath::Sin(2.f * PI * 3200.f * T) * 0.45f + FMath::Sin(2.f * PI * 5400.f * T) * 0.35f + FMath::FRandRange(-0.2f, 0.2f)) * (E1 + E2) * 0.65f;
-			Buf[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
+			ArrestingOfficer->SetActorRotation(FRotator(0.f, ToPlayer.Rotation().Yaw, 0.f));
 		}
-		Wave->QueueAudio(reinterpret_cast<const uint8*>(Buf.GetData()), Buf.Num() * sizeof(int16));
-		UGameplayStatics::PlaySoundAtLocation(this, Wave, GetActorLocation());
+		ArrestingOfficer->SayDetentionLine(
+			FString::Printf(TEXT("Plant Security! Cuffs are on — you're detained for %s. Escorting you to SAF Holding Cell 01."), *ArrestReason),
+			FColor(95, 190, 255), 4.5f);
 	}
 
 	// Broadcast to multiplayer chat if online
@@ -2357,7 +2588,138 @@ void APWRCharacter::TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reas
 		if (GetWorld()->GetNetMode() != NM_Standalone)
 		{
 			const FString Name = PlayerCallsign.IsEmpty() ? TEXT("Operator") : PlayerCallsign;
-			GS->MulticastChatMessage(TEXT("SECURITY"), TEXT("SEC"), FString::Printf(TEXT("%s was arrested (%s)"), *Name, *ArrestReason), true);
+			GS->MulticastChatMessage(TEXT("SECURITY"), TEXT("SEC"), FString::Printf(TEXT("%s was handcuffed and escorted to SAF Holding Cell 01 (%s)"), *Name, *ArrestReason), true);
+		}
+	}
+}
+
+void APWRCharacter::TickArrestSequence(float Dt)
+{
+	if (ArrestStage == EPWRArrestStage::None) return;
+
+	TickHandcuffs(Dt);
+	ArrestTimer -= Dt;
+
+	if (!HasAuthority()) return;
+
+	if (ArrestStage == EPWRArrestStage::Cuffing)
+	{
+		if (ArrestTimer <= 0.f)
+		{
+			// Transition into smooth Escort Fade to SAF Holding Cell 01
+			ArrestStage = EPWRArrestStage::EscortFade;
+			ArrestStageTotal = 1.8f;
+			ArrestTimer = ArrestStageTotal;
+			bEscortTransferred = false;
+		}
+	}
+	else if (ArrestStage == EPWRArrestStage::EscortFade)
+	{
+		// At peak black fade (midpoint), transfer player cleanly INSIDE Holding Cell 01, lock the steel barred door, and post the Security Officer outside the bars!
+		if (!bEscortTransferred && ArrestTimer <= ArrestStageTotal * 0.5f)
+		{
+			bEscortTransferred = true;
+			if (APWRHoldingCell* Cell = APWRHoldingCell::GetOrSpawn(GetWorld()))
+			{
+				ActiveHoldingCell = Cell;
+				const FVector CellPos = Cell->GetCellInteriorSpawn();
+				const FVector GuardPos = Cell->GetGuardPostLocation();
+				SetActorLocation(CellPos, false, nullptr, ETeleportType::TeleportPhysics);
+				// Face West (-X, Yaw 180) right toward the steel prison bars and the Security Officer!
+				const FRotator FaceBars(0.f, 180.f, 0.f);
+				SetActorRotation(FaceBars);
+				if (Controller) Controller->SetControlRotation(FaceBars);
+				Cell->SetCellLocked(true, true);
+
+				// Ensure a Security Officer is posted right outside the cell bars watching the detainee!
+				APWRNPC* Guard = DetainingOfficer.Get();
+				if (!Guard)
+				{
+					float BestD = 1e9f;
+					for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
+					{
+						if (It->JobRole == EPWRRole::SecurityOfficer)
+						{
+							const float D = FVector::Dist(It->GetActorLocation(), GuardPos);
+							if (D < BestD) { BestD = D; Guard = *It; }
+						}
+					}
+					DetainingOfficer = Guard;
+				}
+				if (Guard)
+				{
+					Guard->AssignDetentionGuard(this, GuardPos, 22.f);
+				}
+			}
+		}
+		if (ArrestTimer <= 0.f)
+		{
+			// Enter walkable InHoldingCell stage — RE-ENABLE MOVEMENT so player can walk freely around the cell!
+			ArrestStage = EPWRArrestStage::InHoldingCell;
+			ArrestStageTotal = 18.0f;
+			ArrestTimer = ArrestStageTotal;
+			if (GetCharacterMovement())
+			{
+				GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+				GetCharacterMovement()->MaxWalkSpeed = 175.f;
+			}
+			if (APWRNPC* Guard = DetainingOfficer.Get())
+			{
+				Guard->SayDetentionLine(
+					TEXT("You're in SAF Holding Cell 01. Stay behind the bars while we verify your clearance — press [E] if you're ready to cooperate."),
+					FColor(120, 205, 255), 5.5f);
+			}
+		}
+	}
+	else if (ArrestStage == EPWRArrestStage::InHoldingCell)
+	{
+		// Safety tether in case physics ever clips a player past the locked bars
+		if (APWRHoldingCell* Cell = ActiveHoldingCell.Get())
+		{
+			if (Cell->IsCellLocked() && !Cell->IsPointInsideCell(GetActorLocation()))
+			{
+				SetActorLocation(Cell->GetCellInteriorSpawn(), false, nullptr, ETeleportType::TeleportPhysics);
+			}
+		}
+		if (ArrestTimer <= 0.f)
+		{
+			// Detention complete! Unlock handcuffs, slide heavy steel cell door OPEN, restore full movement!
+			bArrested = false;
+			ArrestStage = EPWRArrestStage::Released;
+			ArrestStageTotal = 4.5f;
+			ArrestTimer = ArrestStageTotal;
+			PlayerHealth = 100.f;
+			UpdateHandcuffsVisual();
+			UpdateHandPropVisual();
+			PlayHandcuffSound(true);
+
+			if (GetCharacterMovement())
+			{
+				GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+				GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
+			}
+			if (APWRHoldingCell* Cell = ActiveHoldingCell.Get())
+			{
+				Cell->SetCellLocked(false, true);
+			}
+			if (APWRNPC* Guard = DetainingOfficer.Get())
+			{
+				Guard->SayDetentionLine(
+					TEXT("Detention complete. Cuffs are off and Cell 01 is unlocked — walk out onto SAF Plaza and stay out of trouble."),
+					FColor(100, 245, 145), 5.5f);
+				Guard->ReleaseDetentionGuard();
+			}
+			DetainingOfficer.Reset();
+		}
+	}
+	else if (ArrestStage == EPWRArrestStage::Released)
+	{
+		if (ArrestTimer <= 0.f)
+		{
+			ArrestStage = EPWRArrestStage::None;
+			ArrestTimer = 0.f;
+			ArrestStageTotal = 0.f;
+			ActiveHoldingCell.Reset();
 		}
 	}
 }
@@ -2366,18 +2728,9 @@ void APWRCharacter::Tick(float Dt)
 {
 	Super::Tick(Dt);
 
-	if (bArrested)
+	if (ArrestStage != EPWRArrestStage::None)
 	{
-		ArrestTimer -= Dt;
-		if (ArrestTimer <= 0.f && HasAuthority())
-		{
-			bArrested = false;
-			ArrestTimer = 0.f;
-			PlayerHealth = 100.f;
-			if (GetCharacterMovement()) GetCharacterMovement()->SetMovementMode(MOVE_Walking);
-			PWRGo(TEXT("saf"));
-			if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor(120, 200, 255), TEXT("Released from Plant Security detention at SAF Plaza — contraband confiscated."));
-		}
+		TickArrestSequence(Dt);
 	}
 	MantleCooldown = FMath::Max(0.f, MantleCooldown - Dt);
 	MeleeCooldown  = FMath::Max(0.f, MeleeCooldown - Dt);
@@ -2496,8 +2849,8 @@ void APWRCharacter::Tick(float Dt)
 	{
 		UCharacterMovementComponent* Mv = GetCharacterMovement();
 		const bool bMovingIn = !GetLastMovementInputVector().IsNearlyZero();
-		const bool bWantSprint = bSprintHeld && bMovingIn && !bIsCrouched && !bFlying;
-		float Goal = bIsCrouched ? CrouchSpeed : (bWantSprint ? SprintSpeed : WalkSpeed);
+		const bool bWantSprint = bSprintHeld && bMovingIn && !bIsCrouched && !bFlying && !IsHandcuffed();
+		float Goal = IsHandcuffed() ? 175.f : (bIsCrouched ? CrouchSpeed : (bWantSprint ? SprintSpeed : WalkSpeed));
 		if (bFlying)
 		{
 			Goal = bSprintHeld ? 9000.f : 3500.f;

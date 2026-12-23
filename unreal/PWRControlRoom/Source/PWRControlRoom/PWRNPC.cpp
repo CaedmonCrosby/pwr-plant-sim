@@ -1479,7 +1479,7 @@ void APWRNPC::Tick(float Dt)
 	{
 		APawn* PP = UGameplayStatics::GetPlayerPawn(this, 0);
 		const bool bClose = PP && FVector::Dist(PP->GetActorLocation(), GetActorLocation()) < 3800.f;
-		if (bClose && State != EPWRNPCState::Hostile)
+		if (bClose && State != EPWRNPCState::Hostile && DetentionGuardTimer <= 0.f)
 		{
 			State = EPWRNPCState::Hostile;
 			StateTimer = 25.f;
@@ -1487,6 +1487,29 @@ void APWRNPC::Tick(float Dt)
 			UpdateTag();
 		}
 		TickGlobalAlert(Dt * 0.15f, bClose);
+	}
+
+	// ---- ACTIVE DETENTION GUARD DUTY (standing outside Holding Cell 01 watching the detainee!)
+	if (DetentionGuardTimer > 0.f)
+	{
+		DetentionGuardTimer -= Dt;
+		UCharacterMovementComponent* MvGuard = GetCharacterMovement();
+		if (MvGuard) MvGuard->MaxWalkSpeed = PaceSpeed;
+		const float DistToPost = FVector::Dist2D(GetActorLocation(), DetentionPostLoc);
+		if (DistToPost > 45.f)
+		{
+			const FVector PostDir = (DetentionPostLoc - GetActorLocation()).GetSafeNormal2D();
+			AddMovementInput(PostDir, 1.f);
+		}
+		else if (AActor* Det = DetentionTarget.Get())
+		{
+			FaceActor(Det, Dt, 9.f);
+		}
+		if (DetentionGuardTimer <= 0.f)
+		{
+			ReleaseDetentionGuard();
+		}
+		return;
 	}
 
 	// Physical bump/sprint-slam, personal space, eye-contact, car-climbing, open-contraband sighting & rain awareness!
@@ -1676,14 +1699,13 @@ void APWRNPC::Tick(float Dt)
 						if (TargetSpd < 360.f || PC->IsRagdolling() || PC->GetPlayerHealth() <= 68.f)
 						{
 							AttackCooldown = 3.0f;
-							SayLine(TEXT("Plant Security! You're under arrest — hands behind your back!"), FColor(80, 175, 255), 4.0f);
 							const FString Reason = (PC->GetEquippedItemMask() & EPWRItem::Contraband)
 								? TEXT("Prohibited Contraband / Security Breach")
 								: ((GSecurityAlert >= 2) ? TEXT("Reckless Endangerment / Assault on Plant Grounds") : TEXT("Trespassing / Plant Security Violation"));
-							PC->TriggerArrest(this, Reason);
 							State = EPWRNPCState::Routine;
 							FocusTarget.Reset();
 							Mv->MaxWalkSpeed = PaceSpeed;
+							PC->TriggerArrest(this, Reason);
 							UpdateTag();
 							return;
 						}
@@ -2299,6 +2321,50 @@ void APWRNPC::TickPlayerBumpAndSocialAwareness(float Dt)
 			UpdateTag();
 		}
 	}
+}
+
+void APWRNPC::AssignDetentionGuard(AActor* Detainee, const FVector& PostLoc, float DurationSec)
+{
+	SetActorTickInterval(0.f);
+	if (UCharacterMovementComponent* Mv = GetCharacterMovement())
+	{
+		Mv->SetComponentTickInterval(0.f);
+		Mv->StopMovementImmediately();
+	}
+	DetentionTarget = Detainee;
+	DetentionPostLoc = PostLoc;
+	DetentionGuardTimer = FMath::Max(1.f, DurationSec);
+	State = EPWRNPCState::Talking;
+	FocusTarget = Detainee;
+	StopRoleAnim();
+	if (FVector::Dist(GetActorLocation(), PostLoc) > 350.f)
+	{
+		SetActorLocation(PostLoc, false, nullptr, ETeleportType::TeleportPhysics);
+	}
+	if (Detainee)
+	{
+		const FRotator Look = (Detainee->GetActorLocation() - GetActorLocation()).Rotation();
+		SetActorRotation(FRotator(0.f, Look.Yaw, 0.f));
+	}
+	UpdateTag();
+}
+
+void APWRNPC::ReleaseDetentionGuard()
+{
+	DetentionGuardTimer = 0.f;
+	DetentionTarget.Reset();
+	State = EPWRNPCState::Routine;
+	FocusTarget.Reset();
+	if (UCharacterMovementComponent* Mv = GetCharacterMovement())
+	{
+		Mv->MaxWalkSpeed = PaceSpeed;
+	}
+	UpdateTag();
+}
+
+void APWRNPC::SayDetentionLine(const FString& Line, const FColor& Col, float Dur)
+{
+	SayLine(Line, Col, Dur);
 }
 
 
