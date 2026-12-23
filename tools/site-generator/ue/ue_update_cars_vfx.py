@@ -341,15 +341,22 @@ def run():
         "car_grey":         ((76,  80,  86),  0.09, 0.62, None),
         "car_green":        ((20,  78,  48),  0.08, 0.50, None),
         "car_yellow":       ((238, 185, 14),  0.10, 0.30, None),
+        "car_orange":       ((232, 86,  14),  0.07, 0.42, None),
+        "car_teal":         ((14,  128, 136), 0.08, 0.52, None),
         "car_chrome":       ((215, 220, 228), 0.06, 0.98, None),
         "car_piano_black":  ((12,  13,  16),  0.05, 0.08, None),
+        "car_wood_walnut":  ((62,  32,  14),  0.14, 0.04, None),
         "car_mirror_glass": ((48, 56, 66), 0.06, 0.82, None),
         "car_stitch":       ((126, 130, 138), 0.65, 0.00, None),
         "car_amber":        ((235, 130, 12),  0.06, 0.10, (2.4, 0.95, 0.06)),
         "car_headlight":    ((248, 246, 236), 0.04, 0.10, (4.5, 4.2, 3.6)),
         "car_taillight":    ((190, 12,  12),  0.05, 0.10, (2.8, 0.09, 0.04)),
+        "car_lightbar_red": ((240, 18,  18),  0.05, 0.10, (8.5, 0.15, 0.08)),
+        "car_lightbar_blue":((24,  90,  255), 0.05, 0.10, (0.18, 1.4, 9.5)),
+        "car_police_mdc":   ((30,  110, 185), 0.12, 0.05, (0.35, 1.25, 2.4)),
         "car_needle_glow":  ((255, 58,  26),  0.12, 0.05, (3.6, 0.35, 0.08)),
         "car_switch_glow":  ((175, 215, 255), 0.18, 0.00, (0.65, 0.88, 1.25)),
+        "car_red_glow":     ((245, 36,  28),  0.18, 0.00, (1.85, 0.12, 0.08)),
         "car_dome_lens":    ((255, 238, 204), 0.22, 0.00, (0.85, 0.70, 0.45)),
     }
     for nm, (rgb, rough, metal, em) in car_specs.items():
@@ -377,6 +384,10 @@ def run():
     make_pbr_mi("car_dash_vinyl",   M_Tex, pbr_sets["auto_dash_vinyl_2k"],     tile=6.8, rough_mul=0.78, metal=0.00, detail_str=0.22, ao_str=1.0,  tint=(0.56, 0.58, 0.62))
     make_pbr_mi("car_interior",     M_Tex, pbr_sets["auto_dash_vinyl_2k"],     tile=6.8, rough_mul=0.82, metal=0.00, detail_str=0.22, ao_str=1.0,  tint=(0.54, 0.56, 0.60))
     make_pbr_mi("car_leather",      M_Tex, pbr_sets["auto_leather_smooth_2k"], tile=5.5, rough_mul=0.72, metal=0.00, detail_str=0.18, ao_str=1.0,  tint=(0.52, 0.50, 0.49))
+    make_pbr_mi("car_leather_tan",  M_Tex, pbr_sets["auto_leather_smooth_2k"], tile=5.5, rough_mul=0.70, metal=0.00, detail_str=0.18, ao_str=1.0,  tint=(0.95, 0.62, 0.36))
+    make_pbr_mi("car_leather_red",  M_Tex, pbr_sets["auto_leather_smooth_2k"], tile=5.5, rough_mul=0.68, metal=0.00, detail_str=0.18, ao_str=1.0,  tint=(0.88, 0.16, 0.16))
+    make_pbr_mi("car_cloth_grey",   M_Tex, pbr_sets["auto_alcantara_2k"],      tile=6.5, rough_mul=1.05, metal=0.00, detail_str=0.22, ao_str=0.90, tint=(0.68, 0.70, 0.74))
+    make_pbr_mi("car_dash_grey",    M_Tex, pbr_sets["auto_dash_vinyl_2k"],     tile=7.5, rough_mul=0.95, metal=0.00, detail_str=0.24, ao_str=1.0,  tint=(0.68, 0.70, 0.74))
     make_pbr_mi("car_leather_perf", M_Tex, pbr_sets["auto_leather_perf_2k"],   tile=4.8, rough_mul=0.78, metal=0.00, detail_str=0.14, ao_str=1.0,  tint=(0.48, 0.48, 0.50))
     make_pbr_mi("car_headliner",    M_Tex, pbr_sets["auto_alcantara_2k"],      tile=5.0, rough_mul=1.00, metal=0.00, detail_str=0.18, ao_str=0.85, tint=(0.46, 0.47, 0.50))
     make_pbr_mi("car_carpet",       M_Tex, pbr_sets["auto_carpet_2k"],         tile=6.0, rough_mul=1.00, metal=0.00, detail_str=0.22, ao_str=1.0,  tint=(0.52, 0.53, 0.56))

@@ -100,6 +100,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsMantling() const { return bMantling; }
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsOnLadder() const { return bOnLadder; }
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsRagdolling() const { return bRagdoll; }
+	UFUNCTION(BlueprintPure, Category = "PWR") bool IsArrested() const { return bArrested; }
+	float GetArrestTimer() const { return ArrestTimer; }
+	const FString& GetArrestReason() const { return ArrestReason; }
+	void TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reason);
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsFlashlightOn() const { return bFlashlightOn; }
 	UFUNCTION(BlueprintCallable, Category = "PWR") void ToggleFlashlight();
 	UFUNCTION(BlueprintCallable, Category = "PWR") void SetFlashlight(bool bEnable, bool bPlaySound = true);
@@ -125,6 +129,11 @@ public:
 	void ExitPassengerSeat(const FVector& ExitLoc, const FRotator& ExitRot, float VehicleSpeedCms);
 	UFUNCTION() void OnRep_PassengerSeat();
 	UFUNCTION(Server, Reliable) void ServerInteractNPC(APWRNPC* NPC, int32 ActionType, FVector Impulse);
+	UFUNCTION(Server, Reliable) void ServerHitPlayer(APWRCharacter* TargetPlayer, FVector Impulse, float Damage, bool bHeavyKnockdown);
+	UFUNCTION(Server, Unreliable) void ServerPlayActionAnim(const FString& AssetPath, float Duration, float PlayRate, bool bLoop);
+	UFUNCTION(NetMulticast, Unreliable) void MulticastPlayActionAnim(const FString& AssetPath, float Duration, float PlayRate, bool bLoop);
+	UFUNCTION(NetMulticast, Unreliable) void MulticastPlayHitEffect(FVector HitLoc, bool bHeavy);
+	void ReceivePlayerMeleeHit(APWRCharacter* Attacker, const FVector& Impulse, float Damage, bool bHeavyKnockdown);
 	UFUNCTION(Server, Reliable) void ServerSendChat(const FString& Message);
 	UFUNCTION(Server, Reliable) void ServerSetTimeOfDay(float Hours);
 	UFUNCTION(Server, Reliable) void ServerSetTimeSpeed(float MinutesPerSecond);
@@ -294,6 +303,9 @@ protected:
 	UPROPERTY(Replicated) bool bOnLadder = false;
 	UPROPERTY(ReplicatedUsing = OnRep_PassengerSeat) TObjectPtr<APWRVehicle> PassengerVehicle;
 	UPROPERTY(ReplicatedUsing = OnRep_PassengerSeat) int32 PassengerSeatIndex = -1;
+	UPROPERTY(Replicated) bool bArrested = false;
+	UPROPERTY(Replicated) float ArrestTimer = 0.f;
+	UPROPERTY(Replicated) FString ArrestReason;
 	TWeakObjectPtr<APWRLadder> ActiveLadder;
 	float LadderClimbZ = 0.f;
 	float LadderInputVert = 0.f;

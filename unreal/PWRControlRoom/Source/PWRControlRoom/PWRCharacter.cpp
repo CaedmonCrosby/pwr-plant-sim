@@ -258,14 +258,14 @@ APWRCharacter::APWRCharacter()
 
 	UCharacterMovementComponent* Mv = GetCharacterMovement();
 	Mv->bOrientRotationToMovement = true;
-	Mv->RotationRate = FRotator(0, 480.f, 0);
+	Mv->RotationRate = FRotator(0, 360.f, 0);
 	Mv->JumpZVelocity = JumpVelocity;
-	Mv->AirControl = 0.35f;
+	Mv->AirControl = 0.28f;
 	Mv->MaxWalkSpeed = WalkSpeed;
 	Mv->MaxWalkSpeedCrouched = CrouchSpeed;
-	Mv->BrakingDecelerationWalking = 1850.f;
-	Mv->GroundFriction = 7.5f;
-	Mv->MaxAcceleration = 1550.f;
+	Mv->BrakingDecelerationWalking = 1350.f;
+	Mv->GroundFriction = 6.2f;
+	Mv->MaxAcceleration = 1150.f;
 	Mv->GravityScale = 1.35f;
 	Mv->SetWalkableFloorAngle(50.f);
 	Mv->MaxStepHeight = 48.f;
@@ -355,6 +355,9 @@ void APWRCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 	DOREPLIFETIME(APWRCharacter, bOnLadder);
 	DOREPLIFETIME(APWRCharacter, PassengerVehicle);
 	DOREPLIFETIME(APWRCharacter, PassengerSeatIndex);
+	DOREPLIFETIME(APWRCharacter, bArrested);
+	DOREPLIFETIME(APWRCharacter, ArrestTimer);
+	DOREPLIFETIME(APWRCharacter, ArrestReason);
 }
 
 void APWRCharacter::UpdateOverheadNameTag()
@@ -1256,7 +1259,7 @@ void APWRCharacter::PawnClientRestart()
 
 void APWRCharacter::OnMove(const FInputActionValue& V)
 {
-	if (bMantling || !Controller || IsPassengerInVehicle())
+	if (bMantling || !Controller || IsPassengerInVehicle() || bArrested)
 	{
 		return;
 	}
@@ -1289,7 +1292,7 @@ void APWRCharacter::OnLook(const FInputActionValue& V)
 
 void APWRCharacter::OnJumpPressed()
 {
-	if (IsPassengerInVehicle()) return;
+	if (IsPassengerInVehicle() || bArrested) return;
 	bJumpHeld = true;
 	if (bOnLadder)
 	{
@@ -1522,7 +1525,7 @@ void APWRCharacter::TickProceduralBodyMotion(float Dt)
 {
 	USkeletalMeshComponent* M = GetMesh();
 	UCharacterMovementComponent* Mv = GetCharacterMovement();
-	if (!M || !Mv || bOnLadder || bMantling || bRagdoll) return;
+	if (!M || !Mv || bOnLadder || bMantling || bRagdoll || IsPassengerInVehicle()) return;
 
 	const FVector Vel = Mv->Velocity;
 	const float Speed2D = Vel.Size2D();
@@ -1530,19 +1533,28 @@ void APWRCharacter::TickProceduralBodyMotion(float Dt)
 	const float YawRate = FMath::FindDeltaAngleDegrees(PrevActorYaw, CurYaw) / FMath::Max(Dt, 0.001f);
 	PrevActorYaw = CurYaw;
 
-	// Natural banking into turns & subtle forward acceleration pitch (kills stiff robot locomotion!)
+	// Natural human locomotion weight: corner banking, forward sprint drive, braking lean-back, stride hip sway & idle breathing!
 	const float SpeedAlpha = FMath::Clamp(Speed2D / SprintSpeed, 0.f, 1.f);
-	const float TargetLean = FMath::Clamp(-YawRate * 0.022f * SpeedAlpha, -7.f, 7.f);
+	const float TargetLean = FMath::Clamp(-YawRate * 0.030f * SpeedAlpha, -10.5f, 10.5f);
 	const float Accel = (Speed2D - PrevForwardSpeed) / FMath::Max(Dt, 0.001f);
 	PrevForwardSpeed = Speed2D;
-	const float TargetPitch = FMath::Clamp(SpeedAlpha * 3.8f + Accel * 0.003f, -4.5f, 6.5f);
+	const float ArrestSlump = bArrested ? 8.5f : 0.f;
+	const float TargetPitch = FMath::Clamp(SpeedAlpha * 5.6f + Accel * 0.0045f + ArrestSlump, -5.5f, 11.f);
 
-	SmoothedLeanRoll   = FMath::FInterpTo(SmoothedLeanRoll,   TargetLean,  Dt, 8.f);
-	SmoothedAccelPitch = FMath::FInterpTo(SmoothedAccelPitch, TargetPitch, Dt, 7.f);
+	SmoothedLeanRoll   = FMath::FInterpTo(SmoothedLeanRoll,   TargetLean,  Dt, 7.5f);
+	SmoothedAccelPitch = FMath::FInterpTo(SmoothedAccelPitch, TargetPitch, Dt, 6.5f);
 
-	const float Breath = FMath::Sin(GetWorld()->GetTimeSeconds() * 2.1f) * (1.f - SpeedAlpha * 0.7f);
+	const float T = GetWorld()->GetTimeSeconds();
+	const float IdleWeight = 1.f - SpeedAlpha * 0.85f;
+	const float Breath = FMath::Sin(T * 1.9f) * IdleWeight;
+	const float IdleSway = FMath::Sin(T * 0.85f) * 0.85f * IdleWeight;
+	// Lateral shoulder/hip weight-shift synced to footstep stride phase!
+	const float StrideSway = FMath::Sin(WalkBobPhase) * 2.2f * FMath::Clamp(Speed2D / WalkSpeed, 0.f, 1.25f);
+	const float StrideBounceZ = FMath::Abs(FMath::Cos(WalkBobPhase)) * 2.2f * FMath::Clamp(Speed2D / SprintSpeed, 0.f, 1.f);
+
 	// Mesh has -90 deg yaw: Mesh local Pitch rolls actor sideways, Mesh local Roll pitches actor forward/back!
-	M->SetRelativeRotation(FRotator(SmoothedLeanRoll, -90.f, -SmoothedAccelPitch + Breath * 0.45f));
+	M->SetRelativeRotation(FRotator(SmoothedLeanRoll + StrideSway + IdleSway, -90.f, -SmoothedAccelPitch + Breath * 0.65f));
+	M->SetRelativeLocation(FVector(0.f, 0.f, -96.f + StrideBounceZ));
 
 	// Smooth crouch eye offset
 	const float TargetBoomZ = bIsCrouched ? 38.f : (bFirstPerson ? 66.f : 64.f);
@@ -1888,6 +1900,66 @@ void APWRCharacter::PlayActionAnim(const TCHAR* AssetPath, float Duration, float
 		bPlayingActionAnim = true;
 		ActionAnimTimer = Duration;
 	}
+	// Replicate punch/shove/hit-react animations to all multiplayer clients!
+	if (IsLocallyControlled() && GetWorld() && GetWorld()->GetNetMode() != NM_Standalone)
+	{
+		if (HasAuthority()) MulticastPlayActionAnim(FString(AssetPath), Duration, PlayRate, bLoop);
+		else ServerPlayActionAnim(FString(AssetPath), Duration, PlayRate, bLoop);
+	}
+}
+
+void APWRCharacter::ServerPlayActionAnim_Implementation(const FString& AssetPath, float Duration, float PlayRate, bool bLoop)
+{
+	MulticastPlayActionAnim(AssetPath, Duration, PlayRate, bLoop);
+}
+
+void APWRCharacter::MulticastPlayActionAnim_Implementation(const FString& AssetPath, float Duration, float PlayRate, bool bLoop)
+{
+	if (IsLocallyControlled()) return; // Already played locally
+	USkeletalMeshComponent* M = GetMesh();
+	if (!M || bRagdoll) return;
+	if (UAnimSequence* Seq = LoadObject<UAnimSequence>(nullptr, *AssetPath))
+	{
+		M->PlayAnimation(Seq, bLoop);
+		M->SetPlayRate(PlayRate);
+		bPlayingActionAnim = true;
+		ActionAnimTimer = Duration;
+	}
+}
+
+void APWRCharacter::ServerHitPlayer_Implementation(APWRCharacter* TargetPlayer, FVector Impulse, float Damage, bool bHeavyKnockdown)
+{
+	if (!TargetPlayer || TargetPlayer == this || TargetPlayer->IsPassengerInVehicle() || TargetPlayer->IsArrested()) return;
+	if (FVector::Dist(TargetPlayer->GetActorLocation(), GetActorLocation()) > 360.f) return;
+	TargetPlayer->ReceivePlayerMeleeHit(this, Impulse, Damage, bHeavyKnockdown);
+}
+
+void APWRCharacter::MulticastPlayHitEffect_Implementation(FVector HitLoc, bool bHeavy)
+{
+	PlayPunchThud(this, HitLoc);
+}
+
+void APWRCharacter::ReceivePlayerMeleeHit(APWRCharacter* Attacker, const FVector& Impulse, float Damage, bool bHeavyKnockdown)
+{
+	if (bRagdoll || IsPassengerInVehicle()) return;
+	if (bOnLadder) ExitLadder(false);
+	PlayerHealth = FMath::Max(10.f, PlayerHealth - Damage);
+	HealthRegenDelay = 5.5f;
+	MulticastPlayHitEffect(GetActorLocation(), bHeavyKnockdown);
+
+	if (bHeavyKnockdown)
+	{
+		PWRRagdoll(Impulse * 1.15f, 2.4f);
+	}
+	else
+	{
+		LaunchCharacter(Impulse, true, true);
+		const FString HitAnim = (FMath::FRand() < 0.5f)
+			? TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Med_01.MM_HitReact_Front_Med_01")
+			: TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Med_02.MM_HitReact_Front_Med_02");
+		PlayActionAnim(*HitAnim, 0.48f, 1.15f, false);
+		CameraPunchRecoil = 1.1f;
+	}
 }
 
 void APWRCharacter::StopActionAnim()
@@ -1908,7 +1980,7 @@ void APWRCharacter::StopActionAnim()
 
 void APWRCharacter::OnMelee()
 {
-	if (bRagdoll || bMantling || bOnLadder || MeleeCooldown > 0.f || !GetWorld()) return;
+	if (bRagdoll || bMantling || bOnLadder || bArrested || IsPassengerInVehicle() || MeleeCooldown > 0.f || !GetWorld()) return;
 	// Ignore mouse clicks while Pause/Main Menu is open!
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{
@@ -1969,11 +2041,35 @@ void APWRCharacter::OnMelee()
 		}
 		PlayPunchThud(this, HitNPC->GetActorLocation());
 	}
+	else
+	{
+		// Real Player-vs-Player melee contact!
+		APWRCharacter* HitPlayer = nullptr;
+		float BestPD = 225.f;
+		for (TActorIterator<APWRCharacter> It(GetWorld()); It; ++It)
+		{
+			if (*It == this || It->IsPassengerInVehicle() || It->IsRagdolling()) continue;
+			const FVector To = It->GetActorLocation() - MyLoc;
+			const float D = To.Size2D();
+			if (D < BestPD && FMath::Abs(To.Z) < 130.f && FVector::DotProduct(To.GetSafeNormal2D(), Fwd) > 0.15f)
+			{
+				BestPD = D;
+				HitPlayer = *It;
+			}
+		}
+		if (HitPlayer)
+		{
+			const bool bHeavyHook = (Step == 2);
+			const FVector Imp = Fwd * (bHeavyHook ? 460.f : 310.f) + FVector(0, 0, bHeavyHook ? 175.f : 115.f);
+			if (!HasAuthority()) ServerHitPlayer(HitPlayer, Imp, bHeavyHook ? 22.f : 12.f, bHeavyHook);
+			else HitPlayer->ReceivePlayerMeleeHit(this, Imp, bHeavyHook ? 22.f : 12.f, bHeavyHook);
+		}
+	}
 }
 
 void APWRCharacter::OnShove()
 {
-	if (bRagdoll || bMantling || bOnLadder || MeleeCooldown > 0.f || !GetWorld()) return;
+	if (bRagdoll || bMantling || bOnLadder || bArrested || IsPassengerInVehicle() || MeleeCooldown > 0.f || !GetWorld()) return;
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{
 		if (APWRHUD* HUD = Cast<APWRHUD>(PC->GetHUD()))
@@ -2002,6 +2098,20 @@ void APWRCharacter::OnShove()
 			if (!HasAuthority()) ServerInteractNPC(*It, 2, Imp);
 			else It->ReceiveMeleeHit(this, Imp, 36.f);
 			PlayPunchThud(this, It->GetActorLocation());
+			bShovedSomething = true;
+		}
+	}
+	// Real Player-vs-Player shove / sprint-tackle contact!
+	for (TActorIterator<APWRCharacter> It(GetWorld()); It; ++It)
+	{
+		if (*It == this || It->IsPassengerInVehicle() || It->IsRagdolling()) continue;
+		const FVector To = It->GetActorLocation() - MyLoc;
+		const float D = To.Size2D();
+		if (D < 245.f && FMath::Abs(To.Z) < 130.f && FVector::DotProduct(To.GetSafeNormal2D(), Fwd) > 0.10f)
+		{
+			const FVector Imp = Fwd * 540.f + FVector(0, 0, 185.f);
+			if (!HasAuthority()) ServerHitPlayer(*It, Imp, 18.f, true);
+			else It->ReceivePlayerMeleeHit(this, Imp, 18.f, true);
 			bShovedSomething = true;
 		}
 	}
@@ -2186,9 +2296,89 @@ void APWRCharacter::EndMantle()
 	GetCharacterMovement()->bOrientRotationToMovement = !bFirstPerson;
 }
 
+void APWRCharacter::TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reason)
+{
+	if (bArrested || !GetWorld()) return;
+	bArrested = true;
+	ArrestTimer = 4.5f;
+	ArrestReason = Reason.IsEmpty() ? TEXT("Plant Security Violation") : Reason;
+
+	// Confiscate contraband & clear active security alert
+	EquippedItemMask &= ~EPWRItem::Contraband;
+	if (ActiveItemSlot == 6) ActiveItemSlot = 0;
+	UpdateHandPropVisual();
+	APWRNPC::ClearSecurityAlert();
+
+	// Stop player movement & set surrender/cuffed posture
+	if (GetCharacterMovement())
+	{
+		GetCharacterMovement()->StopMovementImmediately();
+		GetCharacterMovement()->DisableMovement();
+	}
+	if (bRagdoll)
+	{
+		bRagdoll = false;
+		RagdollLeft = 0.f;
+		if (USkeletalMeshComponent* M = GetMesh())
+		{
+			M->SetSimulatePhysics(false);
+			M->AttachToComponent(GetCapsuleComponent(), FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+			M->SetRelativeLocation(FVector(0, 0, -96.f));
+			M->SetRelativeRotation(FRotator(0, -90.f, 0));
+		}
+	}
+
+	// Play crisp metallic handcuff ratchet double-click sound!
+	{
+		USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
+		constexpr int32 SR = 22050;
+		Wave->SetSampleRate(SR);
+		Wave->NumChannels = 1;
+		Wave->Duration = 0.34f;
+		const int32 N = int32(SR * 0.34f);
+		TArray<int16> Buf;
+		Buf.SetNumUninitialized(N);
+		for (int32 i = 0; i < N; ++i)
+		{
+			const float T = float(i) / float(SR);
+			// Two crisp metallic clicks at 0.02s and 0.16s
+			const float E1 = FMath::Exp(-FMath::Max(0.f, T - 0.02f) * 65.f) * (T >= 0.02f ? 1.f : 0.f);
+			const float E2 = FMath::Exp(-FMath::Max(0.f, T - 0.16f) * 65.f) * (T >= 0.16f ? 1.f : 0.f);
+			const float S = (FMath::Sin(2.f * PI * 3200.f * T) * 0.45f + FMath::Sin(2.f * PI * 5400.f * T) * 0.35f + FMath::FRandRange(-0.2f, 0.2f)) * (E1 + E2) * 0.65f;
+			Buf[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
+		}
+		Wave->QueueAudio(reinterpret_cast<const uint8*>(Buf.GetData()), Buf.Num() * sizeof(int16));
+		UGameplayStatics::PlaySoundAtLocation(this, Wave, GetActorLocation());
+	}
+
+	// Broadcast to multiplayer chat if online
+	if (APWRGameState* GS = GetWorld()->GetGameState<APWRGameState>())
+	{
+		if (GetWorld()->GetNetMode() != NM_Standalone)
+		{
+			const FString Name = PlayerCallsign.IsEmpty() ? TEXT("Operator") : PlayerCallsign;
+			GS->MulticastChatMessage(TEXT("SECURITY"), TEXT("SEC"), FString::Printf(TEXT("%s was arrested (%s)"), *Name, *ArrestReason), true);
+		}
+	}
+}
+
 void APWRCharacter::Tick(float Dt)
 {
 	Super::Tick(Dt);
+
+	if (bArrested)
+	{
+		ArrestTimer -= Dt;
+		if (ArrestTimer <= 0.f && HasAuthority())
+		{
+			bArrested = false;
+			ArrestTimer = 0.f;
+			PlayerHealth = 100.f;
+			if (GetCharacterMovement()) GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+			PWRGo(TEXT("saf"));
+			if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor(120, 200, 255), TEXT("Released from Plant Security detention at SAF Plaza — contraband confiscated."));
+		}
+	}
 	MantleCooldown = FMath::Max(0.f, MantleCooldown - Dt);
 	MeleeCooldown  = FMath::Max(0.f, MeleeCooldown - Dt);
 	LadderCooldown = FMath::Max(0.f, LadderCooldown - Dt);
@@ -2208,6 +2398,30 @@ void APWRCharacter::Tick(float Dt)
 	}
 	if (HealthRegenDelay > 0.f) HealthRegenDelay -= Dt;
 	else if (HasAuthority() && PlayerHealth < 100.f) PlayerHealth = FMath::Min(100.f, PlayerHealth + 6.f * Dt);
+
+	// Real physical body-to-body contact & shoulder-bump pushing between players on foot!
+	if (HasAuthority() && !bRagdoll && !IsPassengerInVehicle() && !bOnLadder && !bArrested)
+	{
+		const FVector MyLoc = GetActorLocation();
+		const FVector MyVel = GetVelocity();
+		const float MySpd = MyVel.Size2D();
+		for (TActorIterator<APWRCharacter> It(GetWorld()); It; ++It)
+		{
+			APWRCharacter* Other = *It;
+			if (!Other || Other == this || Other->bRagdoll || Other->IsPassengerInVehicle() || Other->bOnLadder) continue;
+			const FVector Delta = Other->GetActorLocation() - MyLoc;
+			if (FMath::Abs(Delta.Z) > 120.f) continue;
+			const float Dist2D = Delta.Size2D();
+			if (Dist2D > 1.f && Dist2D < 82.f)
+			{
+				const FVector PushDir = FVector(Delta.X, Delta.Y, 0.f) / Dist2D;
+				const float Overlap = (82.f - Dist2D) / 82.f;
+				const float SprintBump = (MySpd > 480.f && FVector::DotProduct(MyVel.GetSafeNormal2D(), PushDir) > 0.5f) ? 340.f : 0.f;
+				Other->LaunchCharacter(PushDir * (Overlap * 180.f + SprintBump) + FVector(0.f, 0.f, SprintBump > 0.f ? 60.f : 0.f), false, false);
+				LaunchCharacter(-PushDir * (Overlap * 95.f), false, false);
+			}
+		}
+	}
 
 	const bool bLocal = IsLocallyControlled();
 
@@ -2749,10 +2963,32 @@ void APWRCharacter::PWRCar(const FString& Kind)
 		return;
 	}
 	const FString K = Kind.IsEmpty() ? TEXT("sedan") : Kind.ToLower();
-	static const TCHAR* Colors[] = {TEXT("car_red"), TEXT("car_blue"), TEXT("car_silver"), TEXT("car_black"), TEXT("car_white"), TEXT("car_green")};
+	FString Col;
+	if (K == TEXT("police")) Col = TEXT("car_black");
+	else if (K == TEXT("van") || K == TEXT("cart")) Col = TEXT("car_white");
+	else if (K == TEXT("coupe"))
+	{
+		static const TCHAR* CCols[] = {TEXT("car_red"), TEXT("car_blue"), TEXT("car_orange"), TEXT("car_black"), TEXT("car_white"), TEXT("car_yellow")};
+		Col = CCols[FMath::RandHelper(6)];
+	}
+	else if (K == TEXT("muscle"))
+	{
+		static const TCHAR* MCols[] = {TEXT("car_black"), TEXT("car_red"), TEXT("car_blue"), TEXT("car_orange"), TEXT("car_green"), TEXT("car_silver")};
+		Col = MCols[FMath::RandHelper(6)];
+	}
+	else if (K == TEXT("compact"))
+	{
+		static const TCHAR* KCols[] = {TEXT("car_teal"), TEXT("car_white"), TEXT("car_red"), TEXT("car_blue"), TEXT("car_yellow"), TEXT("car_silver")};
+		Col = KCols[FMath::RandHelper(6)];
+	}
+	else
+	{
+		static const TCHAR* Colors[] = {TEXT("car_red"), TEXT("car_blue"), TEXT("car_silver"), TEXT("car_black"), TEXT("car_white"), TEXT("car_green")};
+		Col = Colors[FMath::RandHelper(6)];
+	}
 	const FVector Loc = GetActorLocation() + GetActorForwardVector() * 480.f + FVector(0, 0, 20.f);
 	const FTransform XF(FRotator(0, GetActorRotation().Yaw, 0), Loc, FVector::OneVector);
-	if (APWRVehicle::SpawnDrivableCar(GetWorld(), XF, Colors[FMath::RandHelper(6)], K))
+	if (APWRVehicle::SpawnDrivableCar(GetWorld(), XF, Col, K))
 	{
 		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Green, FString::Printf(TEXT("Spawned %s — press E to drive"), *K));
 	}

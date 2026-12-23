@@ -68,6 +68,10 @@ void APWRGameMode::Logout(AController* Exiting)
 		{
 			V->ExitImmediate();
 		}
+		else if (APWRCharacter* C = Cast<APWRCharacter>(Exiting->GetPawn()))
+		{
+			if (C->IsPassengerInVehicle()) C->ServerRequestExitPassenger();
+		}
 		if (APWRGameState* GS = GetGameState<APWRGameState>())
 		{
 			const FString Name = Exiting->PlayerState ? Exiting->PlayerState->GetPlayerName() : TEXT("Operator");

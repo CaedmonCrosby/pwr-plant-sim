@@ -102,6 +102,12 @@ void APWRNPC::AddSecurityAlert(int32 Delta)
 	}
 }
 
+void APWRNPC::ClearSecurityAlert()
+{
+	GSecurityAlert = 0;
+	GSecurityDecayTimer = 0.f;
+}
+
 void APWRNPC::TickGlobalAlert(float Dt, bool bSecuritySeesPlayer)
 {
 	if (GSecurityAlert <= 0) return;
@@ -1574,13 +1580,58 @@ void APWRNPC::Tick(float Dt)
 		}
 		else
 		{
-			if (Dist > 125.f)
+			if (APWRCharacter* PC = Cast<APWRCharacter>(Target))
+			{
+				if (PC->IsArrested())
+				{
+					State = EPWRNPCState::Routine;
+					FocusTarget.Reset();
+					Mv->MaxWalkSpeed = PaceSpeed;
+					UpdateTag();
+					return;
+				}
+			}
+
+			if (Dist > 145.f)
 			{
 				AddMovementInput(AvoidSteer(To.GetSafeNormal2D()), 1.f);
 			}
 			else if (AttackCooldown <= 0.f)
 			{
-				// Throw real melee punch animation at player!
+				// Plant Security Officers ARREST suspects (handcuff & detain at SAF Security) instead of endlessly beating them up!
+				if (JobRole == EPWRRole::SecurityOfficer)
+				{
+					if (APWRCharacter* PC = Cast<APWRCharacter>(Target))
+					{
+						const float TargetSpd = PC->GetVelocity().Size2D();
+						if (TargetSpd < 360.f || PC->IsRagdolling() || PC->GetPlayerHealth() <= 68.f)
+						{
+							AttackCooldown = 3.0f;
+							SayLine(TEXT("Plant Security! You're under arrest — hands behind your back!"), FColor(80, 175, 255), 4.0f);
+							const FString Reason = (PC->GetEquippedItemMask() & EPWRItem::Contraband)
+								? TEXT("Prohibited Contraband / Security Breach")
+								: ((GSecurityAlert >= 2) ? TEXT("Reckless Endangerment / Assault on Plant Grounds") : TEXT("Trespassing / Plant Security Violation"));
+							PC->TriggerArrest(this, Reason);
+							State = EPWRNPCState::Routine;
+							FocusTarget.Reset();
+							Mv->MaxWalkSpeed = PaceSpeed;
+							UpdateTag();
+							return;
+						}
+						else
+						{
+							// Suspect sprinting away -> non-lethal security takedown to bring them to a stop for cuffing!
+							AttackCooldown = 1.6f;
+							SayLine(TEXT("STOP RESISTING! GET ON THE GROUND!"), FColor(255, 110, 80), 3.0f);
+							PlayRoleAnim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_ChargedAttack.MM_ChargedAttack"), false);
+							LaunchCharacter(To.GetSafeNormal2D() * 240.f, false, false);
+							PC->PWRRagdoll(To.GetSafeNormal2D() * 340.f + FVector(0, 0, 90.f), 2.4f);
+							return;
+						}
+					}
+				}
+
+				// Non-security brave civilians still defend themselves with melee punches
 				AttackCooldown = 1.25f;
 				static const TCHAR* NpcPunches[3] = {
 					TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_01.MM_Attack_01"),

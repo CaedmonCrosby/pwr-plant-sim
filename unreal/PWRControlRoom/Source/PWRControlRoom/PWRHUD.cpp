@@ -643,6 +643,22 @@ void APWRHUD::DrawHUD()
 	// ---- On-foot HUD: Equipment Bar + Health Bar + Contextual Prompt
 	if (APWRCharacter* Char = Cast<APWRCharacter>(P))
 	{
+		// ---- Cinematic ARRESTED / BUSTED Overlay when detained by Plant Security!
+		if (Char->IsArrested())
+		{
+			const float T = GetWorld()->GetTimeSeconds();
+			const bool bRedPhase = FMath::Fmod(T, 0.5f) < 0.25f;
+			DrawRect(FLinearColor(0.02f, 0.03f, 0.06f, 0.62f), 0.f, 0.f, W, H);
+			const float BW = 660.f, BH = 158.f;
+			const float BX = (W - BW) * 0.5f, BY = (H - BH) * 0.42f;
+			DrawRect(FLinearColor(0.05f, 0.06f, 0.10f, 0.94f), BX, BY, BW, BH);
+			DrawRect(bRedPhase ? FLinearColor(0.95f, 0.14f, 0.14f, 1.f) : FLinearColor(0.14f, 0.48f, 1.0f, 1.f), BX, BY, BW, 5.f);
+			DrawRect(bRedPhase ? FLinearColor(0.14f, 0.48f, 1.0f, 1.f) : FLinearColor(0.95f, 0.14f, 0.14f, 1.f), BX, BY + BH - 5.f, BW, 5.f);
+			DrawText(TEXT("ARRESTED"), bRedPhase ? FLinearColor(1.f, 0.28f, 0.22f, 1.f) : FLinearColor(0.32f, 0.68f, 1.f, 1.f), BX + 245.f, BY + 22.f, Font, 2.2f);
+			DrawText(FString::Printf(TEXT("DETAINED BY PLANT SECURITY — %s"), *Char->GetArrestReason()), FLinearColor(0.92f, 0.94f, 0.98f, 1.f), BX + 42.f, BY + 82.f, Font, 1.0f);
+			DrawText(FString::Printf(TEXT("Transferring to SAF Security Station... (%.1fs)"), FMath::Max(0.f, Char->GetArrestTimer())), FLinearColor(0.68f, 0.78f, 0.90f, 1.f), BX + 168.f, BY + 114.f, Font, 0.95f);
+		}
+
 		const uint32 Mask = Char->GetEquippedItemMask();
 		const int32 ActiveSlot = Char->GetActiveItemSlot();
 		struct FSlotInfo { const TCHAR* Key; const TCHAR* Label; uint32 Bit; bool bMetal; bool bProhib; };

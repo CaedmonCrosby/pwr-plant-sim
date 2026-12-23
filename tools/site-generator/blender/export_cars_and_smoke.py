@@ -158,8 +158,8 @@ def export_cars():
             f.name = 'car_%s_%s' % (c, k)
             objs.append(f.to_obj())
 
-    # Fleet white van + Electric Plant Utility Carts (white & yellow)
-    for name, mb in (
+    # Fleet white van + Electric Plant Utility Carts + NEW Car Variety (Sports Coupe, Muscle V8, Police Interceptor, Compact!)
+    extra_cars = [
         ('carb_car_white_van', cars.car_body('car_white', 'van', detail=True, open_driver_door=True)),
         ('cardoor_car_white_van', cars.car_door_left('car_white', 'van')),
         ('van_white', cars.car_full('car_white', 'van')),
@@ -167,7 +167,25 @@ def export_cars():
         ('carb_car_yellow_cart', cars.car_body('car_yellow', 'cart', detail=True, open_driver_door=True)),
         ('cardoor_car_white_cart', cars.car_door_left('car_white', 'cart')),
         ('car_car_white_cart', cars.car_full('car_white', 'cart')),
-    ):
+        # Police / Plant Security Interceptor (black & white cruiser!)
+        ('carb_car_black_police', cars.car_body('car_black', 'police', detail=True, open_driver_door=True)),
+        ('cardoor_car_black_police', cars.car_door_left('car_white', 'police')),
+        ('car_car_black_police', cars.car_full('car_black', 'police')),
+    ]
+    for c in ('car_red', 'car_blue', 'car_orange', 'car_black', 'car_white', 'car_yellow'):
+        extra_cars.append((f'carb_{c}_coupe', cars.car_body(c, 'coupe', detail=True, open_driver_door=True)))
+        extra_cars.append((f'cardoor_{c}_coupe', cars.car_door_left(c, 'coupe')))
+        extra_cars.append((f'car_{c}_coupe', cars.car_full(c, 'coupe')))
+    for c in ('car_black', 'car_red', 'car_blue', 'car_orange', 'car_green', 'car_silver'):
+        extra_cars.append((f'carb_{c}_muscle', cars.car_body(c, 'muscle', detail=True, open_driver_door=True)))
+        extra_cars.append((f'cardoor_{c}_muscle', cars.car_door_left(c, 'muscle')))
+        extra_cars.append((f'car_{c}_muscle', cars.car_full(c, 'muscle')))
+    for c in ('car_teal', 'car_white', 'car_red', 'car_blue', 'car_yellow', 'car_silver'):
+        extra_cars.append((f'carb_{c}_compact', cars.car_body(c, 'compact', detail=True, open_driver_door=True)))
+        extra_cars.append((f'cardoor_{c}_compact', cars.car_door_left(c, 'compact')))
+        extra_cars.append((f'car_{c}_compact', cars.car_full(c, 'compact')))
+
+    for name, mb in extra_cars:
         mb.name = name
         objs.append(mb.to_obj())
 

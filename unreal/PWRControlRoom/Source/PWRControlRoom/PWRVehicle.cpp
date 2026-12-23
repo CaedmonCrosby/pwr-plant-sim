@@ -393,10 +393,14 @@ APWRVehicle::APWRVehicle()
 FVector APWRVehicle::GetDriverSeatLocalPos() const
 {
 	if (Kind == TEXT("cart") || bIsElectricCart) return FVector(8.f, -31.f, 88.f);
-	if (Kind == TEXT("pickup")) return FVector(84.f, -40.f, 104.f);
-	if (Kind == TEXT("van"))    return FVector(108.f, -41.f, 100.f);
-	if (Kind == TEXT("suv"))    return FVector(20.f, -39.f, 94.f);
-	if (Kind == TEXT("hatch"))  return FVector(10.f, -37.f, 78.f);
+	if (Kind == TEXT("pickup"))  return FVector(84.f, -40.f, 104.f);
+	if (Kind == TEXT("van"))     return FVector(108.f, -41.f, 100.f);
+	if (Kind == TEXT("suv"))     return FVector(20.f, -39.f, 94.f);
+	if (Kind == TEXT("hatch"))   return FVector(10.f, -37.f, 78.f);
+	if (Kind == TEXT("compact")) return FVector(4.f,  -35.f, 78.f);
+	if (Kind == TEXT("coupe"))   return FVector(-8.f, -38.f, 70.f);
+	if (Kind == TEXT("muscle"))  return FVector(-4.f, -39.f, 76.f);
+	if (Kind == TEXT("police"))  return FVector(24.f, -39.f, 82.f);
 	return FVector(22.f, -38.f, 78.f); // sedan
 }
 
@@ -565,6 +569,54 @@ void APWRVehicle::ApplyKindTuning()
 		TachNeedleRelPos  = FVector(181.20f, -50.54f, 104.80f);
 		SpeedNeedleRelPos = FVector(181.20f, -31.46f, 104.80f);
 		NumCylinders = 6;
+	}
+	else if (Kind == TEXT("coupe")) // Sleek 2-door GT Sports Coupe (168+ mph, razor handling!)
+	{
+		MassKg = 1420.f; EngineForceN = 29500.f; BrakeForceN = 36000.f; MaxSpeedCms = 7550.f; Grip = 1.62f;
+		WheelFrontX = 137.f; WheelRearX = -135.f; WheelTrackY = 83.f; WheelRadiusCm = 35.f;
+		HullHalfExtents = FVector(229.f, 97.f, 52.f);
+		DoorHingeLocal = FVector(81.f, -92.5f, 0.f);
+		SteerWheelRelPos  = FVector(58.0f, -38.0f, 86.0f);
+		DriverEyeRelPos   = FVector(-4.0f, -38.0f, 114.5f);
+		TachNeedleRelPos  = FVector(80.2f, -47.54f, 92.3f);
+		SpeedNeedleRelPos = FVector(80.2f, -28.46f, 92.3f);
+		NumCylinders = 6;
+	}
+	else if (Kind == TEXT("muscle")) // Classic V8 Muscle Car (158+ mph, deep V8 torque & drift!)
+	{
+		MassKg = 1740.f; EngineForceN = 33500.f; BrakeForceN = 33000.f; MaxSpeedCms = 7100.f; Grip = 1.38f;
+		WheelFrontX = 146.f; WheelRearX = -140.f; WheelTrackY = 84.f; WheelRadiusCm = 36.f;
+		HullHalfExtents = FVector(244.f, 98.f, 55.f);
+		DoorHingeLocal = FVector(74.f, -93.6f, 0.f);
+		SteerWheelRelPos  = FVector(51.0f, -39.0f, 91.5f);
+		DriverEyeRelPos   = FVector(-10.0f, -39.0f, 119.5f);
+		TachNeedleRelPos  = FVector(73.2f, -48.54f, 97.8f);
+		SpeedNeedleRelPos = FVector(73.2f, -29.46f, 97.8f);
+		NumCylinders = 8;
+	}
+	else if (Kind == TEXT("police")) // Plant Security / Police Interceptor V8 Cruiser (160+ mph!)
+	{
+		MassKg = 1980.f; EngineForceN = 34000.f; BrakeForceN = 38000.f; MaxSpeedCms = 7200.f; Grip = 1.50f;
+		WheelFrontX = 151.f; WheelRearX = -149.f; WheelTrackY = 84.f; WheelRadiusCm = 37.f;
+		HullHalfExtents = FVector(253.f, 98.f, 60.f);
+		DoorHingeLocal = FVector(99.f, -94.5f, 0.f);
+		SteerWheelRelPos  = FVector(76.0f, -39.0f, 96.0f);
+		DriverEyeRelPos   = FVector(14.0f, -39.0f, 127.5f);
+		TachNeedleRelPos  = FVector(98.2f, -48.54f, 102.3f);
+		SpeedNeedleRelPos = FVector(98.2f, -29.46f, 102.3f);
+		NumCylinders = 8;
+	}
+	else if (Kind == TEXT("compact")) // Nimble modern urban compact hatch
+	{
+		MassKg = 1080.f; EngineForceN = 17500.f; BrakeForceN = 24500.f; MaxSpeedCms = 5900.f; Grip = 1.46f;
+		WheelFrontX = 110.f; WheelRearX = -122.f; WheelTrackY = 74.f; WheelRadiusCm = 30.f;
+		HullHalfExtents = FVector(188.f, 87.f, 55.f);
+		DoorHingeLocal = FVector(68.f, -83.8f, 0.f);
+		SteerWheelRelPos  = FVector(45.0f, -35.0f, 91.5f);
+		DriverEyeRelPos   = FVector(-14.0f, -35.0f, 122.5f);
+		TachNeedleRelPos  = FVector(67.2f, -44.54f, 97.8f);
+		SpeedNeedleRelPos = FVector(67.2f, -25.46f, 97.8f);
+		NumCylinders = 4;
 	}
 	else // sedan (sporty modern sedan: 152+ mph!)
 	{
@@ -1149,17 +1201,21 @@ void APWRVehicle::StartEngineAudio(bool bWithStarterCrank)
 		StarterTimer = bIsElectricCart ? 0.25f : 1.15f;
 	}
 
-	// Real-world recorded 6-layer RPM engine audio + real starter crank for all IC vehicles!
-	if (!bIsElectricCart)
+	// Real-world recorded 4-layer octave-locked RPM engine audio (distinct I4 / V8 / Sport / EV packs!)
 	{
 		if (RealEngineLayers.Num() == 0)
 		{
+			FString PackPrefix = TEXT("eng_i4");
+			if (bIsElectricCart || Kind == TEXT("cart")) PackPrefix = TEXT("eng_ev");
+			else if (Kind == TEXT("coupe")) PackPrefix = TEXT("eng_sport");
+			else if (Kind == TEXT("muscle") || Kind == TEXT("pickup") || Kind == TEXT("police") || NumCylinders >= 8) PackPrefix = TEXT("eng_v8");
+
 			bool bAllLoaded = true;
 			TArray<USoundWave*> Waves;
-			Waves.Reserve(6);
-			for (int32 i = 0; i < 6; ++i)
+			Waves.Reserve(4);
+			for (int32 i = 0; i < 4; ++i)
 			{
-				const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/Vehicles/car_engine_%d.car_engine_%d"), i, i);
+				const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/Vehicles/%s_%d.%s_%d"), *PackPrefix, i, *PackPrefix, i);
 				USoundWave* W = LoadObject<USoundWave>(nullptr, *Path);
 				if (!W) { bAllLoaded = false; break; }
 				W->bLooping = true;
@@ -1168,12 +1224,14 @@ void APWRVehicle::StartEngineAudio(bool bWithStarterCrank)
 			}
 			if (bAllLoaded)
 			{
-				for (int32 i = 0; i < 6; ++i)
+				for (int32 i = 0; i < 4; ++i)
 				{
 					UAudioComponent* Comp = NewObject<UAudioComponent>(this);
 					Comp->bAutoActivate = false;
-					Comp->bAllowSpatialization = false; // Player's own car engine: full, centered, never attenuated away
+					Comp->bAllowSpatialization = false; // Full stereo clarity for driver/passengers
 					Comp->SetSound(Waves[i]);
+					Comp->SetLowPassFilterEnabled(true);
+					Comp->SetLowPassFilterFrequency(2400.f);
 					Comp->RegisterComponent();
 					Comp->AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
 					RealEngineLayers.Add(Comp);
@@ -1181,17 +1239,17 @@ void APWRVehicle::StartEngineAudio(bool bWithStarterCrank)
 			}
 		}
 
-		if (RealEngineLayers.Num() == 6)
+		if (RealEngineLayers.Num() == 4)
 		{
-			for (int32 i = 0; i < 6; ++i)
+			for (int32 i = 0; i < 4; ++i)
 			{
 				if (RealEngineLayers[i] && !RealEngineLayers[i]->IsPlaying())
 				{
-					RealEngineLayers[i]->SetVolumeMultiplier(i == 0 ? 0.55f : 0.01f);
+					RealEngineLayers[i]->SetVolumeMultiplier(i == 0 ? 0.42f : 0.005f);
 					RealEngineLayers[i]->Play();
 				}
 			}
-			if (bWithStarterCrank)
+			if (bWithStarterCrank && !bIsElectricCart)
 			{
 				if (!StarterAudio)
 				{
@@ -1207,7 +1265,7 @@ void APWRVehicle::StartEngineAudio(bool bWithStarterCrank)
 				}
 				if (StarterAudio)
 				{
-					StarterAudio->SetVolumeMultiplier(1.0f);
+					StarterAudio->SetVolumeMultiplier(0.95f);
 					StarterAudio->Play();
 				}
 			}
@@ -3594,30 +3652,60 @@ void APWRVehicle::TickGearboxAndAudio(float Dt)
 	float MaxSlip = 0.f;
 	for (const FPWRWheel& W : Wheels) MaxSlip = FMath::Max(MaxSlip, W.SlipRatio);
 
-	// Real-world recorded 6-layer RPM crossfade engine audio for all IC vehicles!
-	if (DriverPawn && !bIsElectricCart && RealEngineLayers.Num() == 6)
+	// Real-world recorded 4-layer octave-locked RPM crossfade engine audio (I4 / V8 / Sport / EV)!
+	// Native recorded RPMs of StuntRally/VDrift packs are exact octaves: 875, 1750, 3500, 7000 RPM.
+	// Pitching each layer by (EngineRPM / NativeRPM[i]) guarantees 100% phase/pitch lock across every crossfade!
+	if (DriverPawn && RealEngineLayers.Num() == 4)
 	{
-		const float RpmNorm = FMath::Clamp((EngineRPM - 800.f) / 6200.f, 0.f, 1.f);
-		const float BandPos = RpmNorm * 5.0f; // 0..5 across car_engine_0 .. car_engine_5
+		static constexpr float NativeRpm[4] = { 875.f, 1750.f, 3500.f, 7000.f };
 		const float Load = FMath::Clamp(FMath::Abs(ThrottleIn), 0.f, 1.f);
-		const float CabinMuffle = (CamMode == 2) ? 0.78f : 1.0f;
-		// Fade in real engine smoothly as starter crank finishes
-		const float StarterFade = (StarterTimer > 0.f) ? FMath::Clamp(1.f - (StarterTimer / 1.15f), 0.05f, 1.f) : 1.f;
-		// Subtle per-vehicle-class timbre shift (V8 pickup/SUV deeper, V6 van mid, 4-cyl sedan/hatch higher)
-		const float BasePitch = (NumCylinders >= 8) ? 0.86f : ((NumCylinders >= 6) ? 0.94f : 1.04f);
-		const float MasterVol = FMath::Lerp(0.65f, 1.25f, Load * 0.72f + RpmNorm * 0.28f) * CabinMuffle * StarterFade;
+		const float SpeedFrac = FMath::Clamp(Velocity.Size2D() / FMath::Max(1.f, MaxSpeedCms), 0.f, 1.f);
 
-		for (int32 i = 0; i < 6; ++i)
+		// Effective RPM: for EV cart, scale linearly with speed/load; for IC, use true EngineRPM
+		const float EffRpm = bIsElectricCart
+			? FMath::Lerp(850.f, 6200.f, FMath::Clamp(SpeedFrac * 0.85f + Load * 0.25f, 0.f, 1.f))
+			: FMath::Clamp(EngineRPM, 750.f, 7800.f);
+
+		// Log2 position along the 4 octave bands (0.0 = 875 RPM, 1.0 = 1750, 2.0 = 3500, 3.0 = 7000)
+		const float LogBand = FMath::Clamp(FMath::Log2(FMath::Max(EffRpm, 450.f) / 875.f), 0.f, 3.f);
+
+		// Per-vehicle-class tonal center
+		float ClassPitch = 1.0f;
+		if (Kind == TEXT("muscle") || Kind == TEXT("pickup")) ClassPitch = 0.78f;       // deep rumbling V8
+		else if (Kind == TEXT("police"))                      ClassPitch = 0.84f;       // authoritative V8 cruiser
+		else if (Kind == TEXT("coupe"))                       ClassPitch = 1.12f;       // crisp high-revving sports
+		else if (Kind == TEXT("suv") || Kind == TEXT("van"))  ClassPitch = 0.90f;       // warm V6
+		else if (bIsElectricCart)                             ClassPitch = 0.96f;       // smooth EV whine
+
+		// Subtle gearshift torque-cut dip for crisp mechanical shifts
+		const float ShiftDip = (ShiftCooldown > 0.14f) ? 0.62f : 1.0f;
+		const float StarterFade = (StarterTimer > 0.f) ? FMath::Clamp(1.f - (StarterTimer / 1.15f), 0.08f, 1.f) : 1.f;
+
+		// Realistic dynamic range: quiet relaxed purr at idle, throaty roar under WOT, softer overrun off-throttle
+		const float RpmFrac = FMath::Clamp((EffRpm - 800.f) / 6000.f, 0.f, 1.f);
+		const float MasterVol = bIsElectricCart
+			? FMath::Lerp(0.08f, 0.65f, FMath::Clamp(SpeedFrac * 0.8f + Load * 0.4f, 0.f, 1.f))
+			: FMath::Lerp(0.36f, 1.12f, Load * 0.65f + RpmFrac * 0.35f) * ShiftDip * StarterFade;
+
+		// Dynamic Low-Pass Filter: muffled warm idle & insulated 1st-person cabin, wide-open intake/exhaust roar under load!
+		const float BaseLpf = bIsElectricCart
+			? FMath::Lerp(1400.f, 4800.f, SpeedFrac)
+			: FMath::Lerp(950.f, 11500.f, FMath::Clamp(Load * 0.72f + RpmFrac * 0.38f, 0.f, 1.f));
+		const float FinalLpf = (CamMode == 2) ? (BaseLpf * 0.52f) : BaseLpf;
+
+		for (int32 i = 0; i < 4; ++i)
 		{
 			UAudioComponent* Layer = RealEngineLayers[i];
 			if (!Layer) continue;
 			if (!Layer->IsPlaying()) Layer->Play();
-			const float Dist = FMath::Abs(BandPos - float(i));
-			const float Weight = FMath::Clamp(1.f - Dist, 0.f, 1.f);
-			const float Gain = (Weight > 0.001f) ? (FMath::Sqrt(Weight) * MasterVol) : 0.005f;
-			const float BandPitch = BasePitch * FMath::Pow(2.f, FMath::Clamp(BandPos - float(i), -1.f, 1.f) * 0.14f);
+			const float Dist = FMath::Abs(LogBand - float(i));
+			// Equal-power cosine crossfade between adjacent octave bands
+			const float Weight = (Dist < 1.f) ? FMath::Cos(Dist * HALF_PI) : 0.f;
+			const float Gain = (Weight > 0.002f) ? (Weight * MasterVol) : 0.001f;
+			const float ExactPitch = FMath::Clamp((EffRpm / NativeRpm[i]) * ClassPitch, 0.42f, 2.25f);
 			Layer->SetVolumeMultiplier(Gain);
-			Layer->SetPitchMultiplier(BandPitch);
+			Layer->SetPitchMultiplier(ExactPitch);
+			Layer->SetLowPassFilterFrequency(FinalLpf);
 		}
 		return;
 	}

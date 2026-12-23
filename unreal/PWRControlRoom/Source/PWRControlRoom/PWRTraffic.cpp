@@ -31,6 +31,22 @@ void APWRTraffic::Init()
 		return;
 	}
 	bInit = true;
+
+	// Inject new high-variety vehicle classes (coupe, muscle, police, compact) into live highway & plant traffic!
+	static const TCHAR* ExtraTrafficMeshes[] = {
+		TEXT("car_car_red_coupe"), TEXT("car_car_blue_coupe"), TEXT("car_car_orange_coupe"),
+		TEXT("car_car_black_muscle"), TEXT("car_car_red_muscle"), TEXT("car_car_orange_muscle"),
+		TEXT("car_car_black_police"),
+		TEXT("car_car_teal_compact"), TEXT("car_car_yellow_compact"), TEXT("car_car_red_compact"),
+	};
+	for (const TCHAR* MName : ExtraTrafficMeshes)
+	{
+		const FString Path = FString::Printf(TEXT("/Game/PWRSite/Meshes/%s.%s"), MName, MName);
+		if (UStaticMesh* M = LoadObject<UStaticMesh>(nullptr, *Path))
+		{
+			CarMeshes.AddUnique(M);
+		}
+	}
 	FRandomStream Rng(Seed);
 
 	Cache.SetNum(Paths.Num());

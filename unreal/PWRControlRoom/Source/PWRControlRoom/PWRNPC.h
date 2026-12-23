@@ -126,6 +126,7 @@ public:
 	/** Global Plant Security Alert level (0..3 stars) for HUD & security response. */
 	static int32 GetSecurityAlertLevel();
 	static void AddSecurityAlert(int32 Delta);
+	static void ClearSecurityAlert();
 	static void TickGlobalAlert(float Dt, bool bSecuritySeesPlayer);
 
 protected:
