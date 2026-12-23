@@ -22,16 +22,27 @@ def smooth_z(pts, win=5, off=0.05):
 ROAD_LIST = []   # for markings/other use
 
 
-def road(asph, mark, pts, width, kind='street', step=6.0, zoff=0.05, flat=None, sidewalk=False, swmat='concrete_new', swin=4):
+def road(asph, mark, pts, width, kind='street', step=6.0, zoff=0.05, flat=None, sidewalk=False, swmat='concrete_new', swin=4, end_z=None):
     pts = catmull(pts, 6) if len(pts) > 2 else pts
     pts = resample(pts, step)
     if flat is not None:
         P3 = [(p[0], p[1], flat + zoff) for p in pts]
+        sk, sk_w, sk_m = 0.06, 0.14, 'asphalt'
     else:
         P3 = smooth_z([(p[0], p[1]) for p in pts], swin, zoff)
-    ribbon(asph, P3, width, 'asphalt', uvs=1.0)
+        if end_z is not None and len(P3) >= 4:
+            # Smoothly blend the final 22 m into end_z so graded access roads join flat plant roads with ZERO step!
+            n_blend = min(len(P3) - 1, max(3, int(22.0 / max(1.0, step))))
+            for k in range(n_blend):
+                idx = len(P3) - 1 - k
+                t = 1.0 - (k / float(n_blend))
+                s = t * t * (3.0 - 2.0 * t)
+                px, py, pz = P3[idx]
+                P3[idx] = (px, py, pz * (1.0 - s) + end_z * s)
+        sk, sk_w, sk_m = 0.50, 0.80, 'gravel_white'
+    ribbon(asph, P3, width, 'asphalt', uvs=1.0, skirt=sk, skirt_w=sk_w, skirt_mat=sk_m)
     ROAD_LIST.append((P3, width, kind))
-    zm = 0.025
+    zm = 0.022
     if kind in ('highway', 'street', 'plant'):
         # edge lines
         for sgn in (-1, 1):

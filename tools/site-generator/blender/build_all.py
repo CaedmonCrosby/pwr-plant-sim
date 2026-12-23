@@ -212,19 +212,20 @@ def proad(pts, w=9.0, kind='plant', flat=Z, sidewalk=False):
     world.road(ASP, MRK, pts, w, kind, 6.0, 0.04, flat=flat, sidewalk=sidewalk)
 
 
-# graded access road from the mesa service road down to the plant (smooth Catmull spline matching hf.CUTS corridor)
+# graded access road from the mesa service road down to the plant (smooth Catmull spline matching hf.CUTS corridor,
+# smoothly blended into exact Z + 0.04 at (-84, -168) with ZERO cliff step!)
 _ac_ctrl = [(-162.0, -250.0), (-124.0, -238.0), (-102.0, -214.0), (-88.0, -189.0), (-84.0, -168.0)]
-world.road(ASP, MRK, [(p[0], p[1]) for p in catmull(_ac_ctrl, 6)], 8.2, 'plant', 3.0, 0.18, flat=None, sidewalk=False, swin=3)
+world.road(ASP, MRK, [(p[0], p[1]) for p in catmull(_ac_ctrl, 6)], 8.2, 'plant', 3.0, 0.075, flat=None, sidewalk=False, swin=5, end_z=Z + 0.04)
 proad([(-84.0, -168.0), (-60.0, -168.0), (-40.0, -168.0), (40.0, -168.0), (104.0, -168.0)], 9.6)
 # Pedestrian crosswalk across main access road right into SAF North entrance plaza!
-yard._crosswalk(MRK, -10.0, -168.0, w=3.6, span=8.8, rot=math.pi / 2, z=Z + 0.065)
-# Wide smooth turn-around bulbs (R=11.5 m, AI turn radius 8.2 m so cars NEVER reverse or crash!)
+yard._crosswalk(MRK, -10.0, -168.0, w=3.6, span=8.8, rot=math.pi / 2, z=Z + 0.064)
+# Wide smooth turn-around bulbs (R=11.5 m, AI turn radius 8.2 m, seated slightly below proad top -> ZERO Z-fighting!)
 BULB_W, BULB_E = (-66.0, -168.0), (102.0, -168.0)
 for (bx_, by_) in (BULB_W, BULB_E):
-    cyl(ASP, bx_, by_, Z + 0.0, 11.5, 0.05, 44, 'asphalt', top_mat='asphalt')
+    cyl(ASP, bx_, by_, Z - 0.015, 11.5, 0.050, 44, 'asphalt', top_mat='asphalt')
     for k_ in range(28):
         a_ = 2 * math.pi * k_ / 28
-        box(MRK, bx_ + 11.1 * math.cos(a_), by_ + 11.1 * math.sin(a_), Z + 0.05, 0.9, 0.14, 0.01, 'road_line_white', rot=a_ + math.pi / 2)
+        box(MRK, bx_ + 11.1 * math.cos(a_), by_ + 11.1 * math.sin(a_), Z + 0.056, 0.9, 0.14, 0.008, 'road_line_white', rot=a_ + math.pi / 2)
 _xs = list(np_.arange(BULB_W[0] + 4.0, BULB_E[0] - 3.0, 5.0))
 _east = [(x, -168.0 - 2.4) for x in _xs]
 _west = [(x, -168.0 + 2.4) for x in reversed(_xs)]
@@ -422,7 +423,8 @@ def to_objs(mbs):
 
 core = to_objs([U1, U2, CM, SEC])
 mcr_objs = to_objs([MCR])
-support = to_objs([SB, ASP, MRK])
+support = to_objs([SB, ASP])
+markings = to_objs([MRK])
 outer = to_objs(geo_world.MBS)
 water = to_objs([WT])
 terr_files = []
@@ -433,6 +435,8 @@ for o in terr:
 export_fbx(core, "pwr_core")
 export_fbx(mcr_objs, "pwr_mcr")
 export_fbx(support, "pwr_support")
+if markings:
+    export_fbx(markings, "pwr_markings")
 # the real-world layer is split into several FBX files so each stays a manageable size
 groups = {}
 for o in outer:
@@ -479,6 +483,7 @@ manifest['files'] = terr_files + [
     dict(file='pwr_core', meshes=[o.name for o in core], collision='complex', nanite=True),
     dict(file='pwr_mcr', meshes=[o.name for o in mcr_objs], collision='complex', nanite=False),
     dict(file='pwr_support', meshes=[o.name for o in support], collision='complex', nanite=True),
+    dict(file='pwr_markings', meshes=[o.name for o in markings], collision='none', nanite=False),
 ] + geo_files + [
     dict(file='pwr_water', meshes=[o.name for o in water], collision='none', nanite=False),
     dict(file='pwr_props', meshes=[o.name for o in pobjs], collision='none', nanite=False),

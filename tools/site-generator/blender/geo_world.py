@@ -57,16 +57,28 @@ def dens(pts, step):
     return [(p[0], p[1]) for p in resample([(p[0], p[1]) for p in pts], step)]
 
 
-def emit(name, P3, width, mat, chunk=10, z_off=0.0, uvs=1.0):
+def emit(name, P3, width, mat, chunk=10, z_off=0.0, uvs=1.0, skirt=0.0, skirt_w=0.55, skirt_mat=None):
+    """Emit a 3D polyline ribbon split into spatial tiles with EXACT tangent-continuous seams
+    (passes prev_pt / next_pt and cumulative UV run so chunk boundaries weld 100% seamlessly!)."""
     i = 0
     n = len(P3)
+    uv_run = 0.0
     while i < n - 1:
-        seg = P3[i:i + chunk]
+        end = min(n, i + chunk)
+        seg = P3[i:end]
         if len(seg) < 2:
             break
+        prev_pt = P3[i - 1] if i > 0 else None
+        next_pt = P3[end] if end < n else None
         m = seg[len(seg) // 2]
-        ribbon(TM(name, m[0], m[1]), seg, width, mat, z_off=z_off, uvs=uvs)
-        i += chunk - 1
+        uv_run = ribbon(
+            TM(name, m[0], m[1]), seg, width, mat, z_off=z_off, uvs=uvs,
+            prev_pt=prev_pt, next_pt=next_pt, uv_start=uv_run,
+            skirt=skirt, skirt_w=skirt_w, skirt_mat=skirt_mat,
+        )
+        if end >= n:
+            break
+        i = end - 1
 
 
 def emit_dash(name, P3, on, off, w, mat, chunk=10):
@@ -232,23 +244,51 @@ def build_roads(rng):
             zb = float(zt[-3:].mean())
             z = za + (zb - za) * np.linspace(0, 1, n)
             z = np.maximum(z, zt)
+            z = z + 0.08
         else:
-            z = np.maximum(smooth(zt, 2), zt)
-        z = z + 0.18
+            # Use the smooth graded corridor profile blended gently with terrain so roads ride silky smooth
+            # without washboard bumps or floating 18 cm above the earth!
+            z_smooth = smooth(zt, 6 if w > 9 else 4)
+            if 'zprof' in d and len(d['zprof']) == len(P):
+                z_base = 0.55 * d['zprof'] + 0.45 * z_smooth
+            else:
+                z_base = z_smooth
+            z = np.maximum(z_base, zt - 0.04) + 0.075
         P3 = [(P[i][0], P[i][1], float(z[i])) for i in range(len(P))]
-        emit('GRoad', P3, w, mat)
+        # Embedded sloped shoulder skirts seat every road solidly into terrain with ZERO floating edges!
+        if bridge:
+            emit('GRoad', P3, w, mat, skirt=0.0)
+        elif paved:
+            sk_mat = 'asphalt' if hw == 'motorway' else 'gravel_white'
+            sk_w = 1.15 if hw == 'motorway' else 0.75
+            emit('GRoad', P3, w, mat, skirt=0.55, skirt_w=sk_w, skirt_mat=sk_mat)
+        else:
+            emit('GRoad', P3, w, mat, skirt=0.30, skirt_w=0.50, skirt_mat='dirt')
         OCC.line(P, w / 2 + 2.5)
         nroad += 1
-        zm = 0.05
+        zm = 0.024
         if paved:
             if hw == 'motorway':
                 lw = (w - 4.2) / lanes
                 left = w / 2 - 1.2
-                emit('GMark', world._offset(P3, left, zm), 0.15, 'road_line_yellow') if False else None
                 emit('GMark', world._offset(P3, left, zm), 0.16, 'road_line_yellow')
                 emit('GMark', world._offset(P3, -(w / 2 - 3.0), zm), 0.16, 'road_line_white')
                 for k in range(1, lanes):
                     emit_dash('GMark', world._offset(P3, left - k * lw, zm), 3.0, 9.0, 0.14, 'road_line_white')
+                # Concrete Jersey median barrier along I-5 left (inner) shoulder (non-bridge sections)
+                if not bridge:
+                    mb_pts = world._offset(P3, w / 2 + 0.25, 0.0)
+                    for i in range(0, len(mb_pts) - 1, 2):
+                        a = mb_pts[i]
+                        b = mb_pts[min(i + 2, len(mb_pts) - 1)]
+                        Lseg = math.hypot(b[0] - a[0], b[1] - a[1])
+                        if Lseg < 0.3:
+                            continue
+                        ang = math.atan2(b[1] - a[1], b[0] - a[0])
+                        mx, my, mz = (a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5
+                        tmb = TM('GBridge', mx, my)
+                        box(tmb, mx, my, mz - 0.15, Lseg + 0.06, 0.58, 0.32, 'concrete', rot=ang)
+                        box(tmb, mx, my, mz + 0.17, Lseg + 0.06, 0.26, 0.68, 'concrete_new', rot=ang)
             elif hw in ('tertiary', 'unclassified', 'secondary', 'primary') and not oneway:
                 emit('GMark', world._offset(P3, w / 2 - 0.35, zm), 0.13, 'road_line_white')
                 emit('GMark', world._offset(P3, -(w / 2 - 0.35), zm), 0.13, 'road_line_white')

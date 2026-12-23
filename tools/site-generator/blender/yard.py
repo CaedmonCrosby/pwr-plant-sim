@@ -51,13 +51,37 @@ def _road_strip(mb, mrk, x0, y0, x1, y1, w=6.8, z=Z + 0.025,
     cm_off = 0.5 * (trim0 - trim1)
     cmx, cmy = mx + ux * cm_off, my + uy * cm_off
 
-    # Concrete curbs along left (+n) and right (-n) sides
+    # Beveled mountable rolled concrete curbs along left (+n) and right (-n) sides
+    # Sloped road-facing lip glides smoothly under tires if a corner is clipped (no harsh 90-deg box snag!)
     for sg, enabled in ((-1.0, curb_r), (1.0, curb_l)):
         if not enabled:
             continue
-        cx = cmx + nx * sg * (w * 0.5 + 0.14)
-        cy = cmy + ny * sg * (w * 0.5 + 0.14)
-        box(mb, cx, cy, z - 0.01, cL, 0.28, 0.10, 'concrete', rot=ang)
+        p0x, p0y = cmx - ux * (cL * 0.5), cmy - uy * (cL * 0.5)
+        p1x, p1y = cmx + ux * (cL * 0.5), cmy + uy * (cL * 0.5)
+        d0 = w * 0.5 - 0.02        # gutter toe flush with asphalt
+        d1 = w * 0.5 + 0.14        # sloped mountable face top
+        d2 = w * 0.5 + 0.30        # back of curb top
+        d3 = w * 0.5 + 0.34        # back toe embedded below pad
+        z_toe = z + 0.015
+        z_top = z + 0.095
+        z_bot = z - 0.030
+        prof = [(d0, z_toe), (d1, z_top), (d2, z_top), (d3, z_bot)]
+        for k in range(len(prof) - 1):
+            oa, za = prof[k]
+            ob, zb = prof[k + 1]
+            a0 = (p0x + nx * sg * oa, p0y + ny * sg * oa, za)
+            a1 = (p1x + nx * sg * oa, p1y + ny * sg * oa, za)
+            b1 = (p1x + nx * sg * ob, p1y + ny * sg * ob, zb)
+            b0 = (p0x + nx * sg * ob, p0y + ny * sg * ob, zb)
+            mb.face([a0, a1, b1, b0] if sg > 0 else [a1, a0, b0, b1], 'concrete', smooth=False)
+        # End caps (outward normal -u at p0, +u at p1)
+        for (px, py, rev) in ((p0x, p0y, sg < 0), (p1x, p1y, sg > 0)):
+            cap = [(px + nx * sg * d0, py + ny * sg * d0, z_bot),
+                   (px + nx * sg * d0, py + ny * sg * d0, z_toe),
+                   (px + nx * sg * d1, py + ny * sg * d1, z_top),
+                   (px + nx * sg * d2, py + ny * sg * d2, z_top),
+                   (px + nx * sg * d3, py + ny * sg * d3, z_bot)]
+            mb.face(list(reversed(cap)) if rev else cap, 'concrete', smooth=False)
     # White edge stripes
     if edge_white:
         for sg, enabled in ((-1.0, curb_r), (1.0, curb_l)):

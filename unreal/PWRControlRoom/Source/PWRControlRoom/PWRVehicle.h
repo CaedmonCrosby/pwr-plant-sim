@@ -46,6 +46,7 @@ struct FPWRWheel
 	float Spin = 0.f;            // visual spin (deg)
 	float Compression = 0.f;     // 0..1.5
 	float LastLen = 18.f;
+	float VisualLen = 18.f;      // smoothed visual suspension length (cm)
 	float SlipRatio = 0.f;
 	float BentDeg = 0.f;         // camber/toe wobble from corner crashes
 	float Damage = 0.f;          // 0..1 (>=1 detaches wheel)
@@ -331,8 +332,16 @@ protected:
 	FVector VictimSeatWorld = FVector::ZeroVector;
 
 	float ThrottleIn = 0.f;
+	float BrakeIn = 0.f;          // Dedicated service brake (used by AI so braking never triggers reverse)
 	float SteerIn = 0.f;
 	float HandbrakeIn = 0.f;
+	float SmoothedThrottle = 0.f;
+	float SmoothedSteer = 0.f;
+	float PhysicsAccum = 0.f;
+	float ReverseHoldTimer = 0.f;
+	bool bInReverseDrive = false;
+	float ReverseCamTimer = 0.f;
+	float RoadRumblePhase = 0.f;
 
 	UPROPERTY(Replicated) FVector Velocity = FVector::ZeroVector;
 	FVector AngularVel = FVector::ZeroVector;

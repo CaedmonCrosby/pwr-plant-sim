@@ -372,37 +372,64 @@ def strut(mb, p0, p1, w, mat, h=None):
     mb.face(b, mat)
 
 
-def ribbon(mb, pts, width, mat, z_off=0.0, uvs=1.0, widths=None, smooth=False, vrep=None):
-    """Flat ribbon along a 3D polyline (width across). UV u = along length (m), v = across (m)."""
+def ribbon(mb, pts, width, mat, z_off=0.0, uvs=1.0, widths=None, smooth=False, vrep=None,
+           prev_pt=None, next_pt=None, uv_start=0.0, skirt=0.0, skirt_w=0.55, skirt_mat=None):
+    """Flat ribbon along a 3D polyline (width across) with tangent-continuous chunk seams and
+    optional sloped shoulder embankment skirts so roads sit solidly embedded into terrain."""
     n = len(pts)
+    if n < 2:
+        return uv_start
     L = []
     R = []
+    SL = []
+    SR = []
     for i in range(n):
-        if i == 0:
-            d = sub(pts[1], pts[0])
-        elif i == n - 1:
-            d = sub(pts[-1], pts[-2])
+        p_prev = pts[i - 1] if i > 0 else prev_pt
+        p_next = pts[i + 1] if i < n - 1 else next_pt
+        if p_prev is not None and p_next is not None:
+            d0 = norm((pts[i][0] - p_prev[0], pts[i][1] - p_prev[1], 0.0))
+            d1 = norm((p_next[0] - pts[i][0], p_next[1] - pts[i][1], 0.0))
+            d = add(d0, d1)
+            if dot(d, d) < 1e-8:
+                d = d1
+            d = norm(d)
+            cosh = max(0.45, math.sqrt(max(0.0, (1.0 + dot(d0, d1)) * 0.5)))
+        elif p_next is not None:
+            d = norm((p_next[0] - pts[i][0], p_next[1] - pts[i][1], 0.0))
+            cosh = 1.0
+        elif p_prev is not None:
+            d = norm((pts[i][0] - p_prev[0], pts[i][1] - p_prev[1], 0.0))
+            cosh = 1.0
         else:
-            d = add(norm(sub(pts[i], pts[i - 1])), norm(sub(pts[i + 1], pts[i])))
-        d = norm((d[0], d[1], 0))
+            d = (1.0, 0.0, 0.0)
+            cosh = 1.0
         nx, ny = -d[1], d[0]
-        w = (widths[i] if widths else width) / 2
-        # miter correction
-        if 0 < i < n - 1:
-            d0 = norm((pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], 0))
-            d1 = norm((pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1], 0))
-            cosh = max(0.35, math.sqrt(max(0.0, (1 + dot(d0, d1)) / 2)))
-            w = w / cosh
+        hw = (widths[i] if widths else width) * 0.5 / cosh
         p = pts[i]
-        L.append((p[0] + nx * w, p[1] + ny * w, p[2] + z_off))
-        R.append((p[0] - nx * w, p[1] - ny * w, p[2] + z_off))
-    run = 0.0
+        pz = p[2] + z_off
+        L.append((p[0] + nx * hw, p[1] + ny * hw, pz))
+        R.append((p[0] - nx * hw, p[1] - ny * hw, pz))
+        if skirt > 0.0:
+            sw = (widths[i] if widths else width) * 0.5 + skirt_w
+            sw = sw / cosh
+            SL.append((p[0] + nx * sw, p[1] + ny * sw, pz - skirt))
+            SR.append((p[0] - nx * sw, p[1] - ny * sw, pz - skirt))
+    run = uv_start
     wv = (widths[0] if widths else width)
+    smat = skirt_mat or mat
     for i in range(n - 1):
         seglen = math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
         mb.face([R[i], R[i + 1], L[i + 1], L[i]], mat, smooth=smooth,
                 uvs=[(run * uvs, 0), ((run + seglen) * uvs, 0), ((run + seglen) * uvs, wv * uvs), (run * uvs, wv * uvs)])
+        if skirt > 0.0:
+            # Left sloped shoulder embankment (outward & downward into terrain)
+            mb.face([L[i], L[i + 1], SL[i + 1], SL[i]], smat, smooth=smooth,
+                    uvs=[(run * uvs, 0), ((run + seglen) * uvs, 0), ((run + seglen) * uvs, skirt_w * uvs), (run * uvs, skirt_w * uvs)])
+            # Right sloped shoulder embankment
+            mb.face([SR[i], SR[i + 1], R[i + 1], R[i]], smat, smooth=smooth,
+                    uvs=[(run * uvs, 0), ((run + seglen) * uvs, 0), ((run + seglen) * uvs, skirt_w * uvs), (run * uvs, skirt_w * uvs)])
         run += seglen
+    return run
 
 
 _glyph_cache = {}

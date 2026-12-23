@@ -709,7 +709,7 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildLeftRail()
 						+ SVerticalBox::Slot().AutoHeight()
 						[
 							SNew(STextBlock)
-							.Text(FText::FromString(TEXT("v0.0.2  •  UE 5.8 NANITE + TSR  •  SAN ONOFRE")))
+							.Text(FText::FromString(TEXT("v0.0.3  •  UE 5.8 NANITE + TSR  •  SAN ONOFRE")))
 							.Font(PWRUI::Font(8, false))
 							.ColorAndOpacity(FLinearColor(0.38f, 0.46f, 0.56f, 0.85f))
 						]

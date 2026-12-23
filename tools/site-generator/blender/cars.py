@@ -1345,8 +1345,87 @@ def cart_body(color='car_white', include_wheel=False):
     return mb
 
 
+def _car_section(K, s, fbelt, fhw, fbot, fcab):
+    """Shared sculpted half cross-section used identically by BOTH car_body() and car_door_left()
+    so closed hinged doors sit 100% flush with zero gaps or step seams."""
+    L, R = K['L'], K['R']
+    cab0, cab1 = K['cab'][0][0], K['cab'][-1][0]
+    bed = K.get('bed')
+    axles = (K['rear_ax'], K['front_ax'])
+    Ra = R + 0.085
+    wz = R
+
+    belt, hw, bot = fbelt(s), fhw(s), fbot(s)
+    # Smooth automotive plan-view taper at nose & tail so cars never look boxy/rectangular
+    end_d = min(s, L - s)
+    end_round = _sm(end_d / 0.58)
+    hw_eff = hw * (0.64 + 0.36 * end_round)
+
+    zs = bot + 0.03
+    flare = 0.0
+    for ax in axles:
+        d = abs(s - ax)
+        if d < Ra:
+            zs = max(zs, wz + math.sqrt(Ra * Ra - d * d))
+            flare = max(flare, 0.038 * math.sqrt(max(0.0, 1.0 - (d / Ra) ** 2)))
+        elif d < Ra + 0.16:
+            flare = max(flare, 0.018 * (1.0 - (d - Ra) / 0.16))
+
+    k = max(0.0, fcab(s) - belt) if cab0 <= s <= cab1 else 0.0
+    c = _sm(k / 0.10)
+    hgb = hw_eff * 0.89
+    # Sleeker greenhouse tumblehome + gentle front/rear roof taper
+    cab_mid = 0.5 * (cab0 + cab1)
+    cab_half = max(0.4, 0.5 * (cab1 - cab0))
+    cab_taper = 1.0 - 0.08 * min(1.0, ((s - cab_mid) / cab_half) ** 2)
+    tumble = 0.24 * min(1.0, k / 0.35) * (hw_eff / 0.93)
+    hgt = (hgb - tumble) * cab_taper
+
+    # Sculpted hood power-dome bulge & gentle nose drop
+    hood_bulge = 0.034 * _sm((s - cab1) / 0.35) * _sm((L - 0.22 - s) / 0.35) if s > cab1 else 0.0
+    nose_drop = -0.045 * (1.0 - _sm((L - s) / 0.45)) if s > L * 0.7 else 0.0
+    belt_s = belt + nose_drop
+
+    nc = [
+        (hw_eff * 0.86, belt_s + 0.010),
+        (hw_eff * 0.64, belt_s + 0.032 + hood_bulge * 0.4),
+        (hw_eff * 0.32, belt_s + 0.048 + hood_bulge),
+        (0.0, belt_s + 0.056 + hood_bulge),
+    ]
+    cc = [
+        (hgb, belt_s + 0.014),
+        (hgt, belt_s + 0.92 * k + 0.014),
+        (hgt * 0.50, belt_s + k + 0.032),
+        (0.0, belt_s + k + 0.046),
+    ]
+    top = [(nc[i][0] + (cc[i][0] - nc[i][0]) * c, nc[i][1] + (cc[i][1] - nc[i][1]) * c) for i in range(4)]
+
+    # Sculpted 11-point half cross-section with athletic fender flare & shoulder crease
+    pts = [
+        (0.0, bot),
+        (hw_eff * 0.82, zs),
+        (hw_eff * 0.95 + flare * 0.6, zs + 0.06),
+        (hw_eff * 0.995 + flare, zs + (belt_s - zs) * 0.34),
+        (hw_eff * 1.018 + flare * 0.7, zs + (belt_s - zs) * 0.66),
+        (hw_eff * 0.970, belt_s - 0.06),
+        (hw_eff * 0.925, belt_s),
+    ] + top
+    if bed and bed[0] <= s <= bed[1]:
+        wall = 0.13
+        fl = bed[2]
+        pts = pts[:7] + [
+            (hw_eff * 0.92, belt + 0.008),
+            (hw_eff - wall, belt + 0.008),
+            (hw_eff - wall, fl),
+            (0.0, fl),
+        ]
+    return dict(s=s, pts=pts, k=k, belt=belt_s, hw=hw_eff, bot=bot, zs=zs,
+                inbed=bool(bed and bed[0] <= s <= bed[1]))
+
+
 def car_door_left(color, kind):
-    """Build separate hinged left (driver) door mesh pivoted at its front hinge (0,0,0) in Blender."""
+    """Build separate hinged left (driver) door mesh pivoted at its front hinge (0,0,0) in Blender.
+    Uses the EXACT same _car_section() profile as car_body() for a 100% flush seam."""
     K = KINDS[kind]
     if K.get('is_cart'):
         mb = MB('cardoor_%s_%s' % (color, kind))
@@ -1358,27 +1437,15 @@ def car_door_left(color, kind):
     s0, s1 = K['doors'][1], K['doors'][0]  # rear -> front of driver door
     mb = MB('cardoor_%s_%s' % (color, kind))
 
-    ns = 14
+    ns = 18
     S = [s0 + (s1 - s0) * i / (ns - 1) for i in range(ns)]
     secs = []
     for s in S:
-        belt, hw, bot = fbelt(s), fhw(s), fbot(s)
-        k = max(0.0, fcab(s) - belt)
-        zs = bot + 0.06
-        hgb = hw * 0.90
-        tumble = 0.17 * min(1.0, k / 0.35) * (hw / 0.93)
-        hgt = hgb - tumble
+        sec = _car_section(K, s, fbelt, fhw, fbot, fcab)
         dx = (s - L / 2.0) - hx
-        pts = [
-            (hw * 0.94 - hy, zs),
-            (hw * 1.00 - hy, zs + (belt - zs) * 0.28),
-            (hw * 1.015 - hy, zs + (belt - zs) * 0.62),
-            (hw * 0.98 - hy, belt - 0.05),
-            (hw * 0.94 - hy, belt),
-            (hgb - hy, belt + 0.025),
-            (hgt - hy, belt + 0.94 * k),
-        ]
-        secs.append((dx, pts, k, belt, hw))
+        # Exact slice pts[2..8] matching car_body cutout (2 <= i <= 7)!
+        pts = [(y - hy, z) for (y, z) in sec['pts'][2:9]]
+        secs.append((dx, pts, sec['k'], sec['belt'], sec['hw']))
 
     NP = len(secs[0][1])
     for si in range(ns - 1):
@@ -1386,33 +1453,52 @@ def car_door_left(color, kind):
         dx1, p1, k1, _, _ = secs[si + 1]
         sm = 0.5 * (S[si] + S[si + 1])
         kk = 0.5 * (k0 + k1)
-        for i in range(NP - 1):
-            q = [(dx0, p0[i][0], p0[i][1]), (dx1, p1[i][0], p1[i][1]),
-                 (dx1, p1[i + 1][0], p1[i + 1][1]), (dx0, p0[i + 1][0], p0[i + 1][1])]
+        for j in range(NP - 1):
+            body_i = j + 2  # matches i = 2..7 in car_body()
+            q = [(dx0, p0[j][0], p0[j][1]), (dx1, p1[j][0], p1[j][1]),
+                 (dx1, p1[j + 1][0], p1[j + 1][1]), (dx0, p0[j + 1][0], p0[j + 1][1])]
             mat = color
-            if i == 4:
-                mat = 'car_rubber'  # beltline rubber seal
-            elif i == 5:
+            if K.get('is_police') and (K['doors'][2] <= sm <= K['doors'][0] and 2 <= body_i <= 6):
+                mat = 'car_white'
+            if body_i == 6 and kk > 0.03:
+                mat = 'paint_black'  # flush beltline rubber seal
+            elif body_i == 7:
                 in_win = any(a <= sm <= b for a, b in K['wins'])
-                mat = 'car_glass' if (kk > 0.14 and in_win) else 'car_rubber'
+                mat = 'car_glass' if (kk > 0.14 and in_win) else mat
             mb.face(_facing(q, (0.0, 1.0, 0.15)), mat, smooth=True)
             # Inner window frame & upper metal surround (lower door card is sculpted by _add_door_card!)
-            if i >= 4 and mat != 'car_glass':
-                qi = [(dx0, p0[i][0] - 0.045, p0[i][1]), (dx0, p0[i + 1][0] - 0.045, p0[i + 1][1]),
-                      (dx1, p1[i + 1][0] - 0.045, p1[i + 1][1]), (dx1, p1[i][0] - 0.045, p1[i][1])]
+            if body_i >= 6 and mat != 'car_glass':
+                qi = [(dx0, p0[j][0] - 0.045, p0[j][1]), (dx0, p0[j + 1][0] - 0.045, p0[j + 1][1]),
+                      (dx1, p1[j + 1][0] - 0.045, p1[j + 1][1]), (dx1, p1[j][0] - 0.045, p1[j][1])]
                 mb.face(_facing(qi, (0.0, -1.0, 0.0)), 'car_rubber', smooth=True)
+
+    # Crisp 4.5cm solid door-edge shut-faces (front, rear, bottom) so door looks solid & never paper-thin!
+    for (idx_e, want_x) in ((0, -1.0), (ns - 1, 1.0)):
+        dxe, pe, _, _, _ = secs[idx_e]
+        for j in range(NP - 1):
+            qe = [(dxe, pe[j][0], pe[j][1]), (dxe, pe[j][0] - 0.048, pe[j][1]),
+                  (dxe, pe[j + 1][0] - 0.048, pe[j + 1][1]), (dxe, pe[j + 1][0], pe[j + 1][1])]
+            mb.face(_facing(qe, (want_x, 0.0, 0.0)), 'paint_black', smooth=False)
+    for si in range(ns - 1):
+        dx0, p0, _, _, _ = secs[si]
+        dx1, p1, _, _, _ = secs[si + 1]
+        qb = [(dx0, p0[0][0], p0[0][1]), (dx0, p0[0][0] - 0.048, p0[0][1]),
+              (dx1, p1[0][0] - 0.048, p1[0][1]), (dx1, p1[0][0], p1[0][1])]
+        mb.face(_facing(qb, (0.0, 0.0, -1.0)), 'paint_black', smooth=False)
 
     # Full sculpted luxury driver interior door card (relative to door hinge!)
     _add_door_card(mb, s0, s1, L, fbelt, fhw, fbot, fcab, side_sign=+1, hx=hx, hy=hy, is_front=True)
 
-    # Exterior handle + Aerodynamic Driver Side Mirror with real reflective silvered mirror glass!
+    # Exterior handle + Aerodynamic Driver Side Mirror seated flush on exact door skin!
     sh = s0 + (s1 - s0) * 0.24
-    _rbox(mb, (sh - L / 2.0) - hx, fhw(sh) * 1.01 - hy + 0.015, fbelt(sh) - 0.115, 0.16, 0.032, 0.030, 'car_chrome', bevel=0.008)
+    sec_h = _car_section(K, sh, fbelt, fhw, fbot, fcab)
+    _rbox(mb, (sh - L / 2.0) - hx, sec_h['hw'] * 0.99 - hy + 0.012, sec_h['belt'] - 0.115, 0.16, 0.032, 0.030, 'car_chrome', bevel=0.008)
     sm_x = K['mir']
+    sec_m = _car_section(K, sm_x, fbelt, fhw, fbot, fcab)
     mx = (sm_x - L / 2.0) - hx
-    my = (fhw(sm_x) * 0.96 + 0.14) - hy
-    mz = fbelt(sm_x) + 0.105
-    strut(mb, (mx + 0.025, fhw(sm_x) * 0.91 - hy, mz - 0.055), (mx + 0.005, my - 0.045, mz - 0.005), 0.024, 'car_carbon')
+    my = (sec_m['hw'] * 0.95 + 0.135) - hy
+    mz = sec_m['belt'] + 0.100
+    strut(mb, (mx + 0.025, sec_m['hw'] * 0.90 - hy, mz - 0.055), (mx + 0.005, my - 0.045, mz - 0.005), 0.024, 'car_carbon')
     _rbox(mb, mx + 0.008, my, mz - 0.005, 0.115, 0.195, 0.108, color, bevel=0.026)
     _rbox(mb, mx - 0.045, my, mz - 0.005, 0.018, 0.180, 0.094, 'car_carbon', bevel=0.008)
     box(mb, mx - 0.055, my + 0.004, mz - 0.045, 0.005, 0.166, 0.080, 'car_mirror_glass')
@@ -1429,85 +1515,21 @@ def car_body(color, kind, detail=True, open_driver_door=True):
     fbelt, fhw, fbot = pchip(K['belt']), pchip(K['hw']), pchip(K['bot'])
     fcab = pchip(K['cab'])
     cab0, cab1 = K['cab'][0][0], K['cab'][-1][0]
-    bed = K.get('bed')
-    axles = (K['rear_ax'], K['front_ax'])
-    Ra = R + 0.085
-    wz = R
     d_front, d_mid = K['doors'][0], K['doors'][1]
 
-    # Dense station spacing for crisp curves and realistic 3D crash crumpling
-    ns = int(L / 0.055) + 1
-    S = [L * i / (ns - 1) for i in range(ns)]
+    # Dense station spacing + EXACT d_mid and d_front stations so driver door cutout aligns to the millimeter!
+    ns_base = int(L / 0.055) + 1
+    raw_S = [L * i / (ns_base - 1) for i in range(ns_base)]
+    if open_driver_door:
+        raw_S.extend([d_mid, d_front])
+    raw_S.sort()
+    S = []
+    for sv in raw_S:
+        if not S or abs(sv - S[-1]) > 1e-4:
+            S.append(sv)
+    ns = len(S)
 
-    def section(s):
-        belt, hw, bot = fbelt(s), fhw(s), fbot(s)
-        # Smooth automotive plan-view taper at nose & tail so cars never look boxy/rectangular
-        end_d = min(s, L - s)
-        end_round = _sm(end_d / 0.58)
-        hw_eff = hw * (0.64 + 0.36 * end_round)
-
-        zs = bot + 0.03
-        flare = 0.0
-        for ax in axles:
-            d = abs(s - ax)
-            if d < Ra:
-                zs = max(zs, wz + math.sqrt(Ra * Ra - d * d))
-                flare = max(flare, 0.038 * math.sqrt(max(0.0, 1.0 - (d / Ra) ** 2)))
-            elif d < Ra + 0.16:
-                flare = max(flare, 0.018 * (1.0 - (d - Ra) / 0.16))
-
-        k = max(0.0, fcab(s) - belt) if cab0 <= s <= cab1 else 0.0
-        c = _sm(k / 0.10)
-        hgb = hw_eff * 0.89
-        # Sleeker greenhouse tumblehome + gentle front/rear roof taper
-        cab_mid = 0.5 * (cab0 + cab1)
-        cab_half = max(0.4, 0.5 * (cab1 - cab0))
-        cab_taper = 1.0 - 0.08 * min(1.0, ((s - cab_mid) / cab_half) ** 2)
-        tumble = 0.24 * min(1.0, k / 0.35) * (hw_eff / 0.93)
-        hgt = (hgb - tumble) * cab_taper
-
-        # Sculpted hood power-dome bulge & gentle nose drop
-        hood_bulge = 0.034 * _sm((s - cab1) / 0.35) * _sm((L - 0.22 - s) / 0.35) if s > cab1 else 0.0
-        nose_drop = -0.045 * (1.0 - _sm((L - s) / 0.45)) if s > L * 0.7 else 0.0
-        belt_s = belt + nose_drop
-
-        nc = [
-            (hw_eff * 0.86, belt_s + 0.010),
-            (hw_eff * 0.64, belt_s + 0.032 + hood_bulge * 0.4),
-            (hw_eff * 0.32, belt_s + 0.048 + hood_bulge),
-            (0.0, belt_s + 0.056 + hood_bulge),
-        ]
-        cc = [
-            (hgb, belt_s + 0.014),
-            (hgt, belt_s + 0.92 * k + 0.014),
-            (hgt * 0.50, belt_s + k + 0.032),
-            (0.0, belt_s + k + 0.046),
-        ]
-        top = [(nc[i][0] + (cc[i][0] - nc[i][0]) * c, nc[i][1] + (cc[i][1] - nc[i][1]) * c) for i in range(4)]
-
-        # Sculpted 12-point half cross-section with athletic fender flare & shoulder crease
-        pts = [
-            (0.0, bot),
-            (hw_eff * 0.82, zs),
-            (hw_eff * 0.95 + flare * 0.6, zs + 0.06),
-            (hw_eff * 0.995 + flare, zs + (belt_s - zs) * 0.34),
-            (hw_eff * 1.018 + flare * 0.7, zs + (belt_s - zs) * 0.66),
-            (hw_eff * 0.970, belt_s - 0.06),
-            (hw_eff * 0.925, belt_s),
-        ] + top
-        if bed and bed[0] <= s <= bed[1]:
-            wall = 0.13
-            fl = bed[2]
-            pts = pts[:7] + [
-                (hw_eff * 0.92, belt + 0.008),
-                (hw_eff - wall, belt + 0.008),
-                (hw_eff - wall, fl),
-                (0.0, fl),
-            ]
-        return dict(s=s, pts=pts, k=k, belt=belt, hw=hw_eff, bot=bot, zs=zs,
-                    inbed=bool(bed and bed[0] <= s <= bed[1]))
-
-    secs = [section(s) for s in S]
+    secs = [_car_section(K, s, fbelt, fhw, fbot, fcab) for s in S]
     NP = len(secs[0]['pts'])
     for si in range(ns - 1):
         A, B = secs[si], secs[si + 1]
@@ -1516,7 +1538,7 @@ def car_body(color, kind, detail=True, open_driver_door=True):
         inbed = A['inbed'] and B['inbed']
         for side in (1, -1):
             for i in range(NP - 1):
-                # Cut out driver-side (+1 in Blender -> -Y left in UE) door skin so hinged door swings open cleanly!
+                # Cut out driver-side (+1 in Blender -> -Y left in UE) door skin at EXACT [d_mid, d_front]!
                 if open_driver_door and side == 1 and d_mid <= sm <= d_front and (2 <= i <= 7):
                     continue
 
@@ -1550,6 +1572,26 @@ def car_body(color, kind, detail=True, open_driver_door=True):
                     f = _orient(q, ref)
                 mb.face(f, mat, smooth=True)
 
+    # Dark recessed driver door-jamb aperture trim (eliminates hollow see-through seam around door!)
+    if open_driver_door:
+        for (s_jamb, want_x) in ((d_mid, 1.0), (d_front, -1.0)):
+            sj = _car_section(K, s_jamb, fbelt, fhw, fbot, fcab)
+            jx = s_jamb - L / 2.0
+            for i in range(2, 8):
+                y0, z0 = sj['pts'][i]
+                y1, z1 = sj['pts'][i + 1]
+                qj = [(jx, y0, z0), (jx, y0 - 0.06, z0), (jx, y1 - 0.06, z1), (jx, y1, z1)]
+                mb.face(_facing(qj, (want_x, 0.0, 0.0)), 'paint_black', smooth=False)
+        for si in range(ns - 1):
+            A, B = secs[si], secs[si + 1]
+            sm = 0.5 * (A['s'] + B['s'])
+            if d_mid <= sm <= d_front:
+                xa, xb = A['s'] - L / 2.0, B['s'] - L / 2.0
+                ya, za = A['pts'][2]
+                yb, zb = B['pts'][2]
+                qs = [(xa, ya, za), (xb, yb, zb), (xb, yb - 0.06, zb), (xa, ya - 0.06, za)]
+                mb.face(_facing(qs, (0.0, 0.0, 1.0)), 'paint_black', smooth=False)
+
     # Smooth curved nose & tail caps (6 curved lateral segments for sleek, non-clunky modern fascias!)
     for (sec, front) in ((secs[0], False), (secs[-1], True)):
         sign_x = 1.0 if front else -1.0
@@ -1582,41 +1624,43 @@ def car_body(color, kind, detail=True, open_driver_door=True):
     _add_wheel_wells(mb, K)
     _add_interior(mb, K, kind=kind, include_wheel=(not open_driver_door))
 
-    # ---- Sleek Sculpted Front Fascia (beveled housings, LED DRLs, contoured splitter, class-specific details!)
-    zf = fbelt(L - 0.12)
-    hwf = fhw(L - 0.14)
+    # ---- Sleek Sculpted Front Fascia (matched to ACTUAL tapered nose width so lights/grille/splitter fit flush!)
+    sec_f = _car_section(K, L - 0.14, fbelt, fhw, fbot, fcab)
+    zf = sec_f['belt']
+    hwf = sec_f['hw']
     xf = L / 2.0
-    # Sculpted beveled lower bumper air intake + aero splitter lip
-    _rbox(mb, xf + 0.055, 0.0, fbot(L - 0.1) + 0.075, 0.13, hwf * 1.46, 0.11, 'car_piano_black', bevel=0.018)
-    _rbox(mb, xf + 0.085, 0.0, fbot(L - 0.1) + 0.018, 0.11, hwf * 1.54, 0.028, 'car_carbon' if kind == 'coupe' else 'paint_black', bevel=0.008)
+    # Sculpted beveled lower bumper air intake + aero splitter lip (tucked cleanly inside tapered nose width)
+    _rbox(mb, xf + 0.045, 0.0, fbot(L - 0.1) + 0.075, 0.12, hwf * 1.62, 0.105, 'car_piano_black', bevel=0.018)
+    _rbox(mb, xf + 0.070, 0.0, fbot(L - 0.1) + 0.020, 0.10, hwf * 1.72, 0.026, 'car_carbon' if kind == 'coupe' else 'paint_black', bevel=0.008)
     # Recessed sculpted radiator grille + chrome surround + horizontal slats + emblem
-    gr_w = hwf * (1.02 if kind in ('pickup', 'suv') else 0.90)
-    gr_h = 0.25 if kind in ('pickup', 'suv') else 0.165
-    gr_z = zf - 0.13 - gr_h * 0.5
-    _rbox(mb, xf + 0.075, 0.0, gr_z, 0.08, gr_w, gr_h, 'car_piano_black', bevel=0.016)
-    _rbox(mb, xf + 0.092, 0.0, gr_z + gr_h * 0.48, 0.045, gr_w + 0.03, 0.018, 'car_chrome', bevel=0.005)
-    _rbox(mb, xf + 0.092, 0.0, gr_z - gr_h * 0.48, 0.045, gr_w + 0.03, 0.018, 'car_chrome', bevel=0.005)
+    gr_w = hwf * (1.10 if kind in ('pickup', 'suv') else 0.96)
+    gr_h = 0.24 if kind in ('pickup', 'suv') else 0.160
+    gr_z = zf - 0.125 - gr_h * 0.5
+    _rbox(mb, xf + 0.068, 0.0, gr_z, 0.08, gr_w, gr_h, 'car_piano_black', bevel=0.016)
+    _rbox(mb, xf + 0.084, 0.0, gr_z + gr_h * 0.48, 0.042, gr_w + 0.025, 0.017, 'car_chrome', bevel=0.005)
+    _rbox(mb, xf + 0.084, 0.0, gr_z - gr_h * 0.48, 0.042, gr_w + 0.025, 0.017, 'car_chrome', bevel=0.005)
     for slat in (-0.22, 0.0, 0.22):
-        _rbox(mb, xf + 0.096, 0.0, gr_z + gr_h * slat, 0.035, gr_w * 0.92, 0.013, 'car_alu', bevel=0.003)
-    _rbox(mb, xf + 0.110, 0.0, gr_z, 0.024, 0.095, 0.062, 'car_chrome', bevel=0.008)  # sleek emblem
+        _rbox(mb, xf + 0.088, 0.0, gr_z + gr_h * slat, 0.032, gr_w * 0.92, 0.012, 'car_alu', bevel=0.003)
+    _rbox(mb, xf + 0.102, 0.0, gr_z, 0.022, 0.090, 0.058, 'car_chrome', bevel=0.008)  # sleek emblem
 
     # Sculpted Headlights (quad classic chrome rounds on muscle, sleek beveled LED projector clusters on modern cars!)
     for sd in (-1, 1):
-        hy = sd * hwf * 0.62
+        hy = sd * hwf * 0.66
+        hl_w = min(0.32, hwf * 0.44)
         if K.get('quad_round_lights'):
-            _rbox(mb, xf - 0.03, hy, zf - 0.13, 0.14, 0.36, 0.13, 'car_piano_black', bevel=0.016)
-            for dy_r in (-0.08, 0.08):
-                _bezel_ring_x(mb, xf + 0.03, hy + dy_r, zf - 0.13, 0.052, 0.066, 0.028, 18, 'car_chrome')
-                _cyl_x(mb, xf + 0.02, hy + dy_r, zf - 0.13, 0.052, 0.022, 16, 'car_headlight', cap_pos=True)
+            _rbox(mb, xf - 0.035, hy, zf - 0.125, 0.13, hl_w, 0.125, 'car_piano_black', bevel=0.016)
+            for dy_r in (-0.072, 0.072):
+                _bezel_ring_x(mb, xf + 0.022, hy + dy_r, zf - 0.125, 0.048, 0.062, 0.026, 18, 'car_chrome')
+                _cyl_x(mb, xf + 0.014, hy + dy_r, zf - 0.125, 0.048, 0.020, 16, 'car_headlight', cap_pos=True)
         else:
-            _rbox(mb, xf - 0.04, hy, zf - 0.125, 0.15, 0.36, 0.095, 'car_piano_black', bevel=0.018)
-            _rbox(mb, xf + 0.005, hy - sd * 0.02, zf - 0.112, 0.08, 0.28, 0.062, 'car_headlight', bevel=0.014)
+            _rbox(mb, xf - 0.045, hy, zf - 0.120, 0.14, hl_w, 0.090, 'car_piano_black', bevel=0.018)
+            _rbox(mb, xf - 0.002, hy - sd * 0.015, zf - 0.108, 0.075, hl_w * 0.78, 0.058, 'car_headlight', bevel=0.014)
             # Crisp LED Daytime Running Light brow strip
-            _rbox(mb, xf + 0.025, hy - sd * 0.01, zf - 0.075, 0.045, 0.30, 0.016, 'car_headlight', bevel=0.004)
-            _rbox(mb, xf - 0.06, hy + sd * 0.135, zf - 0.118, 0.10, 0.072, 0.058, 'car_amber', bevel=0.010)
+            _rbox(mb, xf + 0.016, hy - sd * 0.010, zf - 0.074, 0.042, hl_w * 0.84, 0.015, 'car_headlight', bevel=0.004)
+            _rbox(mb, xf - 0.065, hy + sd * (hl_w * 0.36), zf - 0.114, 0.095, 0.062, 0.054, 'car_amber', bevel=0.010)
         # Beveled lower fog light pod
-        _rbox(mb, xf - 0.01, hy + sd * 0.02, fbot(L - 0.1) + 0.115, 0.075, 0.145, 0.065, 'car_piano_black', bevel=0.014)
-        _rbox(mb, xf + 0.018, hy + sd * 0.02, fbot(L - 0.1) + 0.115, 0.036, 0.088, 0.038, 'car_headlight', bevel=0.008)
+        _rbox(mb, xf - 0.015, hy + sd * 0.01, fbot(L - 0.1) + 0.115, 0.070, 0.130, 0.060, 'car_piano_black', bevel=0.014)
+        _rbox(mb, xf + 0.012, hy + sd * 0.01, fbot(L - 0.1) + 0.115, 0.032, 0.080, 0.036, 'car_headlight', bevel=0.008)
 
     # Muscle car raised hood power scoop!
     if K.get('hood_scoop'):
@@ -1656,52 +1700,54 @@ def car_body(color, kind, detail=True, open_driver_door=True):
     _rbox(mb, xf + 0.105, 0.0, fbot(L - 0.1) + 0.145, 0.026, 0.35, 0.135, 'paint_white', bevel=0.005)
     text(mb, tag, xf + 0.120, 0.0, fbot(L - 0.1) + 0.185, 0.052, 0.0, 'paint_black')
 
-    # ---- Sleek Sculpted Rear Fascia: beveled LED taillights, light-bar, contoured diffuser, dual/quad exhaust, wing
-    zr = fbelt(0.14)
-    hwr = fhw(0.14)
+    # ---- Sleek Sculpted Rear Fascia (matched to ACTUAL tapered tail width so taillights/diffuser sit flush!)
+    sec_r = _car_section(K, 0.14, fbelt, fhw, fbot, fcab)
+    zr = sec_r['belt']
+    hwr = sec_r['hw']
     xr = -L / 2.0
     # Sculpted rear aerodynamic diffuser with vertical fins
-    _rbox(mb, xr - 0.035, 0.0, fbot(0.15) + 0.075, 0.14, hwr * 1.54, 0.14, 'car_carbon' if kind == 'coupe' else 'car_piano_black', bevel=0.018)
-    for fy_d in (-0.34, -0.12, 0.12, 0.34):
-        _rbox(mb, xr - 0.09, fy_d, fbot(0.15) + 0.055, 0.06, 0.018, 0.095, 'car_piano_black', bevel=0.004)
+    _rbox(mb, xr - 0.030, 0.0, fbot(0.15) + 0.075, 0.13, hwr * 1.66, 0.135, 'car_carbon' if kind == 'coupe' else 'car_piano_black', bevel=0.018)
+    for fy_d in (-0.30, -0.10, 0.10, 0.30):
+        _rbox(mb, xr - 0.082, fy_d, fbot(0.15) + 0.055, 0.055, 0.016, 0.090, 'car_piano_black', bevel=0.004)
     # Beveled wrap-around LED taillights
     for sd in (-1, 1):
-        ty = sd * hwr * 0.62
-        _rbox(mb, xr + 0.04, ty, zr - 0.125, 0.14, 0.38, 0.105, 'car_piano_black', bevel=0.016)
-        _rbox(mb, xr - 0.005, ty, zr - 0.112, 0.085, 0.34, 0.068, 'car_taillight', bevel=0.012)
-        _rbox(mb, xr - 0.012, ty - sd * 0.10, zr - 0.152, 0.055, 0.105, 0.028, 'paint_white', bevel=0.006)
-        _rbox(mb, xr + 0.045, ty + sd * 0.15, zr - 0.12, 0.10, 0.065, 0.058, 'car_amber', bevel=0.008)
-        _rbox(mb, xr - 0.01, ty + sd * 0.03, fbot(0.15) + 0.175, 0.045, 0.16, 0.024, 'car_taillight', bevel=0.005)
+        ty = sd * hwr * 0.64
+        tl_w = min(0.34, hwr * 0.48)
+        _rbox(mb, xr + 0.035, ty, zr - 0.125, 0.13, tl_w, 0.100, 'car_piano_black', bevel=0.016)
+        _rbox(mb, xr - 0.008, ty, zr - 0.112, 0.080, tl_w * 0.88, 0.064, 'car_taillight', bevel=0.012)
+        _rbox(mb, xr - 0.014, ty - sd * 0.085, zr - 0.150, 0.050, tl_w * 0.28, 0.026, 'paint_white', bevel=0.006)
+        _rbox(mb, xr + 0.042, ty + sd * (tl_w * 0.36), zr - 0.12, 0.095, 0.058, 0.054, 'car_amber', bevel=0.008)
+        _rbox(mb, xr - 0.012, ty + sd * 0.02, fbot(0.15) + 0.175, 0.042, tl_w * 0.42, 0.022, 'car_taillight', bevel=0.005)
     # Full-width modern LED taillight signature bar on sleek sports coupe & sedan
     if K.get('full_taillight_bar') or kind == 'sedan':
-        _rbox(mb, xr - 0.065, 0.0, zr - 0.105, 0.036, hwr * 1.18, 0.024, 'car_taillight', bevel=0.006)
+        _rbox(mb, xr - 0.060, 0.0, zr - 0.105, 0.034, hwr * 1.24, 0.022, 'car_taillight', bevel=0.006)
     # Center trunk trim bar & license plate
     pz = 0.48 if kind != 'pickup' else 0.62
-    _rbox(mb, xr - 0.085, 0.0, pz, 0.026, 0.35, 0.135, 'paint_white', bevel=0.005)
-    text(mb, tag, xr - 0.100, 0.0, pz + 0.04, 0.052, 180.0, 'paint_black')
-    _rbox(mb, xr - 0.075, 0.0, zr - 0.055, 0.042, hwr * 0.72, 0.022, 'car_chrome', bevel=0.005)
+    _rbox(mb, xr - 0.080, 0.0, pz, 0.024, 0.35, 0.135, 'paint_white', bevel=0.005)
+    text(mb, tag, xr - 0.094, 0.0, pz + 0.04, 0.052, 180.0, 'paint_black')
+    _rbox(mb, xr - 0.070, 0.0, zr - 0.055, 0.040, hwr * 0.78, 0.020, 'car_chrome', bevel=0.005)
 
     # Exhaust tips (quad on coupe, dual chrome on sedan/hatch/suv/pickup/muscle/police, single on van/compact)
     ze = fbot(0.2) + 0.06
     if K.get('quad_exhaust'):
-        ex_ys = (-0.60, -0.46, 0.46, 0.60)
+        ex_ys = (-hwr * 0.72, -hwr * 0.56, hwr * 0.56, hwr * 0.72)
     elif K.get('dual_exhaust'):
-        ex_ys = (-0.54, 0.54)
+        ex_ys = (-hwr * 0.66, hwr * 0.66)
     else:
-        ex_ys = (-0.52,)
+        ex_ys = (-hwr * 0.62,)
     for ey in ex_ys:
-        tube(mb, [(xr + 0.20, ey, ze), (xr - 0.095, ey, ze)], 0.042, 12, 'car_chrome', caps=True)
-        tube(mb, [(xr - 0.07, ey, ze), (xr - 0.100, ey, ze)], 0.031, 10, 'paint_black', caps=True)
+        tube(mb, [(xr + 0.20, ey, ze), (xr - 0.090, ey, ze)], 0.040, 12, 'car_chrome', caps=True)
+        tube(mb, [(xr - 0.065, ey, ze), (xr - 0.096, ey, ze)], 0.029, 10, 'paint_black', caps=True)
 
     # Sculpted GT Wing / Lip Spoiler / Roof Spoiler / Roof Rails
     if K.get('gt_wing'):
-        for wy_s in (-0.42, 0.42):
+        for wy_s in (-hwr * 0.52, hwr * 0.52):
             _rbox(mb, xr + 0.22, wy_s, zr + 0.09, 0.12, 0.024, 0.16, 'car_piano_black', bevel=0.006)
-        _rbox(mb, xr + 0.18, 0.0, zr + 0.18, 0.22, hwr * 1.66, 0.032, 'car_carbon', bevel=0.010)
-        for wy_e in (-hwr * 0.83, hwr * 0.83):
+        _rbox(mb, xr + 0.18, 0.0, zr + 0.18, 0.22, hwr * 1.88, 0.032, 'car_carbon', bevel=0.010)
+        for wy_e in (-hwr * 0.94, hwr * 0.94):
             _rbox(mb, xr + 0.18, wy_e, zr + 0.17, 0.26, 0.018, 0.11, color, bevel=0.005)
     elif K.get('spoiler'):
-        _rbox(mb, xr + 0.10, 0.0, zr + 0.022, 0.14, hwr * 1.48, 0.036, color, bevel=0.010)
+        _rbox(mb, xr + 0.10, 0.0, zr + 0.022, 0.14, hwr * 1.66, 0.036, color, bevel=0.010)
     if K.get('roof_spoiler'):
         sr = K['roof'][0] - 0.10
         _rbox(mb, sr - L / 2.0, 0.0, fcab(K['roof'][0]) + 0.022, 0.22, fhw(sr) * 1.38, 0.048, 'car_piano_black', bevel=0.012)

@@ -387,9 +387,10 @@ APWRVehicle::APWRVehicle()
 	Boom->TargetArmLength = 540.f;
 	Boom->bUsePawnControlRotation = true;
 	Boom->bEnableCameraLag = true;
-	Boom->CameraLagSpeed = 12.f;
+	Boom->CameraLagSpeed = 14.f;
+	Boom->CameraLagMaxDistance = 85.f;
 	Boom->bEnableCameraRotationLag = true;
-	Boom->CameraRotationLagSpeed = 9.f;
+	Boom->CameraRotationLagSpeed = 11.f;
 	Boom->SocketOffset = FVector(0, 0, 128.f);
 	Boom->SetRelativeLocation(FVector(0, 0, 76.f));
 	Boom->bDoCollisionTest = true;
@@ -523,8 +524,9 @@ void APWRVehicle::ApplyKindTuning()
 		Kind = TEXT("cart");
 		bLocked = false; // Open-cab plant electric utility cart
 		MassKg = 680.f; EngineForceN = 9200.f; BrakeForceN = 15500.f; MaxSpeedCms = 1280.f; Grip = 1.48f;
-		WheelFrontX = 104.f; WheelRearX = -98.f; WheelTrackY = 58.f; WheelRadiusCm = 24.f;
-		HullHalfExtents = FVector(152.f, 68.f, 62.f);
+		// Exact match to cars.py cart geometry: L=2.86, front_ax=2.26 (+83cm), rear_ax=0.62 (-81cm), track=1.14 (+/-57cm)
+		WheelFrontX = 83.f; WheelRearX = -81.f; WheelTrackY = 57.f; WheelRadiusCm = 24.f;
+		HullHalfExtents = FVector(144.f, 67.f, 62.f);
 		DoorHingeLocal = FVector(52.f, -66.f, 0.f);
 		SteerWheelRelPos  = FVector(44.f, -30.f, 104.f);
 		DriverEyeRelPos   = FVector(-12.f, -30.f, 145.f);
@@ -846,8 +848,9 @@ void APWRVehicle::ConfigureWheels(float FrontX, float RearX, float TrackY, float
 		FPWRWheel W;
 		W.LocalOffset = Offs[i];
 		W.Radius = RadiusCm;
-		W.RestLength = (Kind == TEXT("suv") || Kind == TEXT("pickup")) ? 28.f : 22.f;
+		W.RestLength = bIsElectricCart ? 14.f : ((Kind == TEXT("suv") || Kind == TEXT("pickup")) ? 28.f : 22.f);
 		W.LastLen = W.RestLength * 0.75f;
+		W.VisualLen = W.LastLen;
 		W.bSteerable = Steer[i];
 		W.bDriven = true;
 		W.Mesh = Comps[i];
@@ -1720,8 +1723,10 @@ void APWRVehicle::Exit()
 		ActionState = EPWRCarAction::Exiting;
 		ActionTimer = 0.f;
 		bOpenedDoorThisAction = false;
-		ThrottleIn = SteerIn = 0.f;
+		ThrottleIn = BrakeIn = SteerIn = SmoothedThrottle = SmoothedSteer = 0.f;
 		HandbrakeIn = 1.f;
+		ReverseHoldTimer = 0.f;
+		bInReverseDrive = false;
 		return;
 	}
 	ExitImmediate();
@@ -1733,7 +1738,9 @@ void APWRVehicle::ExitImmediate()
 	APawn* D = DriverPawn;
 	DriverPawn = nullptr;
 	ActionState = EPWRCarAction::None;
-	ThrottleIn = SteerIn = HandbrakeIn = 0.f;
+	ThrottleIn = BrakeIn = SteerIn = HandbrakeIn = SmoothedThrottle = SmoothedSteer = 0.f;
+	ReverseHoldTimer = 0.f;
+	bInReverseDrive = false;
 
 	StopAllEngineAudio();
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
@@ -1888,15 +1895,16 @@ void APWRVehicle::Tick(float Dt)
 		for (FPWRWheel& W : Wheels)
 		{
 			if (W.bDetached || !W.Mesh) continue;
-			W.Spin += (FwdSpeed / FMath::Max(10.f, W.Radius)) * (180.f / PI) * Dt;
-			const float SteerYaw = W.bSteerable ? (CurrentSteerVisual * MaxSteerDeg) : 0.f;
+			W.Spin = FMath::Fmod(W.Spin + (FwdSpeed / FMath::Max(10.f, W.Radius)) * (180.f / PI) * Dt, 360.f);
+			// CurrentSteerVisual is already in degrees (Wheels[0].Steer)
+			const float SteerYaw = W.bSteerable ? FMath::Clamp(CurrentSteerVisual, -MaxSteerDeg, MaxSteerDeg) : 0.f;
 			const float SideFlip = (W.LocalOffset.Y > 0.f) ? 180.f : 0.f;
 			W.Mesh->SetRelativeRotation(FRotator(SideFlip > 90.f ? W.Spin : -W.Spin, SteerYaw + SideFlip, 0.f));
 		}
 		if (SteerWheel)
 		{
 			const float TiltPitch = bIsElectricCart ? -34.f : -18.f;
-			const float WheelTurnDeg = CurrentSteerVisual * (bIsElectricCart ? 300.f : 420.f);
+			const float WheelTurnDeg = CurrentSteerVisual * (bIsElectricCart ? 9.f : 13.f);
 			SteerWheel->SetRelativeRotation(FQuat(FRotator(TiltPitch, 0.f, 0.f)) * FQuat(FRotator(0.f, 0.f, WheelTurnDeg)));
 		}
 		if (DriverPawn && !bWrecked && !IsEngineAudioPlaying())
@@ -1930,11 +1938,15 @@ void APWRVehicle::Tick(float Dt)
 	}
 	TickDoor(Dt);
 
-	if (bAIDrive && !DriverPawn && !bWrecked)
+	if (DriverPawn)
+	{
+		BrakeIn = 0.f; // Player uses ThrottleIn (+/-) with stop-to-reverse hysteresis
+	}
+	else if (bAIDrive && !bWrecked)
 	{
 		TickAI(Dt);
 	}
-	else if (bTrafficPromoted && !DriverPawn && !bWrecked)
+	else if (bTrafficPromoted && !bWrecked)
 	{
 		TickTrafficPromotedAI(Dt);
 		// Clean up far-away promoted highway cars once all players are > 260 m away
@@ -1985,13 +1997,14 @@ void APWRVehicle::Tick(float Dt)
 
 	if (bParkedAtRest)
 	{
+		PhysicsAccum = 0.f;
 		const float DesiredTick = (NearestPlayerDistSq > 4500.f * 4500.f) ? 0.25f : 0.05f;
 		if (!FMath::IsNearlyEqual(GetActorTickInterval(), DesiredTick, 0.005f))
 		{
 			SetActorTickInterval(DesiredTick);
 		}
 		TickVFXAndFire(Dt);
-		return; // Sleeping parked car: skip 4x physics substeps until moved or entered!
+		return; // Sleeping parked car: skip physics substeps until moved or entered!
 	}
 
 	const bool bFarAI = (!DriverPawn && ActionState == EPWRCarAction::None && !bOnFire
@@ -2002,14 +2015,39 @@ void APWRVehicle::Tick(float Dt)
 		SetActorTickInterval(ActiveTickInterval);
 	}
 
-	const int32 Substeps = bFarAI ? 2 : 4;
-	const float SubDt = Dt / float(Substeps);
-	for (int32 s = 0; s < Substeps; ++s)
+	// Smooth analog-feeling input shaping so keyboard W/A/S/D drives smoothly instead of snapping abruptly
+	const float SteerRate = (FMath::Abs(SteerIn) > FMath::Abs(SmoothedSteer)) ? 10.5f : 13.5f;
+	SmoothedSteer = FMath::FInterpTo(SmoothedSteer, SteerIn, Dt, SteerRate);
+	const float ThrotRate = (FMath::Abs(ThrottleIn) > 0.05f) ? 9.5f : 14.0f;
+	SmoothedThrottle = FMath::FInterpTo(SmoothedThrottle, ThrottleIn, Dt, ThrotRate);
+
+	// Deterministic fixed-timestep physics accumulator (120 Hz for active cars, 60 Hz for far AI)
+	// Keeps suspension damping, rolling resistance, and brake impulses 100% framerate-independent!
+	const float FixedSubDt = bFarAI ? (1.f / 60.f) : (1.f / 120.f);
+	const int32 MaxSubsteps = bFarAI ? 3 : 6;
+	PhysicsAccum = FMath::Min(PhysicsAccum + Dt, FixedSubDt * float(MaxSubsteps));
+	int32 StepsRun = 0;
+	while (PhysicsAccum >= FixedSubDt && StepsRun < MaxSubsteps)
 	{
-		SimulateSubstep(SubDt);
-		ResolveWorldCollisions(SubDt);
-		ResolveVehicleCollisions(SubDt);
-		ResolvePedestrianHits(SubDt);
+		PhysicsAccum -= FixedSubDt;
+		++StepsRun;
+		SimulateSubstep(FixedSubDt);
+		ResolveWorldCollisions(FixedSubDt);
+		ResolveVehicleCollisions(FixedSubDt);
+		ResolvePedestrianHits(FixedSubDt);
+	}
+	if (StepsRun == 0 && Dt > KINDA_SMALL_NUMBER)
+	{
+		// Ultra-high FPS (>120 Hz): step cleanly with actual Dt so motion stays silky smooth every frame
+		const float StepDt = PhysicsAccum;
+		PhysicsAccum = 0.f;
+		if (StepDt > 0.0005f)
+		{
+			SimulateSubstep(StepDt);
+			ResolveWorldCollisions(StepDt);
+			ResolveVehicleCollisions(StepDt);
+			ResolvePedestrianHits(StepDt);
+		}
 	}
 
 	TickGearboxAndAudio(Dt);
@@ -2096,6 +2134,7 @@ void APWRVehicle::TickTrafficPromotedAI(float Dt)
 	{
 		// Owner gone: keep a gentle cruise so the car never freezes in mid-lane
 		ThrottleIn = 0.3f;
+		BrakeIn = 0.f;
 		HandbrakeIn = 0.f;
 		SteerIn = 0.f;
 		return;
@@ -2144,16 +2183,18 @@ void APWRVehicle::TickTrafficPromotedAI(float Dt)
 		}
 	}
 
-	// ---- Map IDM acceleration to pedal inputs
+	// ---- Map IDM acceleration to pedal inputs (NEVER use negative ThrottleIn for AI braking -> zero reverse oscillation!)
 	if (Accel >= 0.f)
 	{
 		ThrottleIn = FMath::Clamp(Accel / A, 0.f, 1.f) * 0.9f + 0.05f;
+		BrakeIn = 0.f;
 		HandbrakeIn = 0.f;
 	}
 	else
 	{
-		ThrottleIn = -FMath::Clamp(-Accel / 980.f, 0.f, 1.f);
-		HandbrakeIn = (-Accel > 800.f) ? 0.55f : 0.f;
+		ThrottleIn = 0.f;
+		BrakeIn = FMath::Clamp(-Accel / 900.f, 0.08f, 1.f);
+		HandbrakeIn = (Spd < 45.f && -Accel > 250.f) ? 1.f : ((-Accel > 820.f) ? 0.45f : 0.f);
 	}
 }
 
@@ -2230,7 +2271,8 @@ void APWRVehicle::TickAI(float Dt)
 			WorkStopTimer -= Dt;
 			// Brake gently and hold parked while technician inspects equipment
 			const float FwdV = FVector::DotProduct(Velocity, Fwd);
-			ThrottleIn = (FwdV > 40.f) ? -0.6f : 0.f;
+			ThrottleIn = 0.f;
+			BrakeIn = (FwdV > 20.f) ? 0.75f : 0.f;
 			HandbrakeIn = 1.f;
 			SteerIn = 0.f;
 
@@ -2365,11 +2407,13 @@ void APWRVehicle::TickAI(float Dt)
 		{
 			AIReverseTimer = 0.f;
 			ThrottleIn = 0.f;
+			BrakeIn = 1.f;
 			HandbrakeIn = 1.f;
 		}
 		else
 		{
 			ThrottleIn = -0.35f;
+			BrakeIn = 0.f;
 			HandbrakeIn = 0.f;
 			SteerIn = -0.55f;
 		}
@@ -2400,18 +2444,19 @@ void APWRVehicle::TickAI(float Dt)
 	const float Cross = Fwd.X * Want.Y - Fwd.Y * Want.X;
 	SteerIn = FMath::Clamp(FMath::Asin(FMath::Clamp(Cross, -1.f, 1.f)) / FMath::DegreesToRadians(MaxSteerDeg) * 1.25f, -1.f, 1.f);
 
-	// 6) Smooth throttle / IDM car-following braking (NEVER reverse when stopping for an obstacle!)
+	// 6) Smooth throttle / IDM car-following braking (uses dedicated BrakeIn -> NEVER triggers reverse oscillation!)
 	const float FwdSpdNow = FVector::DotProduct(Velocity, Fwd);
 	if (bHardBlocked)
 	{
-		if (FwdSpdNow > 55.f)
+		ThrottleIn = 0.f;
+		if (FwdSpdNow > 30.f)
 		{
-			ThrottleIn = -0.75f;
-			HandbrakeIn = (Spd > 260.f) ? 0.35f : 0.65f;
+			BrakeIn = 0.85f;
+			HandbrakeIn = (Spd > 260.f) ? 0.35f : 0.85f;
 		}
 		else
 		{
-			ThrottleIn = 0.f; // Hold stopped cleanly instead of reversing down the road!
+			BrakeIn = 1.f;
 			HandbrakeIn = 1.f;
 		}
 	}
@@ -2423,11 +2468,13 @@ void APWRVehicle::TickAI(float Dt)
 		}
 		if (FwdSpdNow > TargetSpd + 110.f)
 		{
-			ThrottleIn = -FMath::Clamp((FwdSpdNow - TargetSpd) / 800.f, 0.15f, 0.70f);
+			ThrottleIn = 0.f;
+			BrakeIn = FMath::Clamp((FwdSpdNow - TargetSpd) / 800.f, 0.15f, 0.75f);
 			HandbrakeIn = 0.f;
 		}
 		else
 		{
+			BrakeIn = 0.f;
 			ThrottleIn = (FwdSpdNow < TargetSpd * 0.94f) ? FMath::Clamp((TargetSpd - FwdSpdNow) / 700.f, 0.18f, 0.55f) : 0.08f;
 			HandbrakeIn = 0.f;
 		}
@@ -2450,33 +2497,84 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 	const float Speed2D = Velocity.Size2D();
 	const bool bCanDrive = (!bWrecked && ActionState == EPWRCarAction::None);
 
-	// GTA-style S: brake while moving forward, reverse once slowed
+	// Clean GTA/Forza stop-to-reverse hysteresis + dedicated AI BrakeIn (eliminates forward/reverse oscillation!)
 	float Gas = 0.f;
-	float ServiceBrake = 0.f;
-	if (bCanDrive)
+	float ServiceBrake = bCanDrive ? FMath::Clamp(BrakeIn, 0.f, 1.f) : 0.f;
+	const float ThrotUse = DriverPawn ? SmoothedThrottle : ThrottleIn;
+	if (bCanDrive && ServiceBrake < 0.05f)
 	{
-		if (ThrottleIn > 0.05f)
+		if (ThrotUse > 0.05f)
 		{
-			if (FwdSpeed < -90.f) ServiceBrake = ThrottleIn;
-			else Gas = ThrottleIn;
+			if (FwdSpeed < -35.f)
+			{
+				ServiceBrake = ThrotUse;
+				ReverseHoldTimer = 0.f;
+			}
+			else if (bInReverseDrive && FwdSpeed < 10.f)
+			{
+				ReverseHoldTimer += SubDt;
+				if (ReverseHoldTimer >= 0.14f)
+				{
+					bInReverseDrive = false;
+					ReverseHoldTimer = 0.f;
+					Gas = ThrotUse;
+				}
+				else
+				{
+					ServiceBrake = 0.85f;
+				}
+			}
+			else
+			{
+				bInReverseDrive = false;
+				ReverseHoldTimer = 0.f;
+				Gas = ThrotUse;
+			}
 		}
-		else if (ThrottleIn < -0.05f)
+		else if (ThrotUse < -0.05f)
 		{
-			if (FwdSpeed > 90.f) ServiceBrake = -ThrottleIn;
-			else Gas = ThrottleIn * 0.58f; // Reverse
+			if (FwdSpeed > 35.f)
+			{
+				ServiceBrake = -ThrotUse;
+				ReverseHoldTimer = 0.f;
+				bInReverseDrive = false;
+			}
+			else if (!bInReverseDrive)
+			{
+				// Brief 0.18s dead-stop hold before shifting into reverse so braking to a stop NEVER lurches backward!
+				ServiceBrake = 0.90f;
+				ReverseHoldTimer += SubDt;
+				if (ReverseHoldTimer >= 0.18f || (!DriverPawn && AIReverseTimer > 0.f))
+				{
+					bInReverseDrive = true;
+					ReverseHoldTimer = 0.f;
+				}
+			}
+			else
+			{
+				Gas = ThrotUse * 0.56f; // Smooth controlled reverse
+			}
+		}
+		else
+		{
+			ReverseHoldTimer = 0.f;
+			if (FMath::Abs(FwdSpeed) < 20.f) bInReverseDrive = false;
 		}
 	}
 	bBraking = (ServiceBrake > 0.1f) || (HandbrakeIn > 0.1f);
 	bHandbraking = (HandbrakeIn > 0.1f) && bCanDrive;
 
-	// Speed-sensitive steering (agile at low speed, super planted & responsive at 140 mph!)
-	const float SpeedSteerScale = FMath::Lerp(1.0f, 0.28f, FMath::Clamp(Speed2D / 5200.f, 0.f, 1.f));
+	// Speed-sensitive progressive steering (uses smoothed input so keyboard driving feels silky & analog!)
+	const float SpeedSteerScale = FMath::Lerp(1.0f, 0.26f, FMath::Clamp(Speed2D / 5200.f, 0.f, 1.f));
 	float DamagePull = 0.f;
 	if (Wheels.Num() == 4)
 	{
 		DamagePull = (Wheels[0].BentDeg - Wheels[1].BentDeg) * 0.028f;
 	}
-	const float SteerTarget = FMath::Clamp((bCanDrive ? SteerIn : 0.f) * SpeedSteerScale + DamagePull, -1.f, 1.f) * MaxSteerDeg;
+	const float SteerRaw = bCanDrive ? (DriverPawn ? SmoothedSteer : SteerIn) : 0.f;
+	// Gentle nonlinear curve (fine precision near center, full lock at extremes)
+	const float SteerCurved = FMath::Sign(SteerRaw) * FMath::Lerp(FMath::Abs(SteerRaw), SteerRaw * SteerRaw, 0.35f);
+	const float SteerTarget = FMath::Clamp(SteerCurved * SpeedSteerScale + DamagePull, -1.f, 1.f) * MaxSteerDeg;
 
 	// Engine health power scaling + sputtering when badly damaged
 	float PowerScale = bWrecked ? 0.f : FMath::Lerp(0.32f, 1.0f, EngineHealth);
@@ -2497,16 +2595,25 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 	const bool bUpsideDown = (Up.Z < 0.25f);
 	UpsideDownTimer = bUpsideDown ? (UpsideDownTimer + SubDt) : FMath::Max(0.f, UpsideDownTimer - SubDt * 2.f);
 
+	// Pre-compute grounded wheel count estimate for exact per-substep impulse anti-overshoot clamping
+	int32 PrevGrounded = 0;
+	for (const FPWRWheel& Wc : Wheels) { if (Wc.bGrounded) ++PrevGrounded; }
+	const float WheelMassShare = MassKg / float(FMath::Max(1, PrevGrounded));
+
 	for (int32 i = 0; i < Wheels.Num(); ++i)
 	{
 		FPWRWheel& W = Wheels[i];
-		W.Steer = FMath::FInterpTo(W.Steer, W.bSteerable ? SteerTarget : 0.f, SubDt, 13.f);
+		W.Steer = FMath::FInterpTo(W.Steer, W.bSteerable ? SteerTarget : 0.f, SubDt, 11.5f);
 		W.bGrounded = false;
 
 		const float EffectiveRadius = W.bDetached ? 8.f : W.Radius;
 		const float MountZ = W.Radius + W.RestLength * 0.75f;
 		const FVector WorldMount = XF.TransformPosition(FVector(W.LocalOffset.X, W.LocalOffset.Y, MountZ));
-		const FVector RayEnd = WorldMount - Up * (W.RestLength + EffectiveRadius + 18.f);
+		// Small 10cm sphere sweep starting INSIDE the wheel arch (Up * 24cm) on ECC_WorldStatic:
+		// glides smoothly over road triangle seams & curbs, and NEVER snags overhead canopies/roofs/cars!
+		const float SweepRad = FMath::Min(10.f, EffectiveRadius * 0.4f);
+		const FVector SweepStart = WorldMount + Up * 24.f;
+		const FVector SweepEnd = WorldMount - Up * (W.RestLength + EffectiveRadius + 16.f - SweepRad);
 
 		FHitResult Hit;
 		FCollisionQueryParams Q(SCENE_QUERY_STAT(PWRSusp), false, this);
@@ -2514,33 +2621,51 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 		if (DriverPawn) Q.AddIgnoredActor(DriverPawn);
 		if (SeatedNPCDriver) Q.AddIgnoredActor(SeatedNPCDriver);
 		for (const TObjectPtr<APWRCharacter>& P : PassengerPawns) { if (IsValid(P)) Q.AddIgnoredActor(P); }
-		const bool bHit = !bUpsideDown && GetWorld()->LineTraceSingleByChannel(Hit, WorldMount + Up * 80.f, RayEnd, ECC_Visibility, Q);
+		bool bHit = !bUpsideDown && GetWorld()->SweepSingleByChannel(
+			Hit, SweepStart, SweepEnd, FQuat::Identity, ECC_WorldStatic, FCollisionShape::MakeSphere(SweepRad), Q);
+		// Reject steeply sloped walls / overhead starts (only accept drivable ground below the wheel arch)
+		if (bHit && (Hit.bStartPenetrating || Hit.ImpactNormal.Z < 0.42f))
+		{
+			bHit = !bUpsideDown && GetWorld()->LineTraceSingleByChannel(
+				Hit, WorldMount + Up * 22.f, WorldMount - Up * (W.RestLength + EffectiveRadius + 16.f), ECC_WorldStatic, Q);
+			if (bHit && Hit.ImpactNormal.Z < 0.42f) bHit = false;
+		}
 
 		float Len = W.RestLength + 10.f;
 		if (bHit)
 		{
 			const float DistFromMount = FVector::DotProduct(WorldMount - Hit.ImpactPoint, Up);
-			Len = FMath::Clamp(DistFromMount - EffectiveRadius, 3.f, W.RestLength + 14.f);
+			Len = FMath::Clamp(DistFromMount - EffectiveRadius, 4.f, W.RestLength + 14.f);
 			W.bGrounded = true;
 			W.ContactPoint = Hit.ImpactPoint;
-			GroundNormalSum += Hit.ImpactNormal;
+			// Clamp normal pitch so curb/seam triangle edges NEVER launch the car sideways or backward!
+			FVector SafeN = Hit.ImpactNormal.GetSafeNormal();
+			if (SafeN.Z < 0.78f)
+			{
+				SafeN = FMath::Lerp(FVector::UpVector, SafeN, 0.35f).GetSafeNormal();
+			}
+			GroundNormalSum += SafeN;
 			++Grounded;
 
-			const float Comp = FMath::Clamp((W.RestLength - Len) / FMath::Max(1.f, W.RestLength), 0.f, 1.55f);
-			const float CompVel = (W.LastLen - Len) / SubDt;
+			const float Comp = FMath::Clamp((W.RestLength - Len) / FMath::Max(1.f, W.RestLength), 0.f, 1.45f);
+			// Clamp CompVel to +/-220 cm/s so road steps/seams NEVER trigger 20G damper explosions!
+			const float CompVel = FMath::Clamp((W.LastLen - Len) / SubDt, -220.f, 220.f);
 			W.Compression = Comp;
-			const float SuspForce = FMath::Max(0.f, SpringK * Comp + DamperC * CompVel);
-			Force += Hit.ImpactNormal * SuspForce;
+			const float MaxSuspForce = MassKg * 981.f * 1.15f;
+			const float SuspForce = FMath::Clamp(SpringK * Comp + DamperC * CompVel, 0.f, MaxSuspForce);
+			// Apply suspension primarily along car Up blended with clamped SafeN (zero backward curb kicks!)
+			const FVector SuspDir = (Up * 0.65f + SafeN * 0.35f).GetSafeNormal();
+			Force += SuspDir * SuspForce;
 
 			if (W.bDetached && Speed2D > 220.f && FMath::FRand() < 0.22f)
 			{
-				SpawnSparks(Hit.ImpactPoint + FVector(0, 0, 8.f), Hit.ImpactNormal, 2);
+				SpawnSparks(Hit.ImpactPoint + FVector(0, 0, 8.f), SafeN, 2);
 			}
 
 			// Tire frame
 			const FRotator WRot = GetActorRotation() + FRotator(0.f, W.Steer, 0.f);
-			const FVector WFwd = FVector::VectorPlaneProject(WRot.Vector(), Hit.ImpactNormal).GetSafeNormal();
-			const FVector WRight = FVector::CrossProduct(Hit.ImpactNormal, WFwd).GetSafeNormal();
+			const FVector WFwd = FVector::VectorPlaneProject(WRot.Vector(), SafeN).GetSafeNormal();
+			const FVector WRight = FVector::CrossProduct(SafeN, WFwd).GetSafeNormal();
 
 			const FVector RVec = Hit.ImpactPoint - GetActorLocation();
 			const FVector WorldAng = XF.TransformVectorNoScale(AngularVel);
@@ -2551,19 +2676,21 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 			const bool bRear = (i >= 2);
 			// Dynamic weight transfer: braking loads front tires, accelerating loads rear tires!
 			const float Transfer = (bRear ? (Gas * 0.18f - ServiceBrake * 0.20f) : (ServiceBrake * 0.22f - Gas * 0.14f));
-			const float WheelLoad = FMath::Max(MassKg * 981.f * 0.18f, SuspForce) * (1.f + Transfer);
+			const float WheelLoad = FMath::Max(MassKg * 981.f * 0.20f, SuspForce) * (1.f + Transfer);
 
 			float Mu = Grip;
 			if (W.bDetached) Mu *= 0.22f;
 			if (bRear && bHandbraking) Mu *= 0.26f; // Crisp GTA handbrake drift!
 
-			// Pacejka-style saturating cornering force
+			// Pacejka-style saturating cornering force with exact anti-overshoot impulse clamp
 			const float MaxLat = WheelLoad * Mu * 1.45f;
-			const float LatStiff = ((bRear && bHandbraking) ? 460.f : 4200.f) * (MassKg / 1500.f);
-			const float LatForce = -FMath::Clamp(VLat * LatStiff, -MaxLat, MaxLat);
+			const float MaxLatImpulseStop = (FMath::Abs(VLat) * WheelMassShare / SubDt) * 0.88f;
+			const float LatStiff = ((bRear && bHandbraking) ? 460.f : 3800.f) * (MassKg / 1500.f);
+			const float RawLat = FMath::Min(FMath::Abs(VLat) * LatStiff, FMath::Min(MaxLat, MaxLatImpulseStop));
+			const float LatForce = -FMath::Sign(VLat) * RawLat;
 			Force += WRight * LatForce;
 
-			// Longitudinal drive + brake force (UE kg*cm/s^2 = N * 100!)
+			// Longitudinal drive + brake force (UE kg*cm/s^2 = N * 100!) with smooth rolling & anti-overshoot braking
 			float LongForce = 0.f;
 			if (!W.bDetached)
 			{
@@ -2576,23 +2703,32 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 					}
 				}
 				const float BrakeAmt = ServiceBrake + (bRear ? (bHandbraking ? 1.45f : 0.f) : 0.f);
+				const float MaxLongStop = (FMath::Abs(VLong) * WheelMassShare / SubDt) * 0.92f;
 				if (BrakeAmt > 0.02f)
 				{
-					LongForce -= FMath::Sign(VLong) * FMath::Min(FMath::Abs(VLong) * MassKg * 5.2f, BrakeAmt * BrakeForceN * 100.f * 0.34f);
+					const float BrakeMag = FMath::Min(MaxLongStop, BrakeAmt * BrakeForceN * 100.f * 0.34f);
+					LongForce -= FMath::Sign(VLong) * BrakeMag;
 				}
-				LongForce -= FMath::Sign(VLong) * (Rolling * 22.f);
+				// Smooth rolling resistance ramp around 0 so stopped cars NEVER sign-flip back and forth!
+				const float RollRamp = FMath::Clamp(VLong / 40.f, -1.f, 1.f);
+				LongForce -= RollRamp * (Rolling * 22.f);
 				if (!DriverPawn && !bAIDrive && !bTrafficPromoted)
 				{
-					if (Speed2D < 260.f) LongForce -= VLong * MassKg * 4.5f;
+					if (Speed2D < 260.f)
+					{
+						const float ParkHold = FMath::Min(MaxLongStop, FMath::Abs(VLong) * MassKg * 4.5f);
+						LongForce -= FMath::Sign(VLong) * ParkHold;
+					}
 				}
-				else if (FMath::Abs(Gas) < 0.04f && BrakeAmt < 0.04f && FMath::Abs(VLong) < 40.f)
+				else if (FMath::Abs(Gas) < 0.04f && BrakeAmt < 0.04f && FMath::Abs(VLong) < 35.f)
 				{
-					LongForce = -VLong * MassKg * 3.5f;
+					LongForce = -FMath::Sign(VLong) * FMath::Min(MaxLongStop, FMath::Abs(VLong) * MassKg * 3.0f);
 				}
 			}
 			else
 			{
-				LongForce -= FMath::Sign(VLong) * WheelLoad * 0.45f;
+				const float MaxDragStop = (FMath::Abs(VLong) * WheelMassShare / SubDt) * 0.90f;
+				LongForce -= FMath::Sign(VLong) * FMath::Min(MaxDragStop, WheelLoad * 0.45f);
 			}
 			const float MaxLong = WheelLoad * Mu * 1.65f;
 			LongForce = FMath::Clamp(LongForce, -MaxLong, MaxLong);
@@ -2623,10 +2759,11 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 			W.SlipRatio = 0.f;
 		}
 		W.LastLen = Len;
+		W.VisualLen = FMath::FInterpTo(W.VisualLen, Len, SubDt, 28.f);
 
 		if (W.Mesh && !W.bDetached)
 		{
-			const float VisualZ = MountZ - Len;
+			const float VisualZ = MountZ - W.VisualLen;
 			W.Mesh->SetRelativeLocation(FVector(W.LocalOffset.X, W.LocalOffset.Y, VisualZ));
 			const float Flip = (W.LocalOffset.Y > 0.f) ? 180.f : 0.f;
 			const float Wobble = W.BentDeg * FMath::Sin(FMath::DegreesToRadians(W.Spin));
@@ -2644,23 +2781,33 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 	Force += FVector(0, 0, -MassKg * 981.f);
 	Velocity += Force * (SubDt / MassKg);
 
-	// Hard parking brake lock when empty & stopped: impossible to push by walking or drift on subtle grades!
-	if (!DriverPawn && !bAIDrive && !bTrafficPromoted && ActionState == EPWRCarAction::None && Grounded >= 2 && Velocity.Size2D() < 45.f)
+	// Clean dead-stop hold when braking to rest or parked (zero creep or micro-oscillation!)
+	if (Grounded >= 2 && FMath::Abs(Gas) < 0.04f)
 	{
-		Velocity.X = 0.f;
-		Velocity.Y = 0.f;
-		AngularVel.Z = 0.f;
+		if (bBraking && Velocity.Size2D() < 24.f)
+		{
+			Velocity.X = 0.f;
+			Velocity.Y = 0.f;
+			AngularVel.Z = 0.f;
+		}
+		else if (!DriverPawn && !bAIDrive && !bTrafficPromoted && ActionState == EPWRCarAction::None && Velocity.Size2D() < 45.f)
+		{
+			Velocity.X = 0.f;
+			Velocity.Y = 0.f;
+			AngularVel.Z = 0.f;
+		}
 	}
 
-	// ---- Orientation, Weight Transfer & GTA Counter-Steer Stability
+	// ---- Orientation, Weight Transfer & Smooth Ackermann Yaw Stability
 	FRotator Rot = GetActorRotation();
 	if (Grounded >= 2 && !bUpsideDown)
 	{
 		const float Wheelbase = FMath::Max(160.f, FMath::Abs(WheelFrontX - WheelRearX));
+		const float AvgFrontSteer = (Wheels.Num() >= 2) ? (0.5f * (Wheels[0].Steer + Wheels[1].Steer)) : SteerTarget;
 		const float TurnDir = (FwdSpeed >= -10.f) ? 1.f : -1.f;
-		const float DriftBoost = bHandbraking ? 1.65f : 1.0f;
-		const float TargetYawRate = TurnDir * FMath::Tan(FMath::DegreesToRadians(SteerTarget)) * (FMath::Abs(FwdSpeed) / Wheelbase) * DriftBoost;
-		AngularVel.Z = FMath::FInterpTo(AngularVel.Z, FMath::Clamp(TargetYawRate, -2.8f, 2.8f), SubDt, bHandbraking ? 5.5f : 10.f);
+		const float DriftBoost = bHandbraking ? 1.55f : 1.0f;
+		const float TargetYawRate = TurnDir * FMath::Tan(FMath::DegreesToRadians(AvgFrontSteer)) * (FMath::Abs(FwdSpeed) / Wheelbase) * DriftBoost;
+		AngularVel.Z = FMath::FInterpTo(AngularVel.Z, FMath::Clamp(TargetYawRate, -2.7f, 2.7f), SubDt, bHandbraking ? 5.5f : 9.5f);
 		AngularVel.X = FMath::FInterpTo(AngularVel.X, 0.f, SubDt, 8.f);
 		AngularVel.Y = FMath::FInterpTo(AngularVel.Y, 0.f, SubDt, 8.f);
 
@@ -2668,8 +2815,8 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 		const FVector ProjFwd = FVector::VectorPlaneProject(Fwd, AvgN).GetSafeNormal();
 		const FRotator GroundRot = FRotationMatrix::MakeFromXZ(ProjFwd, AvgN).Rotator();
 
-		const float LatAccel = FMath::Clamp(AngularVel.Z * FwdSpeed * 0.0020f, -9.5f, 9.5f);
-		const float DivePitch = FMath::Clamp((ServiceBrake * 4.2f - Gas * 2.8f) * FMath::Clamp(Speed2D / 500.f, 0.f, 1.f), -4.5f, 5.5f);
+		const float LatAccel = FMath::Clamp(AngularVel.Z * FwdSpeed * 0.0018f, -8.5f, 8.5f);
+		const float DivePitch = FMath::Clamp((ServiceBrake * 3.8f - Gas * 2.5f) * FMath::Clamp(Speed2D / 500.f, 0.f, 1.f), -4.0f, 4.8f);
 		float MissingRoll = 0.f, MissingPitch = 0.f;
 		if (Wheels.Num() == 4)
 		{
@@ -2679,8 +2826,8 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 			if (Wheels[3].bDetached) { MissingRoll += 5.5f; MissingPitch += 4.5f; }
 		}
 
-		Rot.Pitch = FMath::FInterpTo(Rot.Pitch, GroundRot.Pitch - DivePitch + MissingPitch, SubDt, 11.f);
-		Rot.Roll = FMath::FInterpTo(Rot.Roll, GroundRot.Roll + LatAccel + MissingRoll, SubDt, 11.f);
+		Rot.Pitch = FMath::FInterpTo(Rot.Pitch, GroundRot.Pitch - DivePitch + MissingPitch, SubDt, 9.5f);
+		Rot.Roll = FMath::FInterpTo(Rot.Roll, GroundRot.Roll + LatAccel + MissingRoll, SubDt, 9.5f);
 		Rot.Yaw += FMath::RadiansToDegrees(AngularVel.Z) * SubDt;
 	}
 	else
@@ -2723,7 +2870,7 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 		bHasSafeGroundPos = true;
 	}
 
-	// Anti-tunneling vertical floor clamp: prevents cars from EVER sinking through roads, ramps, or thin terrain meshes!
+	// Anti-tunneling vertical floor clamp: ONLY triggers on genuine underbody penetration (never fights rest suspension!)
 	{
 		FCollisionQueryParams FloorQ(SCENE_QUERY_STAT(PWRCarFloorClamp), false, this);
 		FloorQ.AddIgnoredActor(this);
@@ -2731,16 +2878,13 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 		if (SeatedNPCDriver) FloorQ.AddIgnoredActor(SeatedNPCDriver);
 		for (const TObjectPtr<APWRCharacter>& P : PassengerPawns) { if (IsValid(P)) FloorQ.AddIgnoredActor(P); }
 
-		const float MinClearance = bUpsideDown ? 42.f : 4.f;
+		// Rest suspension equilibrium places actor origin at GroundZ + 0cm; only rescue if sinking below GroundZ - 5cm!
+		const float MinClearance = bUpsideDown ? 42.f : -5.f;
 		FHitResult FloorHit;
-		const FVector TraceTop = NextLoc + FVector(0.f, 0.f, 130.f);
+		const FVector TraceTop = NextLoc + FVector(0.f, 0.f, 65.f);
 		const FVector TraceBot = NextLoc - FVector(0.f, 0.f, 120.f);
-		bool bFloor = GetWorld()->LineTraceSingleByChannel(FloorHit, TraceTop, TraceBot, ECC_Visibility, FloorQ);
-		if (!bFloor)
-		{
-			bFloor = GetWorld()->LineTraceSingleByChannel(FloorHit, TraceTop, TraceBot, ECC_WorldStatic, FloorQ);
-		}
-		if (bFloor && FloorHit.ImpactNormal.Z > 0.35f && FloorHit.ImpactPoint.Z < NextLoc.Z + 85.f)
+		const bool bFloor = GetWorld()->LineTraceSingleByChannel(FloorHit, TraceTop, TraceBot, ECC_WorldStatic, FloorQ);
+		if (bFloor && FloorHit.ImpactNormal.Z > 0.45f && FloorHit.ImpactPoint.Z < NextLoc.Z + 50.f)
 		{
 			const float MinAllowedZ = FloorHit.ImpactPoint.Z + MinClearance;
 			if (NextLoc.Z < MinAllowedZ)
@@ -2791,12 +2935,14 @@ void APWRVehicle::ResolveWorldCollisions(float SubDt)
 	UWorld* W = GetWorld();
 	if (!W) return;
 	const FVector Step = Velocity * SubDt;
-	if (Step.SizeSquared() < 0.09f) return;
+	if (Step.SizeSquared() < 0.04f) return;
 
 	const FTransform XF = GetActorTransform();
-	// Raised & inset hull OBB so road ramps/curbs pass cleanly beneath the bumper without snagging!
-	const FVector Center = XF.TransformPosition(FVector(0.f, 0.f, HullHalfExtents.Z + 32.f));
-	const FVector BoxExt(HullHalfExtents.X - 16.f, HullHalfExtents.Y - 12.f, FMath::Max(20.f, HullHalfExtents.Z - 26.f));
+	// Raised & inset hull OBB (bottom clearance >= 42cm) so road seams, crowns, ramps & rolled curbs pass cleanly beneath!
+	const float BoxHalfZ = FMath::Max(18.f, HullHalfExtents.Z - 32.f);
+	const float CenterZ = FMath::Max(HullHalfExtents.Z + 38.f, 44.f + BoxHalfZ);
+	const FVector Center = XF.TransformPosition(FVector(0.f, 0.f, CenterZ));
+	const FVector BoxExt(FMath::Max(40.f, HullHalfExtents.X - 18.f), FMath::Max(30.f, HullHalfExtents.Y - 12.f), BoxHalfZ);
 
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(PWRCarHull), false, this);
 	Q.AddIgnoredActor(this);
@@ -2805,11 +2951,24 @@ void APWRVehicle::ResolveWorldCollisions(float SubDt)
 	for (const TObjectPtr<APWRCharacter>& P : PassengerPawns) { if (IsValid(P)) Q.AddIgnoredActor(P); }
 
 	FHitResult Hit;
-	const bool bHit = W->SweepSingleByChannel(Hit, Center, Center + Step * 1.25f, GetActorQuat(),
+	const bool bHit = W->SweepSingleByChannel(Hit, Center, Center + Step, GetActorQuat(),
 		ECC_WorldStatic, FCollisionShape::MakeBox(BoxExt), Q);
 
 	if (bHit && Hit.bBlockingHit)
 	{
+		// Never snag on painted road markings meshes (even on older levels before re-cook)
+		if (const UStaticMeshComponent* SMC = Cast<UStaticMeshComponent>(Hit.GetComponent()))
+		{
+			if (const UStaticMesh* SM = SMC->GetStaticMesh())
+			{
+				const FString MName = SM->GetName();
+				if (MName.Contains(TEXT("SiteMarkings")) || MName.StartsWith(TEXT("GMark_")))
+				{
+					return;
+				}
+			}
+		}
+
 		// Plowing into a static parked HISM car? Promote it to a live APWRVehicle so it flies & crumples!
 		if (UHierarchicalInstancedStaticMeshComponent* HISM = Cast<UHierarchicalInstancedStaticMeshComponent>(Hit.GetComponent()))
 		{
@@ -2829,54 +2988,71 @@ void APWRVehicle::ResolveWorldCollisions(float SubDt)
 			}
 		}
 
-		const FVector N = Hit.ImpactNormal.GetSafeNormal();
-		// Ignore drivable road slopes / curbs when right-side up unless slamming hard vertically or penetrating!
+		// Use Hit.Normal (well-defined sweep/depenetration normal; never noisy triangle-edge ImpactNormal!)
+		FVector N = Hit.Normal.GetSafeNormal();
+		if (N.IsNearlyZero()) N = Hit.ImpactNormal.GetSafeNormal();
 		const float Closing = -FVector::DotProduct(Velocity, N);
-		if (N.Z > 0.65f && GetActorUpVector().Z > 0.45f && Closing < 700.f && Hit.PenetrationDepth <= 1.0f)
+		const bool bUpright = (GetActorUpVector().Z > 0.45f);
+
+		// Ignore drivable road slopes / low curbs / road seams so cars NEVER ping-pong on asphalt!
+		if (bUpright && N.Z > 0.55f && Closing < 750.f)
+		{
+			return;
+		}
+		if (bUpright && Hit.ImpactPoint.Z < GetActorLocation().Z + 32.f && Closing < 650.f)
 		{
 			return;
 		}
 
-		if (Hit.PenetrationDepth > 0.1f)
+		// Gentle clamped depenetration (zero +2.5cm/+3cm teleport kick!)
+		if (Hit.bStartPenetrating && Hit.PenetrationDepth > 0.05f)
 		{
-			AddActorWorldOffset(N * (Hit.PenetrationDepth + 2.5f), false);
+			const float Push = FMath::Min(Hit.PenetrationDepth + 0.35f, 16.f);
+			AddActorWorldOffset(N * Push, false);
 		}
-		else if (Hit.Time < 1.f)
+		else if (Hit.Time < 1.f && Closing > 15.f)
 		{
-			AddActorWorldOffset(N * 3.f, false);
+			const float Rem = (1.f - Hit.Time) * FMath::Abs(FVector::DotProduct(Step, N));
+			if (Rem > 0.05f)
+			{
+				AddActorWorldOffset(N * FMath::Min(Rem + 0.25f, 12.f), false);
+			}
 		}
 
-		if (Closing > 30.f)
+		if (Closing > 20.f)
 		{
-			const bool bHardWall = (N.Z < 0.65f) || (Closing > 650.f);
-			const float Restitution = bHardWall ? 0.28f : 0.08f;
+			const bool bHardWall = (N.Z < 0.55f) || (Closing > 650.f);
+			// Speed-gated restitution: 0.0 at low speed so cars slide smoothly along walls instead of glitching back & forth!
+			const float Restitution = (bHardWall && Closing > 350.f)
+				? FMath::Lerp(0.0f, 0.22f, FMath::Clamp((Closing - 350.f) / 1400.f, 0.f, 1.f))
+				: 0.0f;
 			const FVector Vn = N * FVector::DotProduct(Velocity, N);
 			const FVector Vt = Velocity - Vn;
-			Velocity = Vt * (bHardWall ? 0.74f : 0.95f) - Vn * Restitution;
+			Velocity = Vt * (bHardWall ? 0.84f : 0.96f) - Vn * Restitution;
 
-			if (bHardWall && Closing > 240.f && WasRecentlyPlayerDriven())
+			if (bHardWall && Closing > 280.f && WasRecentlyPlayerDriven())
 			{
 				// Dramatic 3D off-center spin-out & rollover torque (only for player-driven cars; AI cars never self-destruct off-screen!)
 				const FVector LocalHit = XF.InverseTransformPosition(Hit.ImpactPoint);
 				const FVector LocalN = XF.InverseTransformVectorNoScale(N);
-				const FVector Torque = FVector::CrossProduct(LocalHit * 0.01f, LocalN * (Closing * 0.0042f));
-				AngularVel.Z += FMath::Clamp(Torque.Z, -5.0f, 5.0f);
-				AngularVel.X += FMath::Clamp(Torque.X * 0.65f, -4.0f, 4.0f);
-				AngularVel.Y += FMath::Clamp(Torque.Y * 0.55f, -3.5f, 3.5f);
+				const FVector Torque = FVector::CrossProduct(LocalHit * 0.01f, LocalN * (Closing * 0.0038f));
+				AngularVel.Z += FMath::Clamp(Torque.Z, -4.5f, 4.5f);
+				AngularVel.X += FMath::Clamp(Torque.X * 0.60f, -3.8f, 3.8f);
+				AngularVel.Y += FMath::Clamp(Torque.Y * 0.50f, -3.2f, 3.2f);
 				if (Closing > 1500.f && FMath::Abs(LocalHit.Y) > HullHalfExtents.Y * 0.45f)
 				{
-					Velocity.Z += FMath::Clamp(Closing * 0.18f, 150.f, 480.f);
-					AngularVel.X += FMath::Sign(LocalHit.Y) * FMath::Clamp(Closing * 0.0018f, 1.5f, 4.5f);
+					Velocity.Z += FMath::Clamp(Closing * 0.16f, 140.f, 450.f);
+					AngularVel.X += FMath::Sign(LocalHit.Y) * FMath::Clamp(Closing * 0.0016f, 1.4f, 4.2f);
 				}
 
 				ApplyCrashDamage(Hit.ImpactPoint, N, Closing);
 			}
 			else if (bHardWall && !WasRecentlyPlayerDriven())
 			{
-				// AI/unoccupied car gently deflects off curbs/walls without crashing or catching fire
-				Velocity *= 0.35f;
+				// AI/unoccupied car gently deflects off walls without crashing or catching fire
+				Velocity *= 0.45f;
 			}
-			else if (Closing > 110.f && N.Z < 0.5f && FMath::FRand() < 0.40f)
+			else if (Closing > 140.f && N.Z < 0.5f && FMath::FRand() < 0.35f)
 			{
 				SpawnSparks(Hit.ImpactPoint, N, 4);
 			}
@@ -2889,49 +3065,94 @@ void APWRVehicle::ResolveVehicleCollisions(float SubDt)
 	UWorld* W = GetWorld();
 	if (!W) return;
 	const FVector MyLoc = GetActorLocation();
-	const float MyRad = HullHalfExtents.X * 0.90f;
+	const FVector2D MyFwd2(GetActorForwardVector().X, GetActorForwardVector().Y);
+	const FVector2D AX0 = MyFwd2.GetSafeNormal();
+	const FVector2D AX1(-AX0.Y, AX0.X);
+	const float MyBroad = FMath::Sqrt(HullHalfExtents.X * HullHalfExtents.X + HullHalfExtents.Y * HullHalfExtents.Y);
 
 	for (TActorIterator<APWRVehicle> It(W); It; ++It)
 	{
 		APWRVehicle* Other = *It;
 		if (!Other || Other == this || Other < this) continue;
 
-		const FVector Delta = Other->GetActorLocation() - MyLoc;
-		const float Dist = Delta.Size2D();
-		if (Dist > MyRad + Other->HullHalfExtents.X * 0.90f) continue;
+		const FVector OtherLoc = Other->GetActorLocation();
+		const FVector Delta = OtherLoc - MyLoc;
+		if (FMath::Abs(Delta.Z) > 145.f) continue;
 
-		const FVector OtherInMe = GetActorTransform().InverseTransformPosition(Other->GetActorLocation());
-		if (FMath::Abs(OtherInMe.X) < HullHalfExtents.X + Other->HullHalfExtents.Y * 0.88f &&
-			FMath::Abs(OtherInMe.Y) < HullHalfExtents.Y + Other->HullHalfExtents.Y * 0.96f &&
-			FMath::Abs(OtherInMe.Z) < 135.f)
+		const float OtherBroad = FMath::Sqrt(
+			Other->HullHalfExtents.X * Other->HullHalfExtents.X +
+			Other->HullHalfExtents.Y * Other->HullHalfExtents.Y);
+		if (Delta.SizeSquared2D() > FMath::Square(MyBroad + OtherBroad + 15.f)) continue;
+
+		// Exact 2D Oriented Bounding Box (OBB) Separating Axis Theorem (SAT) test!
+		// Returns exact minimum translation vector (MTV) ONLY when hulls genuinely intersect — ZERO ghost pushing!
+		const FVector2D OtherFwd2(Other->GetActorForwardVector().X, Other->GetActorForwardVector().Y);
+		const FVector2D BX0 = OtherFwd2.GetSafeNormal();
+		const FVector2D BX1(-BX0.Y, BX0.X);
+		const FVector2D D2(Delta.X, Delta.Y);
+
+		const float aX = HullHalfExtents.X - 6.f;
+		const float aY = HullHalfExtents.Y - 4.f;
+		const float bX = Other->HullHalfExtents.X - 6.f;
+		const float bY = Other->HullHalfExtents.Y - 4.f;
+
+		const FVector2D Axes[4] = { AX0, AX1, BX0, BX1 };
+		float MinOverlap = FLT_MAX;
+		FVector2D BestAxis = FVector2D::UnitX();
+		bool bSeparated = false;
+
+		for (int32 k = 0; k < 4; ++k)
 		{
-			const FVector N = (Dist > 1.f) ? (Delta / Dist) : GetActorForwardVector();
-			const float MinDist = (HullHalfExtents.Y + Other->HullHalfExtents.Y) * 1.16f;
-			const float Overlap = FMath::Max(10.f, MinDist - Dist);
-			const float TotalMass = MassKg + Other->MassKg;
-			AddActorWorldOffset(-N * (Overlap * (Other->MassKg / TotalMass) * 0.55f), false);
-			Other->AddActorWorldOffset(N * (Overlap * (MassKg / TotalMass) * 0.55f), false);
-
-			const FVector RelVel = Velocity - Other->Velocity;
-			const float Closing = FVector::DotProduct(RelVel, N);
-			if (Closing > 35.f)
+			const FVector2D& Axis = Axes[k];
+			const float DistProj = FVector2D::DotProduct(D2, Axis);
+			const float Ra = aX * FMath::Abs(FVector2D::DotProduct(AX0, Axis)) + aY * FMath::Abs(FVector2D::DotProduct(AX1, Axis));
+			const float Rb = bX * FMath::Abs(FVector2D::DotProduct(BX0, Axis)) + bY * FMath::Abs(FVector2D::DotProduct(BX1, Axis));
+			const float Overlap = (Ra + Rb) - FMath::Abs(DistProj);
+			if (Overlap <= 0.f)
 			{
-				const float e = 0.34f;
-				const float J = (1.f + e) * Closing / (1.f / MassKg + 1.f / Other->MassKg);
-				Velocity -= N * (J / MassKg);
-				Other->Velocity += N * (J / Other->MassKg);
+				bSeparated = true;
+				break;
+			}
+			if (Overlap < MinOverlap)
+			{
+				MinOverlap = Overlap;
+				BestAxis = (DistProj >= 0.f) ? Axis : -Axis;
+			}
+		}
+		if (bSeparated || MinOverlap <= 0.05f) continue;
 
-				const FVector HitPt = (MyLoc + Other->GetActorLocation()) * 0.5f + FVector(0, 0, 75.f);
+		// MTV points from this -> Other
+		const FVector N(BestAxis.X, BestAxis.Y, 0.f);
+		const float Sep = FMath::Min(MinOverlap + 0.35f, 16.f);
+		const float TotalMass = MassKg + Other->MassKg;
+		AddActorWorldOffset(-N * (Sep * (Other->MassKg / TotalMass)), false);
+		Other->AddActorWorldOffset(N * (Sep * (MassKg / TotalMass)), false);
+
+		const FVector RelVel = Velocity - Other->Velocity;
+		const float Closing = FVector::DotProduct(RelVel, N);
+		if (Closing > 25.f)
+		{
+			// Low-speed nudge slides smoothly (e=0.05); high-speed crash bounces crisply (e=0.30)
+			const float e = (Closing > 350.f)
+				? FMath::Lerp(0.05f, 0.30f, FMath::Clamp((Closing - 350.f) / 1400.f, 0.f, 1.f))
+				: 0.05f;
+			const float J = (1.f + e) * Closing / (1.f / MassKg + 1.f / Other->MassKg);
+			Velocity -= N * (J / MassKg);
+			Other->Velocity += N * (J / Other->MassKg);
+
+			const FVector HitPt = (MyLoc + OtherLoc) * 0.5f + FVector(0, 0, 75.f);
+			if (Closing > 180.f)
+			{
 				const FVector LocalA = GetActorTransform().InverseTransformPosition(HitPt);
 				const FVector LocalNA = GetActorTransform().InverseTransformVectorNoScale(-N);
-				const FVector TqA = FVector::CrossProduct(LocalA * 0.01f, LocalNA * Closing * 0.0038f);
-				AngularVel.Z += FMath::Clamp(TqA.Z, -5.f, 5.f);
+				const FVector TqA = FVector::CrossProduct(LocalA * 0.01f, LocalNA * Closing * 0.0036f);
+				AngularVel.Z += FMath::Clamp(TqA.Z, -4.5f, 4.5f);
 				AngularVel.X += FMath::Clamp(TqA.X * 0.55f, -3.5f, 3.5f);
 
 				const FVector LocalB = Other->GetActorTransform().InverseTransformPosition(HitPt);
 				const FVector LocalNB = Other->GetActorTransform().InverseTransformVectorNoScale(N);
-				const FVector TqB = FVector::CrossProduct(LocalB * 0.01f, LocalNB * Closing * 0.0038f);
-				Other->AngularVel.Z += FMath::Clamp(TqB.Z, -5.f, 5.f);
+				const FVector TqB = FVector::CrossProduct(LocalB * 0.01f, LocalNB * Closing * 0.0036f);
+				Other->AngularVel.Z += FMath::Clamp(TqB.Z, -4.5f, 4.5f);
 				Other->AngularVel.X += FMath::Clamp(TqB.X * 0.65f, -4.f, 4.f);
 
 				// T-bone flip! High-speed side impact pops the struck car up & rolls it!
@@ -2940,24 +3161,24 @@ void APWRVehicle::ResolveVehicleCollisions(float SubDt)
 					Other->Velocity.Z += FMath::Clamp(Closing * 0.16f, 120.f, 440.f);
 					Other->AngularVel.X += FMath::Sign(LocalB.Y + 0.1f) * FMath::Clamp(Closing * 0.0018f, 1.5f, 4.5f);
 				}
+			}
 
-				// AI-to-AI bumps NEVER cause off-screen pileups, fire, or wrecks; only player-involved collisions do!
-				const bool bPlayerInvolved = WasRecentlyPlayerDriven() || Other->WasRecentlyPlayerDriven();
-				if (bPlayerInvolved)
+			// AI-to-AI bumps NEVER cause off-screen pileups, fire, or wrecks; only player-involved collisions do!
+			const bool bPlayerInvolved = WasRecentlyPlayerDriven() || Other->WasRecentlyPlayerDriven();
+			if (bPlayerInvolved)
+			{
+				if (Other->bAIDrive && Closing > 300.f) Other->bAIDrive = false;
+				if (bAIDrive && Closing > 300.f) bAIDrive = false;
+				if (Closing > 220.f)
 				{
-					if (Other->bAIDrive && Closing > 300.f) Other->bAIDrive = false;
-					if (bAIDrive && Closing > 300.f) bAIDrive = false;
-					if (Closing > 180.f)
-					{
-						ApplyCrashDamage(HitPt, -N, Closing);
-						Other->ApplyCrashDamage(HitPt, N, Closing);
-					}
+					ApplyCrashDamage(HitPt, -N, Closing);
+					Other->ApplyCrashDamage(HitPt, N, Closing);
 				}
-				else
-				{
-					Velocity *= 0.45f;
-					Other->Velocity *= 0.45f;
-				}
+			}
+			else
+			{
+				Velocity *= 0.55f;
+				Other->Velocity *= 0.55f;
 			}
 		}
 	}
@@ -4135,37 +4356,53 @@ void APWRVehicle::TickCamera(float Dt)
 
 		if (ActionState == EPWRCarAction::None)
 		{
+			const float FwdV = FVector::DotProduct(Velocity, GetActorForwardVector());
+			if (FwdV < -180.f)
+			{
+				ReverseCamTimer = FMath::Min(ReverseCamTimer + Dt, 2.f);
+			}
+			else
+			{
+				ReverseCamTimer = FMath::Max(0.f, ReverseCamTimer - Dt * 3.f);
+			}
+
 			CamIdleTimer += Dt;
 			if (CamIdleTimer > 1.25f && Velocity.Size2D() > 140.f)
 			{
 				if (AController* C = GetController())
 				{
-					const float TargetYaw = (FVector::DotProduct(Velocity, GetActorForwardVector()) >= -20.f)
-						? GetActorRotation().Yaw
-						: (GetActorRotation().Yaw + 180.f);
+					// Only flip chase camera 180 deg after sustained reverse (> 0.65s), never whipping on quick taps!
+					const float TargetYaw = (ReverseCamTimer > 0.65f)
+						? (GetActorRotation().Yaw + 180.f)
+						: GetActorRotation().Yaw;
 					const FRotator Want(-10.5f, TargetYaw, 0.f);
-					C->SetControlRotation(FMath::RInterpTo(C->GetControlRotation(), Want, Dt, 3.8f));
+					C->SetControlRotation(FMath::RInterpTo(C->GetControlRotation(), Want, Dt, 4.2f));
 				}
 			}
 		}
 	}
 
-	// Impact shake + subtle high-speed road rumble!
+	// Smooth harmonic high-speed suspension rumble + punchy crash impact shake (zero random micro-jitter!)
 	if (Cam)
 	{
-		const float Rumble = (SpeedAlpha > 0.35f) ? ((SpeedAlpha - 0.35f) * (CamMode == 2 ? 0.22f : 0.45f)) : 0.f;
-		const float Mag = CamShakeMag + Rumble;
-		if (Mag > 0.04f)
+		const float Rumble = (SpeedAlpha > 0.35f) ? ((SpeedAlpha - 0.35f) * (CamMode == 2 ? 0.16f : 0.32f)) : 0.f;
+		RoadRumblePhase += Dt * (16.f + SpeedAlpha * 26.f);
+		FVector Offset = FVector::ZeroVector;
+		if (Rumble > 0.01f)
 		{
-			Cam->SetRelativeLocation(FVector(
-				FMath::FRandRange(-Mag, Mag) * 2.2f,
-				FMath::FRandRange(-Mag, Mag) * 3.0f,
-				FMath::FRandRange(-Mag, Mag) * 3.0f));
+			Offset += FVector(
+				FMath::Sin(RoadRumblePhase * 0.7f) * Rumble * 0.8f,
+				FMath::Cos(RoadRumblePhase * 1.1f) * Rumble * 1.1f,
+				FMath::Sin(RoadRumblePhase * 1.9f) * Rumble * 1.2f);
 		}
-		else
+		if (CamShakeMag > 0.04f)
 		{
-			Cam->SetRelativeLocation(FVector::ZeroVector);
+			Offset += FVector(
+				FMath::FRandRange(-CamShakeMag, CamShakeMag) * 2.2f,
+				FMath::FRandRange(-CamShakeMag, CamShakeMag) * 3.0f,
+				FMath::FRandRange(-CamShakeMag, CamShakeMag) * 3.0f);
 		}
+		Cam->SetRelativeLocation(Offset);
 		CamShakeMag = FMath::FInterpTo(CamShakeMag, 0.f, Dt, 8.5f);
 	}
 }

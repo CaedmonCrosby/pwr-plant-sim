@@ -604,7 +604,18 @@ APWRVehicle* APWRTraffic::PromoteCarToVehicle(int32 CarIdx)
 		APWRVehicle::ParseCarMeshName(CarMeshes[C.Mesh]->GetName(), Color, Kind);
 	}
 	const float Spd = FMath::Max(100.f, C.CurSpeed);
-	const FTransform XF(C.LastRot, C.LastPos + FVector(0, 0, 8.f), FVector::OneVector);
+	FVector SpawnLoc = C.LastPos + FVector(0, 0, 2.f);
+	if (UWorld* W = GetWorld())
+	{
+		FHitResult RoadHit;
+		FCollisionQueryParams RQ(SCENE_QUERY_STAT(PWRTrafficPromote), false, this);
+		if (W->LineTraceSingleByChannel(RoadHit, C.LastPos + FVector(0, 0, 120.f), C.LastPos - FVector(0, 0, 180.f), ECC_WorldStatic, RQ)
+			&& RoadHit.ImpactNormal.Z > 0.55f)
+		{
+			SpawnLoc.Z = RoadHit.ImpactPoint.Z + 1.5f;
+		}
+	}
+	const FTransform XF(C.LastRot, SpawnLoc, FVector::OneVector);
 	APWRVehicle* V = APWRVehicle::SpawnDrivableCar(GetWorld(), XF, Color, Kind, C.LastRot.Vector() * Spd);
 	if (V)
 	{
@@ -882,7 +893,7 @@ void APWRTraffic::Tick(float Dt)
 				bool bTooCloseToLive = false;
 				for (const FLiveObs& LO : LiveObstacles)
 				{
-					if (FVector::DistSquared2D(Pos, LO.Pos) < 620.f * 620.f)
+					if (FVector::DistSquared2D(Pos, LO.Pos) < 740.f * 740.f)
 					{
 						bTooCloseToLive = true;
 						break;
