@@ -684,59 +684,83 @@ void APWRHUD::DrawHUD()
 				DrawText(TEXT("SAF SECURITY DETENTION — HOLDING CELL 01   [LOCKED]"), FLinearColor(1.0f, 0.42f, 0.35f, 1.f), BX + 20.f, BY + 12.f, Font, 1.08f);
 				DrawText(FString::Printf(TEXT("RELEASE IN: %.1fs"), FMath::Max(0.f, Char->GetArrestTimer())), FLinearColor(0.95f, 0.88f, 0.55f, 1.f), BX + BW - 165.f, BY + 12.f, Font, 1.05f);
 				DrawText(FString::Printf(TEXT("CHARGE: %s"), *Char->GetArrestReason()), FLinearColor(0.92f, 0.95f, 0.99f, 1.f), BX + 20.f, BY + 42.f, Font, 0.92f);
-				DrawText(FString::Printf(TEXT("CONFISCATED: %s   |   HANDCUFFED"), *Char->GetConfiscatedSummary()), FLinearColor(0.70f, 0.80f, 0.92f, 1.f), BX + 20.f, BY + 66.f, Font, 0.86f);
+				DrawText(FString::Printf(TEXT("PROPERTY HELD: %s   |   DETENTION ORANGE • HANDCUFFED"), *Char->GetConfiscatedSummary()), FLinearColor(0.98f, 0.72f, 0.36f, 1.f), BX + 20.f, BY + 66.f, Font, 0.84f);
 
-				// Subtle bottom prompt explaining controls inside the cell
+				// Subtle bottom prompt explaining interactive controls inside the cell
 				const FString CellHint = Char->HasCooperatedWithGuard()
-					? TEXT("Walk freely inside Holding Cell 01  •  [E] Check status with Detention Officer  •  Door unlocks automatically")
-					: TEXT("Walk freely inside Holding Cell 01  •  [E] Cooperate with Detention Officer (-6s)  •  Look through bars at guard");
-				DrawRect(FLinearColor(0.03f, 0.04f, 0.07f, 0.78f), W * 0.5f - 350.f, H - 104.f, 700.f, 30.f);
-				DrawText(CellHint, FLinearColor(0.84f, 0.93f, 1.0f, 1.f), W * 0.5f - 332.f, H - 96.f, Font, 0.88f);
+					? TEXT("Walk freely inside Cell 01  •  [E] Speak to Guard  •  [F] Rattle Bars  •  [C] Sit on Cot / Bench")
+					: TEXT("Walk freely inside Cell 01  •  [E] Cooperate with Guard (-6s)  •  [F] Rattle Bars  •  [C] Sit on Cot / Bench");
+				DrawRect(FLinearColor(0.03f, 0.04f, 0.07f, 0.80f), W * 0.5f - 365.f, H - 96.f, 730.f, 30.f);
+				DrawText(CellHint, FLinearColor(0.84f, 0.93f, 1.0f, 1.f), W * 0.5f - 348.f, H - 88.f, Font, 0.86f);
 			}
 			else if (Stage == EPWRArrestStage::Released)
 			{
-				const float BW = 660.f, BH = 64.f;
+				const float BW = 680.f, BH = 64.f;
 				const float BX = (W - BW) * 0.5f, BY = 28.f;
 				DrawRect(FLinearColor(0.04f, 0.10f, 0.06f, 0.90f), BX, BY, BW, BH);
 				DrawRect(FLinearColor(0.18f, 0.95f, 0.42f, 1.f), BX, BY, BW, 3.f);
-				DrawText(TEXT("DETENTION COMPLETE — CUFFS REMOVED & CELL DOOR UNLOCKED"), FLinearColor(0.35f, 1.0f, 0.55f, 1.f), BX + 26.f, BY + 12.f, Font, 1.02f);
-				DrawText(TEXT("Walk out through the open cell door onto SAF Security Plaza."), FLinearColor(0.86f, 0.96f, 0.90f, 1.f), BX + 26.f, BY + 36.f, Font, 0.90f);
+				DrawText(TEXT("DETENTION COMPLETE — CUFFS OFF • GEAR RETURNED • CELL DOOR OPEN"), FLinearColor(0.35f, 1.0f, 0.55f, 1.f), BX + 20.f, BY + 12.f, Font, 0.98f);
+				DrawText(TEXT("Walk out through the open cell door onto SAF Security Plaza."), FLinearColor(0.86f, 0.96f, 0.90f, 1.f), BX + 20.f, BY + 36.f, Font, 0.90f);
 			}
+		}
+
+		// ---- Cinema-Grade Spoken Officer Dialogue Subtitle Bar (always visible when Security Officer speaks!)
+		if (Char->GetOfficerSubtitleTimer() > 0.f && !Char->GetOfficerSubtitleText().IsEmpty())
+		{
+			const float Alpha = FMath::Clamp(Char->GetOfficerSubtitleTimer() * 2.0f, 0.f, 1.f);
+			const FString SubLine = FString::Printf(TEXT("%s:  \"%s\""), *Char->GetOfficerSubtitleSpeaker(), *Char->GetOfficerSubtitleText());
+			const float SW = FMath::Clamp(SubLine.Len() * 7.8f + 44.f, 440.f, W - 80.f);
+			const float SH = 38.f;
+			const float SX = (W - SW) * 0.5f;
+			const float SY = H - 148.f;
+			DrawRect(FLinearColor(0.02f, 0.03f, 0.05f, 0.86f * Alpha), SX, SY, SW, SH);
+			DrawRect(FLinearColor(0.28f, 0.72f, 1.0f, 0.95f * Alpha), SX, SY, 4.f, SH);
+			DrawText(SubLine, FLinearColor(0.95f, 0.97f, 1.0f, Alpha), SX + 16.f, SY + 10.f, Font, 0.92f);
 		}
 
 		const uint32 Mask = Char->GetEquippedItemMask();
 		const int32 ActiveSlot = Char->GetActiveItemSlot();
-		struct FSlotInfo { const TCHAR* Key; const TCHAR* Label; uint32 Bit; bool bMetal; bool bProhib; };
-		static const FSlotInfo Slots[6] = {
-			{TEXT("1"), TEXT("Badge"),      EPWRItem::Badge,      false, false},
-			{TEXT("2"), TEXT("Wrench"),     EPWRItem::Wrench,     true,  false},
-			{TEXT("3"), TEXT("Radio"),      EPWRItem::Radio,      true,  false},
-			{TEXT("4"), TEXT("Geiger"),     EPWRItem::Geiger,     true,  false},
-			{TEXT("5"), TEXT("MCR Key"),    EPWRItem::Keycard,    false, false},
-			{TEXT("6"), TEXT("Case"),       EPWRItem::Contraband, true,  true},
-		};
 		const float BarX = 22.f, BarY = H - 56.f, SlotW = 92.f, SlotH = 34.f;
-		for (int32 i = 0; i < 6; ++i)
+		if (Char->IsWearingPrisonClothes())
 		{
-			const bool bOn = (Mask & Slots[i].Bit) != 0;
-			const bool bHeld = (ActiveSlot == (i + 1)) && bOn;
-			const float SX = BarX + i * (SlotW + 6.f);
-			const FLinearColor Bg = bHeld
-				? FLinearColor(0.10f, 0.32f, 0.44f, 0.94f)
-				: (bOn
-					? (Slots[i].bProhib ? FLinearColor(0.45f, 0.08f, 0.08f, 0.88f)
-					   : (Slots[i].bMetal ? FLinearColor(0.32f, 0.24f, 0.06f, 0.88f) : FLinearColor(0.08f, 0.30f, 0.18f, 0.88f)))
-					: FLinearColor(0.04f, 0.05f, 0.07f, 0.62f));
-			DrawRect(Bg, SX, BarY, SlotW, SlotH);
-			if (bOn)
+			// Shift equipment & hard hat are logged into Security Property at the booking desk while detained!
+			DrawRect(FLinearColor(0.18f, 0.09f, 0.03f, 0.88f), BarX, BarY, 410.f, SlotH);
+			DrawRect(FLinearColor(1.0f, 0.52f, 0.12f, 1.f), BarX, BarY, 410.f, 3.f);
+			DrawText(TEXT("SHIFT GEAR & HARD HAT LOGGED AT BOOKING DESK"), FLinearColor(1.0f, 0.82f, 0.60f, 1.f), BarX + 12.f, BarY + 9.f, Font, 0.84f);
+		}
+		else
+		{
+			struct FSlotInfo { const TCHAR* Key; const TCHAR* Label; uint32 Bit; bool bMetal; bool bProhib; };
+			static const FSlotInfo Slots[6] = {
+				{TEXT("1"), TEXT("Badge"),      EPWRItem::Badge,      false, false},
+				{TEXT("2"), TEXT("Wrench"),     EPWRItem::Wrench,     true,  false},
+				{TEXT("3"), TEXT("Radio"),      EPWRItem::Radio,      true,  false},
+				{TEXT("4"), TEXT("Geiger"),     EPWRItem::Geiger,     true,  false},
+				{TEXT("5"), TEXT("MCR Key"),    EPWRItem::Keycard,    false, false},
+				{TEXT("6"), TEXT("Case"),       EPWRItem::Contraband, true,  true},
+			};
+			for (int32 i = 0; i < 6; ++i)
 			{
-				const FLinearColor TopBar = bHeld ? FLinearColor(0.22f, 0.85f, 1.0f, 1.f)
-					: (Slots[i].bProhib ? FLinearColor(1.f, 0.2f, 0.15f, 1.f)
-					   : (Slots[i].bMetal ? FLinearColor(1.f, 0.78f, 0.2f, 1.f) : FLinearColor(0.25f, 0.92f, 0.45f, 1.f)));
-				DrawRect(TopBar, SX, BarY, SlotW, bHeld ? 4.f : 3.f);
+				const bool bOn = (Mask & Slots[i].Bit) != 0;
+				const bool bHeld = (ActiveSlot == (i + 1)) && bOn;
+				const float SX = BarX + i * (SlotW + 6.f);
+				const FLinearColor Bg = bHeld
+					? FLinearColor(0.10f, 0.32f, 0.44f, 0.94f)
+					: (bOn
+						? (Slots[i].bProhib ? FLinearColor(0.45f, 0.08f, 0.08f, 0.88f)
+						   : (Slots[i].bMetal ? FLinearColor(0.32f, 0.24f, 0.06f, 0.88f) : FLinearColor(0.08f, 0.30f, 0.18f, 0.88f)))
+						: FLinearColor(0.04f, 0.05f, 0.07f, 0.62f));
+				DrawRect(Bg, SX, BarY, SlotW, SlotH);
+				if (bOn)
+				{
+					const FLinearColor TopBar = bHeld ? FLinearColor(0.22f, 0.85f, 1.0f, 1.f)
+						: (Slots[i].bProhib ? FLinearColor(1.f, 0.2f, 0.15f, 1.f)
+						   : (Slots[i].bMetal ? FLinearColor(1.f, 0.78f, 0.2f, 1.f) : FLinearColor(0.25f, 0.92f, 0.45f, 1.f)));
+					DrawRect(TopBar, SX, BarY, SlotW, bHeld ? 4.f : 3.f);
+				}
+				const FLinearColor TxtCol = bOn ? FLinearColor::White : FLinearColor(0.55f, 0.60f, 0.66f, 0.85f);
+				DrawText(FString::Printf(TEXT("[%s] %s"), Slots[i].Key, Slots[i].Label), TxtCol, SX + 7.f, BarY + 9.f, Font, 0.82f);
 			}
-			const FLinearColor TxtCol = bOn ? FLinearColor::White : FLinearColor(0.55f, 0.60f, 0.66f, 0.85f);
-			DrawText(FString::Printf(TEXT("[%s] %s"), Slots[i].Key, Slots[i].Label), TxtCol, SX + 7.f, BarY + 9.f, Font, 0.82f);
 		}
 
 		const float HP = Char->GetPlayerHealth();

@@ -112,6 +112,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsRagdolling() const { return bRagdoll; }
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsArrested() const { return bArrested; }
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsHandcuffed() const { return ArrestStage == EPWRArrestStage::Cuffing || ArrestStage == EPWRArrestStage::EscortFade || ArrestStage == EPWRArrestStage::InHoldingCell; }
+	UFUNCTION(BlueprintPure, Category = "PWR") bool IsWearingPrisonClothes() const { return bWearingPrisonClothes; }
 	UFUNCTION(BlueprintPure, Category = "PWR") EPWRArrestStage GetArrestStage() const { return ArrestStage; }
 	float GetArrestTimer() const { return ArrestTimer; }
 	float GetArrestStageTotal() const { return ArrestStageTotal; }
@@ -119,6 +120,10 @@ public:
 	bool HasCooperatedWithGuard() const { return bCooperatedWithGuard; }
 	const FString& GetArrestReason() const { return ArrestReason; }
 	const FString& GetConfiscatedSummary() const { return ConfiscatedSummary; }
+	void SetOfficerSubtitle(const FString& Speaker, const FString& Text, float DurationSec);
+	const FString& GetOfficerSubtitleSpeaker() const { return OfficerSubtitleSpeaker; }
+	const FString& GetOfficerSubtitleText() const { return OfficerSubtitleText; }
+	float GetOfficerSubtitleTimer() const { return OfficerSubtitleTimer; }
 	void TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reason);
 	UFUNCTION(Exec) void PWRArrestTest();
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsFlashlightOn() const { return bFlashlightOn; }
@@ -276,6 +281,8 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> FPCuffRingL;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> FPCuffRingR;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> FPCuffChain;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> FPPrisonSleeveL;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UStaticMeshComponent> FPPrisonSleeveR;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components") TObjectPtr<UTextRenderComponent> OverheadNameTag;
 
 	void ApplyPlayerLook();
@@ -333,12 +340,18 @@ protected:
 	UPROPERTY(ReplicatedUsing = OnRep_PassengerSeat) int32 PassengerSeatIndex = -1;
 	UPROPERTY(Replicated) bool bArrested = false;
 	UPROPERTY(ReplicatedUsing = OnRep_ArrestState) EPWRArrestStage ArrestStage = EPWRArrestStage::None;
+	UPROPERTY(ReplicatedUsing = OnRep_ArrestState) bool bWearingPrisonClothes = false;
 	UPROPERTY(Replicated) float ArrestTimer = 0.f;
 	UPROPERTY(Replicated) float ArrestStageTotal = 0.f;
 	UPROPERTY(Replicated) FString ArrestReason;
 	UPROPERTY(Replicated) FString ConfiscatedSummary;
 	UPROPERTY(Replicated) bool bCooperatedWithGuard = false;
 	bool bEscortTransferred = false;
+	bool bSeizedContraband = false;
+	float BarRattleCooldown = 0.f;
+	FString OfficerSubtitleSpeaker;
+	FString OfficerSubtitleText;
+	float OfficerSubtitleTimer = 0.f;
 	TWeakObjectPtr<APWRNPC> DetainingOfficer;
 	TWeakObjectPtr<class APWRHoldingCell> ActiveHoldingCell;
 	UFUNCTION() void OnRep_ArrestState();

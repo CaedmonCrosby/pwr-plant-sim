@@ -330,17 +330,21 @@ APWRCharacter::APWRCharacter()
 	FPHandPropR->SetVisibility(false);
 	FPHandPropL->SetVisibility(false);
 
-	// 3D Metallic Handcuffs (3rd-person wrist shackles + linking chain, and 1st-person foreground wrist cuffs!)
-	CuffRingL   = MakeAccessory(TEXT("CuffRingL"),   GetMesh(), true);
-	CuffRingR   = MakeAccessory(TEXT("CuffRingR"),   GetMesh(), true);
-	CuffChain   = MakeAccessory(TEXT("CuffChain"),   GetMesh(), true);
-	FPCuffRingL = MakeAccessory(TEXT("FPCuffRingL"), Cam, false);
-	FPCuffRingR = MakeAccessory(TEXT("FPCuffRingR"), Cam, false);
-	FPCuffChain = MakeAccessory(TEXT("FPCuffChain"), Cam, false);
+	// 3D Metallic Handcuffs (3rd-person wrist shackles + linking chain, and 1st-person foreground wrist cuffs + orange prison sleeves!)
+	CuffRingL       = MakeAccessory(TEXT("CuffRingL"),       GetMesh(), true);
+	CuffRingR       = MakeAccessory(TEXT("CuffRingR"),       GetMesh(), true);
+	CuffChain       = MakeAccessory(TEXT("CuffChain"),       GetMesh(), true);
+	FPCuffRingL     = MakeAccessory(TEXT("FPCuffRingL"),     Cam, false);
+	FPCuffRingR     = MakeAccessory(TEXT("FPCuffRingR"),     Cam, false);
+	FPCuffChain     = MakeAccessory(TEXT("FPCuffChain"),     Cam, false);
+	FPPrisonSleeveL = MakeAccessory(TEXT("FPPrisonSleeveL"), Cam, false);
+	FPPrisonSleeveR = MakeAccessory(TEXT("FPPrisonSleeveR"), Cam, false);
 	FPCuffRingL->SetOnlyOwnerSee(true);
 	FPCuffRingR->SetOnlyOwnerSee(true);
 	FPCuffChain->SetOnlyOwnerSee(true);
-	for (UStaticMeshComponent* C : { CuffRingL, CuffRingR, CuffChain, FPCuffRingL, FPCuffRingR, FPCuffChain })
+	FPPrisonSleeveL->SetOnlyOwnerSee(true);
+	FPPrisonSleeveR->SetOnlyOwnerSee(true);
+	for (UStaticMeshComponent* C : { CuffRingL, CuffRingR, CuffChain, FPCuffRingL, FPCuffRingR, FPCuffChain, FPPrisonSleeveL, FPPrisonSleeveR })
 	{
 		if (C) C->SetVisibility(false);
 	}
@@ -372,6 +376,7 @@ void APWRCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 	DOREPLIFETIME(APWRCharacter, PassengerSeatIndex);
 	DOREPLIFETIME(APWRCharacter, bArrested);
 	DOREPLIFETIME(APWRCharacter, ArrestStage);
+	DOREPLIFETIME(APWRCharacter, bWearingPrisonClothes);
 	DOREPLIFETIME(APWRCharacter, ArrestTimer);
 	DOREPLIFETIME(APWRCharacter, ArrestStageTotal);
 	DOREPLIFETIME(APWRCharacter, ArrestReason);
@@ -619,6 +624,39 @@ void APWRCharacter::ApplyPlayerLook()
 {
 	const FPWRRoleDescriptor& Desc = PWRGetRoleDescriptor(CurrentRole);
 	USkeletalMeshComponent* M = GetMesh();
+
+	// When booked into SAF Holding Cell 01: wear DOC Detention Orange Jumpsuit & strip ALL shift gear (no hard hat, vest, belt, glasses, badge)!
+	if (bWearingPrisonClothes)
+	{
+		UMaterialInterface* OrangeJumpsuit = LoadCharMI(TEXT("MI_cloth_orange"));
+		UMaterialInterface* DarkTrim       = LoadCharMI(TEXT("MI_anodized_black"));
+		if (M && OrangeJumpsuit)
+		{
+			const int32 N = M->GetNumMaterials();
+			for (int32 i = 0; i < N; ++i)
+			{
+				M->SetMaterial(i, (i == 0) ? OrangeJumpsuit : (DarkTrim ? DarkTrim : OrangeJumpsuit));
+			}
+		}
+		if (Hat)           Hat->SetVisibility(false);
+		if (SafetyGlasses) SafetyGlasses->SetVisibility(false);
+		if (Vest)          Vest->SetVisibility(false);
+		if (DutyBelt)      DutyBelt->SetVisibility(false);
+		if (ChestBadge)    ChestBadge->SetVisibility(false);
+		if (Hair)
+		{
+			if (UStaticMesh* Hs = LoadCharMesh(TEXT("hair_short_brown")))
+			{
+				Hair->SetStaticMesh(Hs);
+				PWRAttachMeshOffsetFromRefBone(M, Hair, TEXT("head"),
+					FVector(0.f, -0.8f, 8.6f), FRotator(0.f, 90.f, 0.f), FVector(1.06f));
+				Hair->SetVisibility(true);
+				Hair->SetOwnerNoSee(bFirstPerson);
+			}
+		}
+		return;
+	}
+
 	UMaterialInterface* PrimaryUni = LoadCharMI(Desc.PrimaryUniformMat);
 	UMaterialInterface* AccentUni  = LoadCharMI(Desc.AccentUniformMat);
 	if (M && PrimaryUni)
@@ -824,6 +862,7 @@ void APWRCharacter::BeginPlay()
 
 void APWRCharacter::SelectOrToggleSlot(int32 Slot1To6)
 {
+	if (IsHandcuffed() || bWearingPrisonClothes) return;
 	const uint32 Bit = SlotToItemBit(Slot1To6);
 	if (Bit == EPWRItem::None) return;
 
@@ -1102,6 +1141,7 @@ void APWRCharacter::SetFlashlight(bool bEnable, bool bPlaySound)
 
 void APWRCharacter::ToggleFlashlight()
 {
+	if (IsHandcuffed() || bWearingPrisonClothes) return;
 	SetFlashlight(!bFlashlightOn, true);
 }
 
@@ -1749,20 +1789,30 @@ void APWRCharacter::OnInteract()
 		{
 			bCooperatedWithGuard = true;
 			ArrestTimer = FMath::Max(2.5f, ArrestTimer - 6.0f);
+			const FString CoopText = TEXT("Cooperation noted. I'll call the shift lieutenant and expedite your clearance check.");
 			if (Guard)
 			{
-				Guard->SayDetentionLine(TEXT("Appreciated. I've logged your cooperation — expediting your clearance review now."), FColor(130, 235, 165), 4.5f);
+				Guard->SpeakDetentionVoiced(TEXT("arrest_coop"), CoopText, this, 6.2f, false);
 			}
-			else if (GEngine)
+			else
 			{
-				GEngine->AddOnScreenDebugMessage(-1, 4.f, FColor(130, 235, 165), TEXT("Detention Officer: Cooperation logged — detention time reduced by 6 seconds."));
+				if (USoundWave* W = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_coop.m1_arrest_coop")))
+					UGameplayStatics::PlaySound2D(this, W, 1.15f);
+				SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), CoopText, 6.2f);
 			}
 		}
 		else
 		{
+			const FString WaitText = TEXT("Hang tight behind the bars. Your cell door unlocks as soon as your hold timer clears.");
 			if (Guard)
 			{
-				Guard->SayDetentionLine(FString::Printf(TEXT("Hang tight behind the bars — your door unlocks in %.0f seconds."), FMath::CeilToFloat(ArrestTimer)), FColor(160, 210, 255), 3.2f);
+				Guard->SpeakDetentionVoiced(TEXT("arrest_wait"), WaitText, this, 5.5f, false);
+			}
+			else
+			{
+				if (USoundWave* W = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_wait.m1_arrest_wait")))
+					UGameplayStatics::PlaySound2D(this, W, 1.15f);
+				SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), WaitText, 5.5f);
 			}
 		}
 		return;
@@ -2029,6 +2079,34 @@ void APWRCharacter::StopActionAnim()
 
 void APWRCharacter::OnMelee()
 {
+	// Inside Holding Cell 01, [F] / LMB rattles the steel cell bars & gets a spoken warning from the Detention Officer!
+	if (ArrestStage == EPWRArrestStage::InHoldingCell && BarRattleCooldown <= 0.f)
+	{
+		if (APlayerController* PC = Cast<APlayerController>(GetController()))
+		{
+			if (APWRHUD* HUD = Cast<APWRHUD>(PC->GetHUD()))
+			{
+				if (HUD->IsMenuOpen()) return;
+			}
+		}
+		BarRattleCooldown = 3.2f;
+		if (APWRHoldingCell* Cell = ActiveHoldingCell.Get())
+		{
+			Cell->PlayBarRattleSound();
+		}
+		const FString BarsText = TEXT("Hey! Keep your hands off the bars. Clearance review is still processing.");
+		if (APWRNPC* Guard = DetainingOfficer.Get())
+		{
+			Guard->SpeakDetentionVoiced(TEXT("arrest_bars"), BarsText, this, 5.2f, false);
+		}
+		else
+		{
+			if (USoundWave* W = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_bars.m1_arrest_bars")))
+				UGameplayStatics::PlaySound2D(this, W, 1.15f);
+			SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), BarsText, 5.2f);
+		}
+		return;
+	}
 	if (bRagdoll || bMantling || bOnLadder || bArrested || IsPassengerInVehicle() || MeleeCooldown > 0.f || !GetWorld()) return;
 	// Ignore mouse clicks while Pause/Main Menu is open!
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
@@ -2446,10 +2524,30 @@ void APWRCharacter::UpdateHandcuffsVisual()
 			FPCuffRingR->SetVisibility(bFirstPerson);
 			FPCuffChain->SetVisibility(bFirstPerson);
 		}
+
+		// 1st-person Orange Prison Jumpsuit Sleeves right behind the chrome cuffs once booked into Cell 01!
+		if (FPPrisonSleeveL && FPPrisonSleeveR)
+		{
+			UMaterialInterface* OrangeMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PWRSite/Materials/MI_cloth_orange.MI_cloth_orange"));
+			FPPrisonSleeveL->SetStaticMesh(Cyl);
+			FPPrisonSleeveR->SetStaticMesh(Cyl);
+			if (OrangeMat)
+			{
+				FPPrisonSleeveL->SetMaterial(0, OrangeMat);
+				FPPrisonSleeveR->SetMaterial(0, OrangeMat);
+			}
+			FPPrisonSleeveL->SetRelativeScale3D(FVector(0.11f, 0.11f, 0.24f));
+			FPPrisonSleeveR->SetRelativeScale3D(FVector(0.11f, 0.11f, 0.24f));
+			FPPrisonSleeveL->SetRelativeRotation(FRotator(68.f, 18.f, 0.f));
+			FPPrisonSleeveR->SetRelativeRotation(FRotator(68.f, -18.f, 0.f));
+			const bool bShowSleeves = bFirstPerson && bWearingPrisonClothes;
+			FPPrisonSleeveL->SetVisibility(bShowSleeves);
+			FPPrisonSleeveR->SetVisibility(bShowSleeves);
+		}
 	}
 	else
 	{
-		for (UStaticMeshComponent* C : { CuffRingL, CuffRingR, CuffChain, FPCuffRingL, FPCuffRingR, FPCuffChain })
+		for (UStaticMeshComponent* C : { CuffRingL, CuffRingR, CuffChain, FPCuffRingL, FPCuffRingR, FPCuffChain, FPPrisonSleeveL, FPPrisonSleeveR })
 		{
 			if (C) C->SetVisibility(false);
 		}
@@ -2473,7 +2571,7 @@ void APWRCharacter::TickHandcuffs(float Dt)
 		CuffChain->SetWorldScale3D(FVector(Dist / 100.f, 0.022f, 0.022f));
 	}
 
-	// Natural breathing & walking sway on the 1st-person foreground handcuffs
+	// Natural breathing & walking sway on the 1st-person foreground handcuffs & orange prison jumpsuit sleeves
 	if (bFirstPerson && FPCuffRingL && FPCuffRingR && FPCuffChain)
 	{
 		const float T = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
@@ -2485,6 +2583,11 @@ void APWRCharacter::TickHandcuffs(float Dt)
 		FPCuffRingL->SetRelativeLocation(Center + FVector(0.f, -8.5f, 0.f));
 		FPCuffRingR->SetRelativeLocation(Center + FVector(0.f,  8.5f, 0.f));
 		FPCuffChain->SetRelativeLocation(Center + FVector(0.f,  0.0f, -0.5f));
+		if (FPPrisonSleeveL && FPPrisonSleeveR)
+		{
+			FPPrisonSleeveL->SetRelativeLocation(Center + FVector(-11.5f, -12.5f, -4.5f));
+			FPPrisonSleeveR->SetRelativeLocation(Center + FVector(-11.5f,  12.5f, -4.5f));
+		}
 	}
 }
 
@@ -2500,8 +2603,16 @@ float APWRCharacter::GetEscortFadeAlpha() const
 	return FMath::Clamp(1.f - (Elapsed - Half) / FMath::Max(Half, 0.01f), 0.f, 1.f);
 }
 
+void APWRCharacter::SetOfficerSubtitle(const FString& Speaker, const FString& Text, float DurationSec)
+{
+	OfficerSubtitleSpeaker = Speaker;
+	OfficerSubtitleText = Text;
+	OfficerSubtitleTimer = FMath::Max(1.5f, DurationSec);
+}
+
 void APWRCharacter::OnRep_ArrestState()
 {
+	ApplyPlayerLook();
 	UpdateHandPropVisual();
 	UpdateHandcuffsVisual();
 }
@@ -2526,12 +2637,14 @@ void APWRCharacter::TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reas
 {
 	if (bArrested || !GetWorld()) return;
 	bArrested = true;
+	bWearingPrisonClothes = false;
 	ArrestStage = EPWRArrestStage::Cuffing;
-	ArrestStageTotal = 3.2f;
+	ArrestStageTotal = 5.2f;
 	ArrestTimer = ArrestStageTotal;
 	ArrestReason = Reason.IsEmpty() ? TEXT("Plant Security Violation") : Reason;
 	bCooperatedWithGuard = false;
 	bEscortTransferred = false;
+	bSeizedContraband = false;
 	DetainingOfficer = ArrestingOfficer;
 
 	// Confiscate contraband & record exactly what was seized
@@ -2541,11 +2654,15 @@ void APWRCharacter::TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reas
 		Seized.Add(TEXT("Prohibited Device"));
 		EquippedItemMask &= ~EPWRItem::Contraband;
 		if (ActiveItemSlot == 6) ActiveItemSlot = 0;
+		bSeizedContraband = true;
 	}
-	ConfiscatedSummary = Seized.Num() > 0 ? FString::Join(Seized, TEXT(", ")) : TEXT("None (routine detention)");
+	ConfiscatedSummary = Seized.Num() > 0
+		? FString::Printf(TEXT("%s + Shift Gear (held at desk)"), *FString::Join(Seized, TEXT(", ")))
+		: TEXT("Hard Hat, Vest & Shift Tools (held at desk)");
 	APWRNPC::ClearSecurityAlert();
 
-	// Stop player movement briefly while officer snaps handcuffs onto wrists right where caught
+	// Turn off flashlight & stop player movement briefly while officer snaps handcuffs onto wrists right where caught
+	if (bFlashlightOn) SetFlashlight(false, false);
 	if (GetCharacterMovement())
 	{
 		GetCharacterMovement()->StopMovementImmediately();
@@ -2569,7 +2686,8 @@ void APWRCharacter::TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reas
 	UpdateHandcuffsVisual();
 	PlayHandcuffSound(false);
 
-	// Officer speaks clearly right next to the player during cuffing
+	// Officer speaks REAL VOICED neural audio + HUD subtitle right next to the player during cuffing!
+	const FString CuffLine = TEXT("Plant Security! Hands behind your back. You're under arrest — cuffs are going on.");
 	if (ArrestingOfficer)
 	{
 		const FVector ToPlayer = (GetActorLocation() - ArrestingOfficer->GetActorLocation()).GetSafeNormal2D();
@@ -2577,9 +2695,13 @@ void APWRCharacter::TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reas
 		{
 			ArrestingOfficer->SetActorRotation(FRotator(0.f, ToPlayer.Rotation().Yaw, 0.f));
 		}
-		ArrestingOfficer->SayDetentionLine(
-			FString::Printf(TEXT("Plant Security! Cuffs are on — you're detained for %s. Escorting you to SAF Holding Cell 01."), *ArrestReason),
-			FColor(95, 190, 255), 4.5f);
+		ArrestingOfficer->SpeakDetentionVoiced(TEXT("arrest_cuff"), CuffLine, this, 5.2f, true);
+	}
+	else
+	{
+		if (USoundWave* W = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_cuff.m1_arrest_cuff")))
+			UGameplayStatics::PlaySound2D(this, W, 1.15f);
+		SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), CuffLine, 5.2f);
 	}
 
 	// Broadcast to multiplayer chat if online
@@ -2595,6 +2717,9 @@ void APWRCharacter::TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reas
 
 void APWRCharacter::TickArrestSequence(float Dt)
 {
+	if (BarRattleCooldown > 0.f) BarRattleCooldown = FMath::Max(0.f, BarRattleCooldown - Dt);
+	if (OfficerSubtitleTimer > 0.f) OfficerSubtitleTimer = FMath::Max(0.f, OfficerSubtitleTimer - Dt);
+
 	if (ArrestStage == EPWRArrestStage::None) return;
 
 	TickHandcuffs(Dt);
@@ -2606,26 +2731,45 @@ void APWRCharacter::TickArrestSequence(float Dt)
 	{
 		if (ArrestTimer <= 0.f)
 		{
-			// Transition into smooth Escort Fade to SAF Holding Cell 01
+			// Transition into smooth Escort & Booking Intake Fade to SAF Holding Cell 01
 			ArrestStage = EPWRArrestStage::EscortFade;
-			ArrestStageTotal = 1.8f;
+			ArrestStageTotal = 4.2f;
 			ArrestTimer = ArrestStageTotal;
 			bEscortTransferred = false;
+
+			const FString EscortLine = TEXT("Move it. We're booking you into SAF Holding Cell One and logging your gear into property.");
+			if (APWRNPC* Guard = DetainingOfficer.Get())
+			{
+				Guard->SpeakDetentionVoiced(TEXT("arrest_escort"), EscortLine, this, 4.8f, true);
+			}
+			else
+			{
+				if (USoundWave* W = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_escort.m1_arrest_escort")))
+					UGameplayStatics::PlaySound2D(this, W, 1.15f);
+				SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), EscortLine, 4.8f);
+			}
 		}
 	}
 	else if (ArrestStage == EPWRArrestStage::EscortFade)
 	{
-		// At peak black fade (midpoint), transfer player cleanly INSIDE Holding Cell 01, lock the steel barred door, and post the Security Officer outside the bars!
+		// At peak black fade (midpoint): change detainee into ORANGE PRISON CLOTHES, strip hard hat/vest/glasses/belt/badge/tools,
+		// place player cleanly INSIDE Holding Cell 01, lock the steel barred door, and post the Security Officer outside the bars!
 		if (!bEscortTransferred && ArrestTimer <= ArrestStageTotal * 0.5f)
 		{
 			bEscortTransferred = true;
+			bWearingPrisonClothes = true;
+			if (bFlashlightOn) SetFlashlight(false, false);
+			ApplyPlayerLook();
+			UpdateHandPropVisual();
+			UpdateHandcuffsVisual();
+
 			if (APWRHoldingCell* Cell = APWRHoldingCell::GetOrSpawn(GetWorld()))
 			{
 				ActiveHoldingCell = Cell;
 				const FVector CellPos = Cell->GetCellInteriorSpawn();
 				const FVector GuardPos = Cell->GetGuardPostLocation();
 				SetActorLocation(CellPos, false, nullptr, ETeleportType::TeleportPhysics);
-				// Face West (-X, Yaw 180) right toward the steel prison bars and the Security Officer!
+				// Face West (-X, Yaw 180) right toward the steel prison bars, Booking Desk property bin, and Security Officer!
 				const FRotator FaceBars(0.f, 180.f, 0.f);
 				SetActorRotation(FaceBars);
 				if (Controller) Controller->SetControlRotation(FaceBars);
@@ -2648,26 +2792,35 @@ void APWRCharacter::TickArrestSequence(float Dt)
 				}
 				if (Guard)
 				{
-					Guard->AssignDetentionGuard(this, GuardPos, 22.f);
+					Guard->AssignDetentionGuard(this, GuardPos, 28.f);
 				}
 			}
 		}
 		if (ArrestTimer <= 0.f)
 		{
-			// Enter walkable InHoldingCell stage — RE-ENABLE MOVEMENT so player can walk freely around the cell!
+			// Enter walkable InHoldingCell stage — RE-ENABLE MOVEMENT so player can walk freely around Cell 01 in their orange jumpsuit!
 			ArrestStage = EPWRArrestStage::InHoldingCell;
-			ArrestStageTotal = 18.0f;
+			ArrestStageTotal = 22.0f;
 			ArrestTimer = ArrestStageTotal;
 			if (GetCharacterMovement())
 			{
 				GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 				GetCharacterMovement()->MaxWalkSpeed = 175.f;
 			}
+			const FString LineId = bSeizedContraband ? TEXT("arrest_contraband") : TEXT("arrest_cell_in");
+			const FString CellLine = bSeizedContraband
+				? TEXT("Prohibited contraband has been confiscated and sealed into evidence. Stay behind those bars.")
+				: TEXT("Inside the cell. Hard hat, vest, and tools are logged at the desk. You're wearing detention orange until Security clears you.");
 			if (APWRNPC* Guard = DetainingOfficer.Get())
 			{
-				Guard->SayDetentionLine(
-					TEXT("You're in SAF Holding Cell 01. Stay behind the bars while we verify your clearance — press [E] if you're ready to cooperate."),
-					FColor(120, 205, 255), 5.5f);
+				Guard->SpeakDetentionVoiced(LineId, CellLine, this, 7.5f, false);
+			}
+			else
+			{
+				const FString FallbackPath = FString::Printf(TEXT("/Game/PWRSite/Audio/Voices/m1_%s.m1_%s"), *LineId, *LineId);
+				if (USoundWave* W = LoadObject<USoundWave>(nullptr, *FallbackPath))
+					UGameplayStatics::PlaySound2D(this, W, 1.15f);
+				SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), CellLine, 7.5f);
 			}
 		}
 	}
@@ -2683,12 +2836,14 @@ void APWRCharacter::TickArrestSequence(float Dt)
 		}
 		if (ArrestTimer <= 0.f)
 		{
-			// Detention complete! Unlock handcuffs, slide heavy steel cell door OPEN, restore full movement!
+			// Detention complete! Unlock handcuffs, return shift uniform & hard hat/gear, slide heavy steel cell door OPEN!
 			bArrested = false;
+			bWearingPrisonClothes = false;
 			ArrestStage = EPWRArrestStage::Released;
-			ArrestStageTotal = 4.5f;
+			ArrestStageTotal = 6.5f;
 			ArrestTimer = ArrestStageTotal;
 			PlayerHealth = 100.f;
+			ApplyPlayerLook();
 			UpdateHandcuffsVisual();
 			UpdateHandPropVisual();
 			PlayHandcuffSound(true);
@@ -2702,12 +2857,17 @@ void APWRCharacter::TickArrestSequence(float Dt)
 			{
 				Cell->SetCellLocked(false, true);
 			}
+			const FString ReleaseLine = TEXT("Hold timer is up. Cuffs are coming off, your uniform and shift gear are back, and Cell One is unlocked. Keep your nose clean on plant grounds.");
 			if (APWRNPC* Guard = DetainingOfficer.Get())
 			{
-				Guard->SayDetentionLine(
-					TEXT("Detention complete. Cuffs are off and Cell 01 is unlocked — walk out onto SAF Plaza and stay out of trouble."),
-					FColor(100, 245, 145), 5.5f);
+				Guard->SpeakDetentionVoiced(TEXT("arrest_release"), ReleaseLine, this, 8.5f, false);
 				Guard->ReleaseDetentionGuard();
+			}
+			else
+			{
+				if (USoundWave* W = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_release.m1_arrest_release")))
+					UGameplayStatics::PlaySound2D(this, W, 1.15f);
+				SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), ReleaseLine, 8.5f);
 			}
 			DetainingOfficer.Reset();
 		}
@@ -2728,7 +2888,7 @@ void APWRCharacter::Tick(float Dt)
 {
 	Super::Tick(Dt);
 
-	if (ArrestStage != EPWRArrestStage::None)
+	if (ArrestStage != EPWRArrestStage::None || OfficerSubtitleTimer > 0.f || BarRattleCooldown > 0.f)
 	{
 		TickArrestSequence(Dt);
 	}

@@ -116,6 +116,8 @@ public:
 	void ReleaseDetentionGuard();
 	/** Speak a security detention line clearly to the detained suspect. */
 	void SayDetentionLine(const FString& Line, const FColor& Col = FColor(115, 205, 255), float Dur = 4.5f);
+	/** Speak a REAL VOICED neural audio clip + crisp HUD subtitle to the detained suspect! */
+	void SpeakDetentionVoiced(const FString& LineId, const FString& DisplayText, class APWRCharacter* Detainee, float Dur = 6.0f, bool bPlay2DFallback = false);
 
 	/** Seat this NPC visibly inside a vehicle's driver seat (for AI cars & live GTA hijacks). */
 	void SetSeatedInVehicle(APWRVehicle* Car);

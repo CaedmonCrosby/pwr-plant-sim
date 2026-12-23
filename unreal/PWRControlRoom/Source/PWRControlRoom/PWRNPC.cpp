@@ -1713,7 +1713,7 @@ void APWRNPC::Tick(float Dt)
 						{
 							// Suspect sprinting away -> non-lethal security takedown to bring them to a stop for cuffing!
 							AttackCooldown = 1.6f;
-							SayLine(TEXT("STOP RESISTING! GET ON THE GROUND!"), FColor(255, 110, 80), 3.0f);
+							SpeakDetentionVoiced(TEXT("arrest_takedown"), TEXT("Stop resisting! Get on the ground right now!"), PC, 3.8f, false);
 							PlayRoleAnim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_ChargedAttack.MM_ChargedAttack"), false);
 							LaunchCharacter(To.GetSafeNormal2D() * 240.f, false, false);
 							PC->PWRRagdoll(To.GetSafeNormal2D() * 340.f + FVector(0, 0, 90.f), 2.4f);
@@ -2365,6 +2365,33 @@ void APWRNPC::ReleaseDetentionGuard()
 void APWRNPC::SayDetentionLine(const FString& Line, const FColor& Col, float Dur)
 {
 	SayLine(Line, Col, Dur);
+}
+
+void APWRNPC::SpeakDetentionVoiced(const FString& LineId, const FString& DisplayText, APWRCharacter* Detainee, float Dur, bool bPlay2DFallback)
+{
+	// Always play the real Microsoft Neural human voice clip clearly so the player HEARS every word!
+	if (!LineId.IsEmpty())
+	{
+		if (USoundWave* Wave = LoadVoiceClip(VoiceProfile, LineId))
+		{
+			if (bPlay2DFallback || !VoiceAudio)
+			{
+				UGameplayStatics::PlaySound2D(this, Wave, 1.15f, VoicePitch);
+			}
+			else
+			{
+				if (VoiceAudio->IsPlaying()) VoiceAudio->Stop();
+				VoiceAudio->SetSound(Wave);
+				VoiceAudio->SetPitchMultiplier(VoicePitch);
+				VoiceAudio->SetVolumeMultiplier(1.45f);
+				VoiceAudio->Play();
+			}
+		}
+	}
+	if (Detainee && !DisplayText.IsEmpty())
+	{
+		Detainee->SetOfficerSubtitle(FString::Printf(TEXT("OFFICER %s"), *PersonName.ToUpper()), DisplayText, Dur);
+	}
 }
 
 

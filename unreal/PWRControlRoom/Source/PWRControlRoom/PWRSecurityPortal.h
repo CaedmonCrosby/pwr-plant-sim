@@ -100,6 +100,7 @@ public:
 
 	void SetCellLocked(bool bLocked, bool bPlaySound = true);
 	bool IsCellLocked() const { return bCellLocked; }
+	void PlayBarRattleSound();
 
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastCellDoorFeedback(bool bLocked, bool bPlaySound);
@@ -118,6 +119,8 @@ protected:
 	UPROPERTY() TObjectPtr<UPointLightComponent> CorridorLight;
 	UPROPERTY() TObjectPtr<UPointLightComponent> LockBeaconLight;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> LockBeaconLens;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> PropertyHatMesh;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> CctvRecLed;
 	UPROPERTY() TObjectPtr<UTextRenderComponent> StatusSignText;
 
 	float DoorOpenAlpha = 1.f; // 0 = closed/locked, 1 = slid open

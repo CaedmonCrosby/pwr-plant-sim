@@ -463,8 +463,18 @@ void APWRHoldingCell::BuildCellGeometry()
 	AddBox(R, FVector(0.f, 0.f, 326.f),   FVector(660.f, 500.f, 24.f), MatConcRoof, true);
 	AddBox(R, FVector(0.f, 0.f, 344.f),   FVector(672.f, 512.f, 16.f), MatBenchDark ? MatBenchDark : MatSteelDark, false);
 
-	// ---- Solid reinforced concrete outer walls (East rear, North side, South side)
-	AddBox(R, FVector(310.f, 0.f, 160.f),  FVector(24.f, 480.f, 320.f), MatConcWall, true); // East back wall of Cell 01
+	// ---- Solid reinforced concrete outer walls (East rear with high barred detention window, North side, South side)
+	// East rear wall split around a high barred cell window (Y = -75..+75, Z = 210..280) so natural daylight/sky filters in!
+	AddBox(R, FVector(310.f,    0.f, 105.f), FVector(24.f, 480.f, 210.f), MatConcWall, true); // Lower East wall
+	AddBox(R, FVector(310.f,    0.f, 300.f), FVector(24.f, 480.f,  40.f), MatConcWall, true); // Top lintel above window
+	AddBox(R, FVector(310.f, -158.f, 245.f), FVector(24.f, 165.f,  70.f), MatConcWall, true); // South pier beside window
+	AddBox(R, FVector(310.f,  158.f, 245.f), FVector(24.f, 165.f,  70.f), MatConcWall, true); // North pier beside window
+	AddBox(R, FVector(310.f,    0.f, 210.f), FVector(28.f, 156.f,   6.f), MatSteelDark, true); // Steel window sill
+	AddBox(R, FVector(310.f,    0.f, 280.f), FVector(28.f, 156.f,   6.f), MatSteelDark, true); // Steel window header
+	for (float WY = -64.f; WY <= 66.f; WY += 16.f)
+	{
+		AddCyl(R, FVector(310.f, WY, 245.f), 1.6f, 70.f, MatSteelDark, true); // Vertical steel window bars
+	}
 	AddBox(R, FVector(0.f, -230.f, 160.f), FVector(644.f, 24.f, 320.f), MatConcWall, true); // South side wall
 	AddBox(R, FVector(0.f,  230.f, 160.f), FVector(644.f, 24.f, 320.f), MatConcWall, true); // North side wall
 
@@ -521,15 +531,36 @@ void APWRHoldingCell::BuildCellGeometry()
 	LockBeaconLens = AddBox(R, FVector(-8.f, 0.f, 268.f), FVector(4.f, 20.f, 7.f), LoadCellMat(TEXT("MI_led_green")), false);
 
 	// ---- HOLDING CELL 01 INTERIOR FURNISHINGS (solid walkable props!)
-	// Wall-mounted brushed steel detention bench along East wall
-	AddBox(R, FVector(268.f, 45.f, 48.f),  FVector(58.f, 195.f,  7.f), MatSteelGalv ? MatSteelGalv : MatSteelDark, true);
-	AddBox(R, FVector(285.f, -35.f, 24.f), FVector(38.f,   8.f, 46.f), MatSteelDark, true);
-	AddBox(R, FVector(285.f, 125.f, 24.f), FVector(38.f,   8.f, 46.f), MatSteelDark, true);
+	UMaterialInterface* MatFabricGrey = LoadCellMat(TEXT("MI_fabric_grey"));
+	UMaterialInterface* MatClothWhite = LoadCellMat(TEXT("MI_cloth_white"));
+	UMaterialInterface* MatAnodBlack  = LoadCellMat(TEXT("MI_anodized_black"));
+	UMaterialInterface* MatLedRed     = LoadCellMat(TEXT("MI_led_red"));
+	UMaterialInterface* MatPaintYel   = LoadCellMat(TEXT("MI_paint_yellow"));
 
-	// Stainless steel corner detention sink & basin unit (SE corner of Cell 01)
-	AddBox(R, FVector(272.f, -172.f, 42.f), FVector(50.f, 54.f, 84.f), MatSteelGalv ? MatSteelGalv : MatChrome, true);
-	AddCyl(R, FVector(268.f, -172.f, 85.f), 18.f, 6.f, MatChrome ? MatChrome : MatSteelGalv, false);
-	AddBox(R, FVector(290.f, -172.f, 96.f), FVector(10.f,  6.f, 14.f), MatChrome ? MatChrome : MatSteelGalv, false);
+	// Wall-mounted Prison Bunk / Cot along North wall (steel frame + thin grey mattress + folded white pillow!)
+	AddBox(R, FVector(165.f, 178.f, 48.f),  FVector(205.f, 82.f,  8.f), MatSteelDark, true);
+	AddBox(R, FVector(165.f, 178.f, 57.f),  FVector(196.f, 76.f, 11.f), MatFabricGrey ? MatFabricGrey : MatConcWall, true);
+	AddBox(R, FVector(238.f, 178.f, 67.f),  FVector(36.f,  58.f, 10.f), MatClothWhite ? MatClothWhite : MatConcWall, false);
+	AddBox(R, FVector(74.f,  178.f, 24.f),  FVector(8.f,   76.f, 46.f), MatSteelDark, true);
+	AddBox(R, FVector(256.f, 178.f, 24.f),  FVector(8.f,   76.f, 46.f), MatSteelDark, true);
+
+	// Brushed steel detention bench along East wall
+	AddBox(R, FVector(268.f,  15.f, 48.f),  FVector(54.f, 165.f,  7.f), MatSteelGalv ? MatSteelGalv : MatSteelDark, true);
+	AddBox(R, FVector(285.f, -55.f, 24.f),  FVector(36.f,   8.f, 46.f), MatSteelDark, true);
+	AddBox(R, FVector(285.f,  85.f, 24.f),  FVector(36.f,   8.f, 46.f), MatSteelDark, true);
+
+	// Stainless steel Prison Toilet + Integrated Sink Combo Unit + Wall Mirror (SE corner of Cell 01)
+	AddBox(R, FVector(272.f, -172.f, 46.f), FVector(52.f, 54.f, 92.f), MatSteelGalv ? MatSteelGalv : MatChrome, true);
+	AddCyl(R, FVector(230.f, -172.f, 24.f), 20.f, 46.f, MatChrome ? MatChrome : MatSteelGalv, true); // Pedestal bowl
+	AddCyl(R, FVector(230.f, -172.f, 47.f), 21.f,  4.f, MatSteelDark, true); // Toilet rim
+	AddCyl(R, FVector(266.f, -172.f, 93.f), 17.f,  5.f, MatChrome ? MatChrome : MatSteelGalv, false); // Integrated sink bowl
+	AddBox(R, FVector(290.f, -172.f, 102.f),FVector(10.f,  6.f, 14.f), MatChrome ? MatChrome : MatSteelGalv, false); // Push-button faucet
+	AddBox(R, FVector(297.f, -172.f, 152.f),FVector(2.f,  44.f, 58.f), MatChrome ? MatChrome : MatSteelGalv, false); // Polished steel prison mirror
+
+	// Ceiling corner CCTV security camera aimed into Cell 01 (with blinking red recording LED!)
+	AddBox(R, FVector(26.f, -206.f, 294.f), FVector(16.f, 14.f, 12.f), MatAnodBlack ? MatAnodBlack : MatSteelDark, false);
+	AddCyl(R, FVector(34.f, -198.f, 286.f), 8.f, 16.f, MatAnodBlack ? MatAnodBlack : MatSteelDark, false);
+	CctvRecLed = AddBox(R, FVector(38.f, -192.f, 286.f), FVector(3.f, 3.f, 3.f), MatLedRed, false);
 
 	// Overhead caged fluorescent detention light fixtures (Cell & Corridor)
 	AddBox(R, FVector(160.f,  0.f, 310.f), FVector(36.f, 120.f, 6.f), MatSteelDark, false);
@@ -537,12 +568,30 @@ void APWRHoldingCell::BuildCellGeometry()
 	AddBox(R, FVector(-155.f, 0.f, 310.f), FVector(36.f, 120.f, 6.f), MatSteelDark, false);
 	AddBox(R, FVector(-155.f, 0.f, 306.f), FVector(26.f, 110.f, 3.f), MatLamp, false);
 
-	// ---- BOOKING CORRIDOR DESK & SECURITY TERMINAL (where the guard logs detainees)
+	// ---- BOOKING CORRIDOR DESK, SECURITY TERMINAL & DETAINEE PROPERTY INTAKE BIN!
 	AddBox(R, FVector(-160.f, -165.f, 42.f), FVector(120.f, 66.f, 84.f), MatBenchDark ? MatBenchDark : MatSteelDark, true);
 	AddBox(R, FVector(-160.f, -165.f, 86.f), FVector(126.f, 72.f,  5.f), MatSteelGalv ? MatSteelGalv : MatConcWall, true);
 	// Booking monitor
-	AddBox(R, FVector(-150.f, -170.f, 108.f), FVector(46.f,  6.f, 32.f), MatSteelDark, false);
-	AddBox(R, FVector(-150.f, -166.f, 108.f), FVector(40.f,  2.f, 26.f), MatScreen, false);
+	AddBox(R, FVector(-185.f, -172.f, 108.f), FVector(46.f,  6.f, 32.f), MatSteelDark, false);
+	AddBox(R, FVector(-185.f, -168.f, 108.f), FVector(40.f,  2.f, 26.f), MatScreen, false);
+	// Detainee Property Intake Bin on desk (holds the detainee's confiscated hard hat & shift gear while locked in Cell 01!)
+	AddBox(R, FVector(-122.f, -158.f, 97.f),  FVector(42.f, 36.f, 18.f), MatAnodBlack ? MatAnodBlack : MatSteelDark, false);
+	PropertyHatMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PropertyHatMesh"));
+	PropertyHatMesh->SetupAttachment(R);
+	if (UStaticMesh* HardHat = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/PWRSite/Meshes/hat_hardhat_yellow.hat_hardhat_yellow")))
+	{
+		PropertyHatMesh->SetStaticMesh(HardHat);
+	}
+	else
+	{
+		PropertyHatMesh->SetStaticMesh(Cyl);
+		PropertyHatMesh->SetRelativeScale3D(FVector(0.28f, 0.28f, 0.16f));
+		if (MatPaintYel) PropertyHatMesh->SetMaterial(0, MatPaintYel);
+	}
+	PropertyHatMesh->SetRelativeLocation(FVector(-122.f, -158.f, 108.f));
+	PropertyHatMesh->SetRelativeRotation(FRotator(0.f, 25.f, 0.f));
+	PropertyHatMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	PropertyHatMesh->SetVisibility(false);
 }
 
 APWRHoldingCell* APWRHoldingCell::GetOrSpawn(UWorld* World)
@@ -627,6 +676,35 @@ void APWRHoldingCell::UpdateLockVisuals()
 		StatusSignText->SetText(FText::FromString(bCellLocked ? TEXT("DOOR: LOCKED") : TEXT("DOOR: UNLOCKED")));
 		StatusSignText->SetTextRenderColor(bCellLocked ? FColor(255, 85, 70) : FColor(95, 245, 130));
 	}
+	if (PropertyHatMesh)
+	{
+		PropertyHatMesh->SetVisibility(bCellLocked);
+	}
+}
+
+void APWRHoldingCell::PlayBarRattleSound()
+{
+	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
+	constexpr int32 SR = 22050;
+	Wave->SetSampleRate(SR);
+	Wave->NumChannels = 1;
+	Wave->Duration = 0.45f;
+	const int32 N = int32(SR * 0.45f);
+	TArray<int16> Buf;
+	Buf.SetNumUninitialized(N);
+	for (int32 i = 0; i < N; ++i)
+	{
+		const float T = float(i) / float(SR);
+		const float E1 = (T >= 0.01f) ? FMath::Exp(-(T - 0.01f) * 32.f) : 0.f;
+		const float E2 = (T >= 0.13f) ? FMath::Exp(-(T - 0.13f) * 28.f) : 0.f;
+		const float E3 = (T >= 0.25f) ? FMath::Exp(-(T - 0.25f) * 24.f) : 0.f;
+		const float S = (FMath::Sin(2.f * PI * 485.f * T) * 0.45f
+			+ FMath::Sin(2.f * PI * 1190.f * T) * 0.35f
+			+ FMath::Sin(2.f * PI * 2140.f * T) * 0.20f) * (E1 + E2 * 0.85f + E3 * 0.65f) * 0.75f;
+		Buf[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
+	}
+	Wave->QueueAudio(reinterpret_cast<const uint8*>(Buf.GetData()), Buf.Num() * sizeof(int16));
+	UGameplayStatics::PlaySoundAtLocation(this, Wave, GetActorLocation() + FVector(10.f, 0.f, 130.f));
 }
 
 void APWRHoldingCell::PlayCellDoorSound(bool bLocking)
@@ -670,5 +748,10 @@ void APWRHoldingCell::Tick(float Dt)
 			// Slide the heavy barred cell door smoothly along +Y behind the North fixed bars!
 			CellDoorPivot->SetRelativeLocation(FVector(10.f, DoorOpenAlpha * 130.f, 0.f));
 		}
+	}
+	if (CctvRecLed && GetWorld())
+	{
+		const bool bBlink = FMath::Fmod(GetWorld()->GetTimeSeconds(), 1.4f) < 0.7f;
+		CctvRecLed->SetVisibility(bBlink);
 	}
 }
