@@ -7,7 +7,7 @@ public class PWRControlRoom : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PublicDependencyModuleNames.AddRange(new string[] {
-			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "AIModule", "NavigationSystem", "UMG", "Slate", "SlateCore", "ApplicationCore", "ProceduralMeshComponent", "Sockets", "Networking", "HTTP", "WebSockets", "Json", "JsonUtilities"
+			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "AIModule", "NavigationSystem", "UMG", "Slate", "SlateCore", "ApplicationCore", "MoviePlayer", "RHI", "ProceduralMeshComponent", "Sockets", "Networking", "HTTP", "WebSockets", "Json", "JsonUtilities"
 		});
 	}
 }

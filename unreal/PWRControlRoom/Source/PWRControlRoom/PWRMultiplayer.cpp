@@ -22,6 +22,19 @@
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "Modules/ModuleManager.h"
+#include "MoviePlayer.h"
+#include "RHI.h"
+#include "GameFramework/GameUserSettings.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/ConfigCacheIni.h"
+#include "Styling/CoreStyle.h"
+#include "Widgets/Images/SThrobber.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SSpacer.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/SOverlay.h"
+#include "Widgets/Text/STextBlock.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPWRMP, Log, All);
 
@@ -87,6 +100,15 @@ void UPWRGameInstance::Init()
 	{
 		PlayerCallsign = User;
 	}
+
+	// Register Slate loading screen for startup & every map transition (never show a blank background!)
+	PreLoadMapHandle  = FCoreUObjectDelegates::PreLoadMap.AddUObject(this, &UPWRGameInstance::OnPreLoadMap);
+	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &UPWRGameInstance::OnPostLoadMapWithWorld);
+	ShowLoadingScreenNow(TEXT("LOADING SAN ONOFRE GENERATING STATION..."));
+
+	// Automatic Graphics Settings Selection (runs once on first launch, or restores saved user preset)
+	LoadOrAutoDetectGraphics();
+
 	InitLanSockets();
 	FetchRelayEndpointConfig();
 	QueryPublicIP();
@@ -97,6 +119,16 @@ void UPWRGameInstance::Init()
 
 void UPWRGameInstance::Shutdown()
 {
+	if (PreLoadMapHandle.IsValid())
+	{
+		FCoreUObjectDelegates::PreLoadMap.Remove(PreLoadMapHandle);
+		PreLoadMapHandle.Reset();
+	}
+	if (PostLoadMapHandle.IsValid())
+	{
+		FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(PostLoadMapHandle);
+		PostLoadMapHandle.Reset();
+	}
 	UnregisterOnlineRoom();
 	StopAllRelaySockets();
 	if (bUpnpMapped)
@@ -392,6 +424,7 @@ void UPWRGameInstance::HostShift(const FString& SessionTitle, int32 Port)
 	SafeName.ReplaceInline(TEXT(" "), TEXT("_"));
 	if (SafeName.IsEmpty()) SafeName = TEXT("Operator");
 	const FString Opts = FString::Printf(TEXT("listen?Port=%d?Name=%s"), ActiveHostPort, *SafeName);
+	ShowLoadingScreenNow(TEXT("HOSTING MULTIPLAYER SHIFT AT SAN ONOFRE..."));
 	UGameplayStatics::OpenLevel(GetWorld(), FName(TEXT("/Game/PWRSite/PWRSite")), true, Opts);
 }
 
@@ -430,6 +463,7 @@ void UPWRGameInstance::JoinShift(const FString& AddressOrRoomCode)
 	UE_LOG(LogPWRMP, Display, TEXT("Joining Listen Server at %s as '%s'"), *Addr, *SafeName);
 	if (APlayerController* PC = GetFirstLocalPlayerController())
 	{
+		ShowLoadingScreenNow(FString::Printf(TEXT("CONNECTING TO SHIFT %s..."), *Addr));
 		PC->ClientTravel(TravelUrl, ETravelType::TRAVEL_Absolute);
 	}
 }
@@ -444,6 +478,7 @@ void UPWRGameInstance::LeaveMultiplayerToSolo()
 	}
 	bSkipTitleMenuNextLoad = false;
 	UE_LOG(LogPWRMP, Display, TEXT("Leaving multiplayer session -> returning to solo mode"));
+	ShowLoadingScreenNow(TEXT("RETURNING TO SOLO SHIFT..."));
 	UGameplayStatics::OpenLevel(GetWorld(), FName(TEXT("/Game/PWRSite/PWRSite")), true);
 }
 
@@ -816,6 +851,7 @@ void UPWRGameInstance::JoinByRoomCode(const FString& RawCode)
 		UE_LOG(LogPWRMP, Display, TEXT("Client Relay Connected to %s -> ClientTravel %s"), *Code, *TravelUrl);
 		if (APlayerController* PC = WeakThis->GetFirstLocalPlayerController())
 		{
+			WeakThis->ShowLoadingScreenNow(FString::Printf(TEXT("JOINING ONLINE SHIFT %s..."), *Code));
 			PC->ClientTravel(TravelUrl, ETravelType::TRAVEL_Absolute);
 		}
 	});
@@ -1197,4 +1233,427 @@ void UPWRGameInstance::SendUpnpPortMapping(bool bAdd)
 		});
 	}
 	Req->ProcessRequest();
+}
+
+// =========================================================================
+// Minimalist Cinematic Slate Loading Screen (MoviePlayer — never a blank screen!)
+// =========================================================================
+
+namespace
+{
+	static TSharedRef<SWidget> BuildPWRLoadingScreenWidget(const FString& StatusLine)
+	{
+		const FSlateBrush* White = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+		FSlateFontInfo TitleFont = FCoreStyle::GetDefaultFontStyle("Regular", 38);
+		TitleFont.LetterSpacing = 280;
+		FSlateFontInfo SubFont = FCoreStyle::GetDefaultFontStyle("Regular", 10);
+		SubFont.LetterSpacing = 210;
+		FSlateFontInfo StatusFont = FCoreStyle::GetDefaultFontStyle("Regular", 9);
+		StatusFont.LetterSpacing = 140;
+		FSlateFontInfo FootFont = FCoreStyle::GetDefaultFontStyle("Regular", 8);
+		FootFont.LetterSpacing = 120;
+
+		return SNew(SOverlay)
+			// Deep coastal twilight backdrop
+			+ SOverlay::Slot()
+			.HAlign(HAlign_Fill)
+			.VAlign(VAlign_Fill)
+			[
+				SNew(SBorder)
+				.BorderImage(White)
+				.BorderBackgroundColor(FLinearColor(0.008f, 0.013f, 0.022f, 1.0f))
+			]
+			// Subtle soft horizon band across the middle
+			+ SOverlay::Slot()
+			.HAlign(HAlign_Fill)
+			.VAlign(VAlign_Center)
+			[
+				SNew(SBox)
+				.HeightOverride(260.f)
+				[
+					SNew(SBorder)
+					.BorderImage(White)
+					.BorderBackgroundColor(FLinearColor(0.014f, 0.024f, 0.040f, 0.65f))
+				]
+			]
+			// Main left-aligned minimalist hero typography (matches the Stranded-inspired main menu)
+			+ SOverlay::Slot()
+			.HAlign(HAlign_Left)
+			.VAlign(VAlign_Center)
+			.Padding(FMargin(88.f, 0.f, 88.f, 36.f))
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(TEXT("PWR SIM")))
+					.Font(TitleFont)
+					.ColorAndOpacity(FLinearColor(0.96f, 0.97f, 0.99f, 1.0f))
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(2.f, 12.f, 0.f, 0.f))
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 14.f, 0.f))
+					[
+						SNew(SBox).WidthOverride(28.f).HeightOverride(1.5f)
+						[
+							SNew(SBorder)
+							.BorderImage(White)
+							.BorderBackgroundColor(FLinearColor(0.92f, 0.64f, 0.18f, 0.90f))
+						]
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(TEXT("SAN ONOFRE NUCLEAR GENERATING STATION")))
+						.Font(SubFont)
+						.ColorAndOpacity(FLinearColor(0.74f, 0.80f, 0.88f, 0.86f))
+					]
+				]
+			]
+			// Bottom-left animated spinner + status text
+			+ SOverlay::Slot()
+			.HAlign(HAlign_Left)
+			.VAlign(VAlign_Bottom)
+			.Padding(FMargin(88.f, 0.f, 0.f, 44.f))
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 14.f, 0.f))
+				[
+					SNew(SCircularThrobber)
+					.Radius(11.f)
+					.NumPieces(8)
+					.Period(0.9f)
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(StatusLine.IsEmpty() ? TEXT("LOADING SAN ONOFRE GENERATING STATION...") : StatusLine))
+					.Font(StatusFont)
+					.ColorAndOpacity(FLinearColor(0.84f, 0.89f, 0.95f, 0.88f))
+				]
+			]
+			// Bottom-right quiet colophon
+			+ SOverlay::Slot()
+			.HAlign(HAlign_Right)
+			.VAlign(VAlign_Bottom)
+			.Padding(FMargin(0.f, 0.f, 44.f, 44.f))
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(TEXT("UNITS 2 & 3   ·   UNREAL ENGINE 5.8")))
+				.Font(FootFont)
+				.ColorAndOpacity(FLinearColor(0.55f, 0.62f, 0.72f, 0.68f))
+			];
+	}
+}
+
+void UPWRGameInstance::ShowLoadingScreenNow(const FString& StatusLabel)
+{
+	PendingLoadingStatus = StatusLabel;
+	if (!IsRunningDedicatedServer() && IsMoviePlayerEnabled())
+	{
+		FLoadingScreenAttributes Attrs;
+		Attrs.bAutoCompleteWhenLoadingCompletes = true;
+		Attrs.bMoviesAreSkippable = false;
+		Attrs.MinimumLoadingScreenDisplayTime = 0.75f;
+		Attrs.WidgetLoadingScreen = BuildPWRLoadingScreenWidget(PendingLoadingStatus);
+		GetMoviePlayer()->SetupLoadingScreen(Attrs);
+	}
+}
+
+void UPWRGameInstance::OnPreLoadMap(const FString& MapName)
+{
+	FString Status = PendingLoadingStatus;
+	if (Status.IsEmpty())
+	{
+		if (MapName.Contains(TEXT("listen"), ESearchCase::IgnoreCase))
+		{
+			Status = TEXT("STARTING MULTIPLAYER SHIFT SERVER...");
+		}
+		else
+		{
+			Status = TEXT("LOADING SAN ONOFRE GENERATING STATION...");
+		}
+	}
+	ShowLoadingScreenNow(Status);
+}
+
+void UPWRGameInstance::OnPostLoadMapWithWorld(UWorld* LoadedWorld)
+{
+	PendingLoadingStatus = TEXT("LOADING SAN ONOFRE GENERATING STATION...");
+	// Re-apply active graphics CVars cleanly once the world & player controller are ready
+	ApplyGraphicsPreset(ActiveGraphicsPreset, ActiveUpscalerMode, false);
+}
+
+// =========================================================================
+// Automatic Graphics Settings Selection (GPU + VRAM + Benchmark)
+// =========================================================================
+
+static constexpr const TCHAR* GPWRGfxSection = TEXT("/Script/PWRControlRoom.PWRGraphicsSettings");
+
+void UPWRGameInstance::LoadOrAutoDetectGraphics()
+{
+	DetectedGpuName = GRHIAdapterName.IsEmpty() ? TEXT("Graphics Adapter") : GRHIAdapterName;
+
+	bool bUserConfigured = false;
+	if (GConfig && GConfig->GetBool(GPWRGfxSection, TEXT("bUserConfigured"), bUserConfigured, GGameUserSettingsIni) && bUserConfigured)
+	{
+		int32 SavedPreset = 1;
+		int32 SavedUpscaler = 1;
+		float SavedRes = 67.f;
+		bool SavedAuto = true;
+		GConfig->GetInt(GPWRGfxSection, TEXT("Preset"), SavedPreset, GGameUserSettingsIni);
+		GConfig->GetInt(GPWRGfxSection, TEXT("UpscalerMode"), SavedUpscaler, GGameUserSettingsIni);
+		GConfig->GetFloat(GPWRGfxSection, TEXT("ResScalePct"), SavedRes, GGameUserSettingsIni);
+		GConfig->GetBool(GPWRGfxSection, TEXT("bAutoDetected"), SavedAuto, GGameUserSettingsIni);
+
+		ActiveGraphicsPreset = FMath::Clamp(SavedPreset, 0, 3);
+		ActiveUpscalerMode   = FMath::Clamp(SavedUpscaler, 0, 4);
+		ActiveResScalePct    = FMath::Clamp(SavedRes, 38.f, 100.f);
+		bGraphicsAutoDetected = SavedAuto;
+
+		static const TCHAR* PresetLabels[4] = { TEXT("LOW"), TEXT("BALANCED"), TEXT("HIGH"), TEXT("ULTRA") };
+		AutoGraphicsSummary = FString::Printf(TEXT("%s  •  %s (%s)"),
+			*DetectedGpuName,
+			PresetLabels[ActiveGraphicsPreset],
+			bGraphicsAutoDetected ? TEXT("Auto") : TEXT("Custom"));
+
+		ApplyGraphicsPreset(ActiveGraphicsPreset, ActiveUpscalerMode, false);
+		return;
+	}
+
+	AutoDetectAndApplyGraphics(true);
+}
+
+void UPWRGameInstance::AutoDetectAndApplyGraphics(bool bForce)
+{
+	DetectedGpuName = GRHIAdapterName.IsEmpty() ? TEXT("Graphics Adapter") : GRHIAdapterName;
+
+	// 1) Inspect dedicated GPU VRAM (MB)
+	FTextureMemoryStats MemStats;
+	RHIGetTextureMemoryStats(MemStats);
+	const double VramGB = (MemStats.DedicatedVideoMemory > 0)
+		? (double(MemStats.DedicatedVideoMemory) / (1024.0 * 1024.0 * 1024.0))
+		: 0.0;
+	const int32 CpuThreads = FPlatformMisc::NumberOfCoresIncludingHyperthreads();
+
+	// 2) Run Unreal's built-in quick hardware benchmark if GameUserSettings is available
+	float GpuScore = -1.f;
+	if (UGameUserSettings* GUS = UGameUserSettings::GetGameUserSettings())
+	{
+		GUS->RunHardwareBenchmark(8, 1.0f, 1.0f);
+		GpuScore = GUS->GetLastGPUBenchmarkResult();
+	}
+
+	// 3) Classify GPU into 0=Low, 1=Balanced, 2=High, 3=Ultra
+	const FString GpuUpper = DetectedGpuName.ToUpper();
+	const bool bIsIntegrated =
+		GpuUpper.Contains(TEXT("INTEL(R) UHD")) ||
+		GpuUpper.Contains(TEXT("INTEL(R) HD")) ||
+		GpuUpper.Contains(TEXT("IRIS")) ||
+		GpuUpper.Contains(TEXT("VEGA 8")) ||
+		GpuUpper.Contains(TEXT("VEGA 7")) ||
+		GpuUpper.Contains(TEXT("RADEON(TM) GRAPHICS")) ||
+		(VramGB > 0.0 && VramGB < 3.5);
+
+	const bool bIsFlagship =
+		GpuUpper.Contains(TEXT("4090")) || GpuUpper.Contains(TEXT("4080")) ||
+		GpuUpper.Contains(TEXT("5090")) || GpuUpper.Contains(TEXT("5080")) ||
+		GpuUpper.Contains(TEXT("3090")) || GpuUpper.Contains(TEXT("7900")) ||
+		GpuUpper.Contains(TEXT("M3 MAX")) || GpuUpper.Contains(TEXT("M4 MAX"));
+
+	const bool bIsUpperMid =
+		GpuUpper.Contains(TEXT("4070")) || GpuUpper.Contains(TEXT("5070")) ||
+		GpuUpper.Contains(TEXT("3080")) || GpuUpper.Contains(TEXT("3070")) ||
+		GpuUpper.Contains(TEXT("6800")) || GpuUpper.Contains(TEXT("6900")) ||
+		GpuUpper.Contains(TEXT("7800")) || GpuUpper.Contains(TEXT("7700")) ||
+		GpuUpper.Contains(TEXT("M2 PRO")) || GpuUpper.Contains(TEXT("M3 PRO")) || GpuUpper.Contains(TEXT("M4 PRO"));
+
+	int32 ChosenPreset = 1; // Safe default: Balanced
+	int32 ChosenUpscaler = 1; // Quality (67%)
+
+	if (bIsIntegrated)
+	{
+		ChosenPreset = 0;
+		ChosenUpscaler = 3; // Perf (50%)
+	}
+	else if (bIsFlagship || VramGB >= 14.5 || GpuScore >= 210.f)
+	{
+		ChosenPreset = 3;
+		ChosenUpscaler = 0; // Native (100%)
+	}
+	else if (bIsUpperMid || VramGB >= 9.5 || GpuScore >= 120.f)
+	{
+		ChosenPreset = 2;
+		ChosenUpscaler = 1; // Quality (67%)
+	}
+	else if (VramGB >= 5.5 || GpuScore >= 60.f || CpuThreads >= 8)
+	{
+		ChosenPreset = 1;
+		ChosenUpscaler = 1; // Quality (67%)
+	}
+	else
+	{
+		ChosenPreset = 0;
+		ChosenUpscaler = 3; // Perf (50%)
+	}
+
+	bGraphicsAutoDetected = true;
+	static const TCHAR* PresetLabels[4] = { TEXT("LOW"), TEXT("BALANCED"), TEXT("HIGH"), TEXT("ULTRA") };
+	AutoGraphicsSummary = FString::Printf(TEXT("%s (%.0f GB VRAM)  •  Auto: %s"),
+		*DetectedGpuName, VramGB, PresetLabels[ChosenPreset]);
+
+	UE_LOG(LogPWRMP, Display, TEXT("[AutoGraphics] GPU='%s' VRAM=%.1fGB Threads=%d Bench=%.1f -> Preset=%s"),
+		*DetectedGpuName, VramGB, CpuThreads, GpuScore, PresetLabels[ChosenPreset]);
+
+	ApplyGraphicsPreset(ChosenPreset, ChosenUpscaler, true);
+}
+
+static void SetPWRFloatCVar(const TCHAR* Name, float Val)
+{
+	if (IConsoleVariable* CV = IConsoleManager::Get().FindConsoleVariable(Name))
+	{
+		CV->Set(Val, ECVF_SetByGameSetting);
+	}
+}
+
+static void SetPWRIntCVar(const TCHAR* Name, int32 Val)
+{
+	if (IConsoleVariable* CV = IConsoleManager::Get().FindConsoleVariable(Name))
+	{
+		CV->Set(Val, ECVF_SetByGameSetting);
+	}
+}
+
+void UPWRGameInstance::ApplyGraphicsPreset(int32 PresetIdx, int32 UpscalerModeIdx, bool bSaveUserChoice)
+{
+	ActiveGraphicsPreset = FMath::Clamp(PresetIdx, 0, 3);
+	static const int32 DefaultUpscalerForPreset[4] = { 3, 1, 1, 0 };
+	static const int32 ModePcts[5] = { 100, 67, 58, 50, 38 };
+
+	if (UpscalerModeIdx < 0)
+	{
+		ActiveUpscalerMode = DefaultUpscalerForPreset[ActiveGraphicsPreset];
+	}
+	else
+	{
+		ActiveUpscalerMode = FMath::Clamp(UpscalerModeIdx, 0, 4);
+	}
+
+	// Preset 2 (High) defaults to 75% if using Quality default
+	ActiveResScalePct = (ActiveGraphicsPreset == 2 && UpscalerModeIdx < 0)
+		? 75.f
+		: float(ModePcts[ActiveUpscalerMode]);
+
+	SetPWRIntCVar(TEXT("r.AntiAliasingMethod"), 4);
+	SetPWRIntCVar(TEXT("r.TemporalAA.Upsampling"), 1);
+
+	if (ActiveGraphicsPreset == 0)
+	{
+		SetPWRIntCVar(TEXT("sg.ShadowQuality"), 1);
+		SetPWRIntCVar(TEXT("sg.GlobalIlluminationQuality"), 1);
+		SetPWRIntCVar(TEXT("sg.ReflectionQuality"), 1);
+		SetPWRIntCVar(TEXT("sg.EffectsQuality"), 1);
+		SetPWRIntCVar(TEXT("sg.FoliageQuality"), 1);
+		SetPWRFloatCVar(TEXT("r.LightMaxDrawDistanceScale"), 0.70f);
+	}
+	else if (ActiveGraphicsPreset == 1)
+	{
+		SetPWRIntCVar(TEXT("sg.ShadowQuality"), 2);
+		SetPWRIntCVar(TEXT("sg.GlobalIlluminationQuality"), 2);
+		SetPWRIntCVar(TEXT("sg.ReflectionQuality"), 2);
+		SetPWRIntCVar(TEXT("sg.EffectsQuality"), 2);
+		SetPWRIntCVar(TEXT("sg.FoliageQuality"), 2);
+		SetPWRFloatCVar(TEXT("r.LightMaxDrawDistanceScale"), 0.85f);
+	}
+	else if (ActiveGraphicsPreset == 2)
+	{
+		SetPWRIntCVar(TEXT("sg.ShadowQuality"), 3);
+		SetPWRIntCVar(TEXT("sg.GlobalIlluminationQuality"), 3);
+		SetPWRIntCVar(TEXT("sg.ReflectionQuality"), 3);
+		SetPWRIntCVar(TEXT("sg.EffectsQuality"), 3);
+		SetPWRIntCVar(TEXT("sg.FoliageQuality"), 3);
+		SetPWRFloatCVar(TEXT("r.LightMaxDrawDistanceScale"), 1.00f);
+	}
+	else
+	{
+		SetPWRIntCVar(TEXT("sg.ShadowQuality"), 4);
+		SetPWRIntCVar(TEXT("sg.GlobalIlluminationQuality"), 4);
+		SetPWRIntCVar(TEXT("sg.ReflectionQuality"), 4);
+		SetPWRIntCVar(TEXT("sg.EffectsQuality"), 4);
+		SetPWRIntCVar(TEXT("sg.FoliageQuality"), 4);
+		SetPWRFloatCVar(TEXT("r.LightMaxDrawDistanceScale"), 1.25f);
+	}
+
+	SetPWRFloatCVar(TEXT("r.ScreenPercentage"), ActiveResScalePct);
+
+	// Engage NVIDIA DLSS or AMD FSR3 automatically when those vendor plugins exist
+	if (IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.Enable")))
+	{
+		static const int32 DlssQ[5] = { 0, 4, 3, 2, 1 };
+		SetPWRIntCVar(TEXT("r.NGX.DLSS.Enable"), ActiveUpscalerMode == 0 ? 0 : 1);
+		SetPWRIntCVar(TEXT("r.NGX.DLSS.Quality"), DlssQ[ActiveUpscalerMode]);
+	}
+	if (IConsoleManager::Get().FindConsoleVariable(TEXT("r.FidelityFX.FSR3.Enabled")))
+	{
+		SetPWRIntCVar(TEXT("r.FidelityFX.FSR3.Enabled"), ActiveUpscalerMode == 0 ? 0 : 1);
+		SetPWRIntCVar(TEXT("r.FidelityFX.FSR3.QualityMode"), ActiveUpscalerMode);
+	}
+
+	if (bSaveUserChoice)
+	{
+		SaveGraphicsConfig();
+	}
+}
+
+void UPWRGameInstance::ApplyUpscalerMode(int32 ModeIdx, bool bSaveUserChoice)
+{
+	bGraphicsAutoDetected = false;
+	ActiveUpscalerMode = FMath::Clamp(ModeIdx, 0, 4);
+	static const int32 ModePcts[5] = { 100, 67, 58, 50, 38 };
+	ActiveResScalePct = float(ModePcts[ActiveUpscalerMode]);
+	SetPWRIntCVar(TEXT("r.AntiAliasingMethod"), 4);
+	SetPWRIntCVar(TEXT("r.TemporalAA.Upsampling"), 1);
+	SetPWRFloatCVar(TEXT("r.ScreenPercentage"), ActiveResScalePct);
+	if (IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.Enable")))
+	{
+		static const int32 DlssQ[5] = { 0, 4, 3, 2, 1 };
+		SetPWRIntCVar(TEXT("r.NGX.DLSS.Enable"), ActiveUpscalerMode == 0 ? 0 : 1);
+		SetPWRIntCVar(TEXT("r.NGX.DLSS.Quality"), DlssQ[ActiveUpscalerMode]);
+	}
+	if (IConsoleManager::Get().FindConsoleVariable(TEXT("r.FidelityFX.FSR3.Enabled")))
+	{
+		SetPWRIntCVar(TEXT("r.FidelityFX.FSR3.Enabled"), ActiveUpscalerMode == 0 ? 0 : 1);
+		SetPWRIntCVar(TEXT("r.FidelityFX.FSR3.QualityMode"), ActiveUpscalerMode);
+	}
+	if (bSaveUserChoice)
+	{
+		SaveGraphicsConfig();
+	}
+}
+
+void UPWRGameInstance::ApplyResScalePct(float ResPct, bool bSaveUserChoice)
+{
+	bGraphicsAutoDetected = false;
+	ActiveResScalePct = FMath::Clamp(ResPct, 38.f, 100.f);
+	const int32 Pct = FMath::RoundToInt(ActiveResScalePct);
+	ActiveUpscalerMode = (Pct >= 95) ? 0 : (Pct >= 63 ? 1 : (Pct >= 54 ? 2 : (Pct >= 44 ? 3 : 4)));
+	SetPWRIntCVar(TEXT("r.AntiAliasingMethod"), 4);
+	SetPWRIntCVar(TEXT("r.TemporalAA.Upsampling"), 1);
+	SetPWRFloatCVar(TEXT("r.ScreenPercentage"), float(Pct));
+	if (bSaveUserChoice)
+	{
+		SaveGraphicsConfig();
+	}
+}
+
+void UPWRGameInstance::SaveGraphicsConfig() const
+{
+	if (!GConfig) return;
+	GConfig->SetBool(GPWRGfxSection, TEXT("bUserConfigured"), true, GGameUserSettingsIni);
+	GConfig->SetBool(GPWRGfxSection, TEXT("bAutoDetected"), bGraphicsAutoDetected, GGameUserSettingsIni);
+	GConfig->SetInt(GPWRGfxSection, TEXT("Preset"), ActiveGraphicsPreset, GGameUserSettingsIni);
+	GConfig->SetInt(GPWRGfxSection, TEXT("UpscalerMode"), ActiveUpscalerMode, GGameUserSettingsIni);
+	GConfig->SetFloat(GPWRGfxSection, TEXT("ResScalePct"), ActiveResScalePct, GGameUserSettingsIni);
+	GConfig->Flush(false, GGameUserSettingsIni);
 }

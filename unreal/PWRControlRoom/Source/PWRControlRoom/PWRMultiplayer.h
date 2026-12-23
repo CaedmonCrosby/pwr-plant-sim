@@ -122,10 +122,30 @@ public:
 	const TArray<FPWRLanSessionInfo>& GetDiscoveredLanSessions() const { return DiscoveredSessions; }
 	const TArray<FPWROnlineSessionInfo>& GetOnlineSessions() const { return OnlineSessions; }
 
+	// Automatic Graphics Settings Selection (detects GPU/VRAM/CPU on first launch + persists user choice)
+	UFUNCTION(BlueprintCallable, Category = "PWR|Graphics") void AutoDetectAndApplyGraphics(bool bForce = false);
+	UFUNCTION(BlueprintCallable, Category = "PWR|Graphics") void ApplyGraphicsPreset(int32 PresetIdx, int32 UpscalerModeIdx = -1, bool bSaveUserChoice = true);
+	UFUNCTION(BlueprintCallable, Category = "PWR|Graphics") void ApplyUpscalerMode(int32 ModeIdx, bool bSaveUserChoice = true);
+	UFUNCTION(BlueprintCallable, Category = "PWR|Graphics") void ApplyResScalePct(float ResPct, bool bSaveUserChoice = true);
+	UFUNCTION(BlueprintPure, Category = "PWR|Graphics") int32 GetActiveGraphicsPreset() const { return ActiveGraphicsPreset; }
+	UFUNCTION(BlueprintPure, Category = "PWR|Graphics") int32 GetActiveUpscalerMode() const { return ActiveUpscalerMode; }
+	UFUNCTION(BlueprintPure, Category = "PWR|Graphics") float GetActiveResScalePct() const { return ActiveResScalePct; }
+	UFUNCTION(BlueprintPure, Category = "PWR|Graphics") FString GetDetectedGpuName() const { return DetectedGpuName; }
+	UFUNCTION(BlueprintPure, Category = "PWR|Graphics") FString GetAutoGraphicsSummary() const { return AutoGraphicsSummary; }
+	UFUNCTION(BlueprintPure, Category = "PWR|Graphics") bool WasGraphicsAutoDetected() const { return bGraphicsAutoDetected; }
+
+	// Loading Screen (MoviePlayer Slate overlay so the user never sees a blank screen)
+	void ShowLoadingScreenNow(const FString& StatusLabel = TEXT("LOADING SAN ONOFRE GENERATING STATION..."));
+
 	static constexpr int32 DefaultGamePort = 7777;
 	static constexpr int32 LanBeaconPort   = 7788;
 
 private:
+	void OnPreLoadMap(const FString& MapName);
+	void OnPostLoadMapWithWorld(UWorld* LoadedWorld);
+	void LoadOrAutoDetectGraphics();
+	void SaveGraphicsConfig() const;
+
 	void InitLanSockets();
 	void CloseLanSockets();
 	bool TickLanBeacon(float DeltaTime);
@@ -187,4 +207,15 @@ private:
 	bool bUpnpSearching = false;
 	bool bUpnpMapped = false;
 	int32 UpnpMappedPort = 0;
+
+	// Automatic Graphics state
+	int32 ActiveGraphicsPreset = 1;
+	int32 ActiveUpscalerMode = 1;
+	float ActiveResScalePct = 67.f;
+	bool bGraphicsAutoDetected = false;
+	FString DetectedGpuName;
+	FString AutoGraphicsSummary;
+	FString PendingLoadingStatus = TEXT("LOADING SAN ONOFRE GENERATING STATION...");
+	FDelegateHandle PreLoadMapHandle;
+	FDelegateHandle PostLoadMapHandle;
 };

@@ -105,6 +105,13 @@ namespace PWRUI
 		return FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Size);
 	}
 
+	static FSlateFontInfo FontTracked(int32 Size, int32 Tracking, bool bBold = false)
+	{
+		FSlateFontInfo F = FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Size);
+		F.LetterSpacing = Tracking;
+		return F;
+	}
+
 	static const FButtonStyle& NoBorderBtn()
 	{
 		return FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("NoBorder");
@@ -153,6 +160,12 @@ void SPWRMenuWidget::Construct(const FArguments& InArgs)
 	{
 		ActiveTimeSpeed = W->TimeSpeed;
 	}
+	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
+	{
+		ActiveGraphicsPreset = GI->GetActiveGraphicsPreset();
+		ActiveUpscalerMode   = GI->GetActiveUpscalerMode();
+		CurrentResScalePct   = GI->GetActiveResScalePct();
+	}
 
 	ChildSlot
 	[
@@ -171,6 +184,12 @@ void SPWRMenuWidget::RefreshMode(bool bMainMenu)
 	{
 		SelectedRole = C->GetPlayerRole();
 		CurrentFovDeg = C->GetCameraFOV();
+	}
+	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
+	{
+		ActiveGraphicsPreset = GI->GetActiveGraphicsPreset();
+		ActiveUpscalerMode   = GI->GetActiveUpscalerMode();
+		CurrentResScalePct   = GI->GetActiveResScalePct();
 	}
 	RebuildAll();
 }
@@ -353,15 +372,39 @@ float SPWRMenuWidget::GetResScaleSliderValue() const
 }
 
 // =========================================================================
-// Full-Screen Root Composition (ZERO Pop-Up Modal Box!)
+// Full-Screen Root Composition — Minimalist Cinematic Menu (Image #1 Style)
+// 100% open full-bleed live 3D San Onofre world + soft left-edge atmospheric
+// vignette + wide-tracked typography + borderless vertical menu + quiet footer
 // =========================================================================
+
+TSharedRef<SWidget> SPWRMenuWidget::BuildLeftVignette()
+{
+	// Smooth multi-band horizontal atmospheric scrim along the left ~540px so crisp
+	// white typography pops cleanly over sunlit sky, ocean, or concrete with ZERO hard box edge!
+	static const float BandWidths[9] = { 90.f, 70.f, 65.f, 60.f, 60.f, 55.f, 55.f, 50.f, 45.f };
+	static const float BandAlphas[9] = { 0.54f, 0.46f, 0.37f, 0.28f, 0.20f, 0.13f, 0.08f, 0.04f, 0.015f };
+
+	TSharedRef<SHorizontalBox> Grad = SNew(SHorizontalBox);
+	for (int32 i = 0; i < 9; ++i)
+	{
+		Grad->AddSlot().AutoWidth()
+		[
+			SNew(SBox).WidthOverride(BandWidths[i])
+			[
+				SNew(SBorder)
+				.BorderImage(PWRUI::WhiteBrush())
+				.BorderBackgroundColor(FLinearColor(0.004f, 0.007f, 0.012f, BandAlphas[i]))
+			]
+		];
+	}
+	return Grad;
+}
 
 TSharedRef<SWidget> SPWRMenuWidget::BuildRootLayout()
 {
 	TSharedRef<SOverlay> Root = SNew(SOverlay);
 
-	// Layer 0: Pause Menu ONLY gets a subtle full-screen frosted glass veil over paused gameplay.
-	// Main Menu keeps 100% of the live 3D San Onofre coastal scene crisp, bright & unobstructed!
+	// Layer 0: Pause Menu gets a gentle frosted glass veil; Main Menu is 100% open live 3D world!
 	if (!bIsMainMenu)
 	{
 		Root->AddSlot()
@@ -369,7 +412,7 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildRootLayout()
 		.VAlign(VAlign_Fill)
 		[
 			SNew(SBackgroundBlur)
-			.BlurStrength(7.5f)
+			.BlurStrength(6.5f)
 			[
 				SNew(SBorder)
 				.BorderImage(PWRUI::WhiteBrush())
@@ -378,7 +421,15 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildRootLayout()
 		];
 	}
 
-	// Layer 1: Full-height flush-left architectural navigation rail + optional flush side drawer
+	// Layer 1: Soft left-edge atmospheric vignette (no opaque box, no hard vertical border)
+	Root->AddSlot()
+	.HAlign(HAlign_Left)
+	.VAlign(VAlign_Fill)
+	[
+		BuildLeftVignette()
+	];
+
+	// Layer 2: Minimalist left hero title + borderless vertical menu + optional sleek side drawer
 	TSharedRef<SHorizontalBox> Columns = SNew(SHorizontalBox);
 
 	Columns->AddSlot().AutoWidth()
@@ -388,7 +439,7 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildRootLayout()
 
 	if (ActiveDrawer != 0)
 	{
-		Columns->AddSlot().AutoWidth()
+		Columns->AddSlot().AutoWidth().Padding(FMargin(16.f, 0.f, 0.f, 0.f))
 		[
 			BuildDrawerShell()
 		];
@@ -401,329 +452,276 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildRootLayout()
 		Columns
 	];
 
-	// Layer 2: Bottom-right live camera switcher pill (Main Menu only)
-	if (bIsMainMenu)
-	{
-		Root->AddSlot()
-		.HAlign(HAlign_Right)
-		.VAlign(VAlign_Bottom)
-		.Padding(FMargin(0.f, 0.f, 28.f, 24.f))
-		[
-			BuildCameraPill()
-		];
-	}
+	// Layer 3: Ultra-minimal translucent bottom bar (bottom-left hint + bottom-right cam & colophon)
+	Root->AddSlot()
+	.HAlign(HAlign_Fill)
+	.VAlign(VAlign_Bottom)
+	.Padding(FMargin(74.f, 0.f, 36.f, 24.f))
+	[
+		BuildBottomBar()
+	];
 
 	return Root;
 }
 
 // =========================================================================
-// Flush-Left Full-Height Navigation Rail (372 px wide, 100% viewport height)
+// Minimalist Left Hero Title + Borderless Vertical Menu List (Image #1 Style)
 // =========================================================================
 
 TSharedRef<SWidget> SPWRMenuWidget::BuildLeftRail()
 {
-	const FPWRRoleDescriptor& RoleDesc = PWRGetRoleDescriptor(SelectedRole);
-	static const TCHAR* GfxNames[4] = {TEXT("LOW"), TEXT("BALANCED"), TEXT("HIGH"), TEXT("ULTRA")};
-
-	// Helper: Hover-reactive full-width navigation item
-	auto MakeNavRow = [this](int32 DrawerId, const TCHAR* Label, TAttribute<FText> RightHint) -> TSharedRef<SWidget>
+	// Helper: Borderless minimalist menu item with subtle leading dash on hover/active
+	auto MakeMinimalItem = [this](const TCHAR* Label, bool bActive, bool bIsPrimary, bool bDanger, FOnClicked OnClick) -> TSharedRef<SWidget>
 	{
-		const bool bOpen = (ActiveDrawer == DrawerId);
 		TSharedPtr<SButton> Btn;
 		SAssignNew(Btn, SButton)
 			.ButtonStyle(&PWRUI::NoBorderBtn())
-			.ContentPadding(FMargin(0.f))
-			.OnClicked_Lambda([this, DrawerId]() { ToggleDrawer(DrawerId); return FReply::Handled(); });
+			.ContentPadding(FMargin(0.f, 6.f, 24.f, 6.f))
+			.OnClicked(OnClick);
 		TWeakPtr<SButton> WBtn = Btn;
 
 		Btn->SetContent(
-			SNew(SBorder)
-			.BorderImage(PWRUI::Rounded8())
-			.BorderBackgroundColor_Lambda([WBtn, bOpen]() {
-				if (bOpen) return PWRUI::SurfaceSelected;
-				return PWRUI::IsBtnHovered(WBtn) ? PWRUI::SurfaceHover : FLinearColor(0.f, 0.f, 0.f, 0.f);
-			})
-			.Padding(FMargin(0.f))
+			SNew(SHorizontalBox)
+			// Leading crisp horizontal dash "—" shown when active, hovered, or primary item with no drawer open
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 12.f, 0.f))
 			[
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().AutoWidth()
+				SNew(SBox).WidthOverride(18.f).HeightOverride(1.5f)
 				[
-					SNew(SBox).WidthOverride(3.f)
-					[
-						SNew(SBorder)
-						.BorderImage(PWRUI::WhiteBrush())
-						.BorderBackgroundColor_Lambda([WBtn, bOpen]() {
-							if (bOpen) return PWRUI::Cyan;
-							return PWRUI::IsBtnHovered(WBtn) ? PWRUI::Gold : FLinearColor(0, 0, 0, 0);
-						})
-					]
-				]
-				+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(FMargin(16.f, 14.f, 12.f, 14.f))
-				[
-					SNew(STextBlock)
-					.Text(FText::FromString(Label))
-					.Font(PWRUI::Font(12, true))
-					.ColorAndOpacity_Lambda([WBtn, bOpen]() {
-						return (bOpen || PWRUI::IsBtnHovered(WBtn)) ? PWRUI::TextPrimary : PWRUI::TextSecondary;
+					SNew(SBorder)
+					.BorderImage(PWRUI::WhiteBrush())
+					.BorderBackgroundColor_Lambda([WBtn, bActive, bIsPrimary, bDanger, this]() {
+						const bool bHov = PWRUI::IsBtnHovered(WBtn);
+						const bool bShow = bActive || bHov || (bIsPrimary && ActiveDrawer == 0);
+						if (!bShow) return FLinearColor(1.f, 1.f, 1.f, 0.f);
+						if (bDanger && bHov) return FLinearColor(0.98f, 0.45f, 0.40f, 0.95f);
+						return bActive ? PWRUI::Cyan : FLinearColor(0.96f, 0.97f, 0.99f, bHov ? 1.0f : 0.85f);
 					})
 				]
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 14.f, 0.f))
-				[
-					SNew(STextBlock)
-					.Text(RightHint)
-					.Font(PWRUI::Font(9, true))
-					.ColorAndOpacity(bOpen ? PWRUI::Cyan : PWRUI::TextMuted)
-				]
+			]
+			// Clean wide-tracked uppercase label with subtle drop-shadow for readability over bright 3D scenes
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(Label))
+				.Font(PWRUI::FontTracked(12, 160, false))
+				.ShadowOffset(FVector2D(0.f, 1.5f))
+				.ShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.72f))
+				.ColorAndOpacity_Lambda([WBtn, bActive, bIsPrimary, bDanger, this]() {
+					const bool bHov = PWRUI::IsBtnHovered(WBtn);
+					if (bDanger && bHov) return FLinearColor(1.0f, 0.62f, 0.56f, 1.0f);
+					if (bActive) return PWRUI::Cyan;
+					if (bHov || (bIsPrimary && ActiveDrawer == 0)) return FLinearColor(0.98f, 0.99f, 1.0f, 1.0f);
+					return FLinearColor(0.86f, 0.90f, 0.94f, 0.56f);
+				})
 			]
 		);
 		return Btn.ToSharedRef();
 	};
 
-	// Hero Primary CTA Button ("PLAY / START SHIFT" or "RESUME SHIFT")
-	TSharedPtr<SButton> HeroBtn;
-	SAssignNew(HeroBtn, SButton)
-		.ButtonStyle(&PWRUI::NoBorderBtn())
-		.ContentPadding(FMargin(0.f))
-		.OnClicked(this, &SPWRMenuWidget::OnPrimaryActionClicked);
-	TWeakPtr<SButton> WHero = HeroBtn;
+	TSharedRef<SVerticalBox> MenuItems = SNew(SVerticalBox);
 
-	HeroBtn->SetContent(
-		SNew(SBorder)
-		.BorderImage(PWRUI::Rounded8Selected())
-		.BorderBackgroundColor_Lambda([WHero]() {
-			return PWRUI::IsBtnHovered(WHero) ? PWRUI::PrimaryHover : PWRUI::PrimaryBg;
-		})
-		.Padding(FMargin(20.f, 15.f))
+	// 1) Primary Action: START SHIFT (Main Menu) or RESUME (Paused)
+	MenuItems->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 4.f))
+	[
+		MakeMinimalItem(
+			bIsMainMenu ? TEXT("START SHIFT") : TEXT("RESUME"),
+			false,
+			true,
+			false,
+			FOnClicked::CreateSP(this, &SPWRMenuWidget::OnPrimaryActionClicked))
+	];
+
+	// 2) Core Station Navigation
+	MenuItems->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 4.f))
+	[
+		MakeMinimalItem(TEXT("ASSIGNMENT"), ActiveDrawer == 1, false, false,
+			FOnClicked::CreateLambda([this]() { ToggleDrawer(1); return FReply::Handled(); }))
+	];
+	MenuItems->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 4.f))
+	[
+		MakeMinimalItem(TEXT("MULTIPLAYER"), ActiveDrawer == 6, false, false,
+			FOnClicked::CreateLambda([this]() { ToggleDrawer(6); return FReply::Handled(); }))
+	];
+	MenuItems->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 4.f))
+	[
+		MakeMinimalItem(TEXT("FACILITY TRAVEL"), ActiveDrawer == 2, false, false,
+			FOnClicked::CreateLambda([this]() { ToggleDrawer(2); return FReply::Handled(); }))
+	];
+	MenuItems->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 4.f))
+	[
+		MakeMinimalItem(TEXT("TIME & WEATHER"), ActiveDrawer == 3, false, false,
+			FOnClicked::CreateLambda([this]() { ToggleDrawer(3); return FReply::Handled(); }))
+	];
+	MenuItems->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 4.f))
+	[
+		MakeMinimalItem(TEXT("SETTINGS"), ActiveDrawer == 4, false, false,
+			FOnClicked::CreateLambda([this]() { ToggleDrawer(4); return FReply::Handled(); }))
+	];
+	MenuItems->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 4.f))
+	[
+		MakeMinimalItem(TEXT("CONTROLS"), ActiveDrawer == 5, false, false,
+			FOnClicked::CreateLambda([this]() { ToggleDrawer(5); return FReply::Handled(); }))
+	];
+
+	if (!bIsMainMenu)
+	{
+		MenuItems->AddSlot().AutoHeight().Padding(FMargin(0.f, 10.f, 0.f, 4.f))
+		[
+			MakeMinimalItem(TEXT("MAIN MENU"), false, false, false,
+				FOnClicked::CreateSP(this, &SPWRMenuWidget::OnReturnToMainMenuClicked))
+		];
+	}
+
+	MenuItems->AddSlot().AutoHeight().Padding(FMargin(0.f, bIsMainMenu ? 10.f : 2.f, 0.f, 0.f))
+	[
+		MakeMinimalItem(TEXT("QUIT"), false, false, true,
+			FOnClicked::CreateSP(this, &SPWRMenuWidget::OnQuitClicked))
+	];
+
+	return SNew(SBox)
+		.WidthOverride(440.f)
+		.Padding(FMargin(74.f, 0.f, 24.f, 56.f))
 		[
 			SNew(SVerticalBox)
+			// Top flexible spacer positions the title block cleanly at ~36% from top (matching Image #1)
+			+ SVerticalBox::Slot().FillHeight(0.42f)
+			[
+				SNew(SSpacer)
+			]
+			// Wide-tracked ultra-clean title ("PWR SIM" / "PAUSED")
 			+ SVerticalBox::Slot().AutoHeight()
 			[
+				SNew(STextBlock)
+				.Text(FText::FromString(bIsMainMenu ? TEXT("PWR SIM") : TEXT("PAUSED")))
+				.Font(PWRUI::FontTracked(46, 300, false))
+				.ShadowOffset(FVector2D(0.f, 2.f))
+				.ShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.62f))
+				.ColorAndOpacity(FLinearColor(0.98f, 0.99f, 1.0f, 0.98f))
+			]
+			// Thin horizontal dash + wide-tracked subtitle ("—  SAN ONOFRE NUCLEAR STATION")
+			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(3.f, 8.f, 0.f, 42.f))
+			[
 				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 14.f, 0.f))
 				[
-					SNew(STextBlock)
-					.Text(FText::FromString(bIsMainMenu ? TEXT("START SHIFT") : TEXT("RESUME SHIFT")))
-					.Font(PWRUI::Font(14, true))
-					.ColorAndOpacity(PWRUI::TextPrimary)
+					SNew(SBox).WidthOverride(26.f).HeightOverride(1.5f)
+					[
+						SNew(SBorder)
+						.BorderImage(PWRUI::WhiteBrush())
+						.BorderBackgroundColor(FLinearColor(0.94f, 0.96f, 0.99f, 0.78f))
+					]
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 				[
 					SNew(STextBlock)
-					.Text(FText::FromString(bIsMainMenu ? TEXT("DEPLOY  >") : TEXT("ESC")))
-					.Font(PWRUI::Font(9, true))
-					.ColorAndOpacity(PWRUI::Cyan)
+					.Text(FText::FromString(bIsMainMenu
+						? TEXT("SAN ONOFRE NUCLEAR STATION")
+						: ((FindMenuGameInstance(OwnerHUD.Get()) && FindMenuGameInstance(OwnerHUD.Get())->IsInMultiplayer())
+							? TEXT("LIVE MULTIPLAYER SHIFT")
+							: TEXT("SIMULATION SUSPENDED"))))
+					.Font(PWRUI::FontTracked(9, 200, false))
+					.ShadowOffset(FVector2D(0.f, 1.f))
+					.ShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.68f))
+					.ColorAndOpacity(FLinearColor(0.90f, 0.93f, 0.97f, 0.84f))
 				]
 			]
-			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
+			// Minimalist borderless menu list
+			+ SVerticalBox::Slot().AutoHeight()
 			[
-				SNew(STextBlock)
-				.Text(this, &SPWRMenuWidget::GetRoleSubText)
-				.Font(PWRUI::Font(9, false))
-				.ColorAndOpacity(PWRUI::TextSecondary)
+				MenuItems
 			]
-		]
-	);
+			// Bottom flexible spacer
+			+ SVerticalBox::Slot().FillHeight(0.58f)
+			[
+				SNew(SSpacer)
+			]
+		];
+}
 
-	// Bottom utility buttons
-	TSharedRef<SVerticalBox> BottomStack = SNew(SVerticalBox);
+// =========================================================================
+// Minimalist Bottom Edge Bar (Bottom-Left Hint + Bottom-Right Cam & Build)
+// =========================================================================
 
-	if (!bIsMainMenu)
+TSharedRef<SWidget> SPWRMenuWidget::BuildBottomBar()
+{
+	auto MakeSubtleArrow = [this](const TCHAR* Sym, FOnClicked Cb) -> TSharedRef<SWidget>
 	{
-		TSharedPtr<SButton> MainMenuBtn;
-		SAssignNew(MainMenuBtn, SButton)
+		TSharedPtr<SButton> B;
+		SAssignNew(B, SButton)
 			.ButtonStyle(&PWRUI::NoBorderBtn())
-			.ContentPadding(FMargin(0.f))
-			.OnClicked(this, &SPWRMenuWidget::OnReturnToMainMenuClicked);
-		TWeakPtr<SButton> WMM = MainMenuBtn;
-
-		MainMenuBtn->SetContent(
-			SNew(SBorder)
-			.BorderImage(PWRUI::Rounded8())
-			.BorderBackgroundColor_Lambda([WMM]() {
-				return PWRUI::IsBtnHovered(WMM) ? PWRUI::SurfaceHover : FLinearColor(0.f, 0.f, 0.f, 0.f);
+			.ContentPadding(FMargin(6.f, 2.f))
+			.OnClicked(Cb);
+		TWeakPtr<SButton> WB = B;
+		B->SetContent(
+			SNew(STextBlock)
+			.Text(FText::FromString(Sym))
+			.Font(PWRUI::FontTracked(9, 80, false))
+			.ShadowOffset(FVector2D(0.f, 1.f))
+			.ShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.72f))
+			.ColorAndOpacity_Lambda([WB]() {
+				return PWRUI::IsBtnHovered(WB) ? FLinearColor(1.f, 1.f, 1.f, 1.f) : FLinearColor(0.86f, 0.90f, 0.95f, 0.65f);
 			})
-			.Padding(FMargin(16.f, 11.f))
-			[
-				SNew(STextBlock)
-				.Text(FText::FromString(TEXT("RETURN TO MAIN MENU")))
-				.Font(PWRUI::Font(10, true))
-				.ColorAndOpacity_Lambda([WMM]() {
-					return PWRUI::IsBtnHovered(WMM) ? PWRUI::TextPrimary : PWRUI::TextSecondary;
-				})
-			]
 		);
-		BottomStack->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 4.f))[ MainMenuBtn.ToSharedRef() ];
-	}
+		return B.ToSharedRef();
+	};
 
-	TSharedPtr<SButton> QuitBtn;
-	SAssignNew(QuitBtn, SButton)
-		.ButtonStyle(&PWRUI::NoBorderBtn())
-		.ContentPadding(FMargin(0.f))
-		.OnClicked(this, &SPWRMenuWidget::OnQuitClicked);
-	TWeakPtr<SButton> WQuit = QuitBtn;
-
-	QuitBtn->SetContent(
-		SNew(SBorder)
-		.BorderImage(PWRUI::Rounded8())
-		.BorderBackgroundColor_Lambda([WQuit]() {
-			return PWRUI::IsBtnHovered(WQuit) ? FLinearColor(0.24f, 0.03f, 0.03f, 0.88f) : FLinearColor(0.f, 0.f, 0.f, 0.f);
-		})
-		.Padding(FMargin(16.f, 11.f))
+	TSharedRef<SHorizontalBox> RightSide = SNew(SHorizontalBox);
+	if (bIsMainMenu)
+	{
+		RightSide->AddSlot().AutoWidth().VAlign(VAlign_Center)
+		[
+			MakeSubtleArrow(TEXT("<"), FOnClicked::CreateLambda([this]() {
+				PlayClick(false);
+				if (APWRHUD* HUD = OwnerHUD.Get()) HUD->PrevMenuCamera();
+				return FReply::Handled();
+			}))
+		];
+		RightSide->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(4.f, 0.f))
 		[
 			SNew(STextBlock)
-			.Text(FText::FromString(TEXT("QUIT TO DESKTOP")))
-			.Font(PWRUI::Font(10, true))
-			.ColorAndOpacity_Lambda([WQuit]() {
-				return PWRUI::IsBtnHovered(WQuit) ? FLinearColor(1.f, 0.72f, 0.68f, 1.f) : PWRUI::TextMuted;
-			})
-		]
-	);
-	BottomStack->AddSlot().AutoHeight()[ QuitBtn.ToSharedRef() ];
-
-	// Assemble Flush-Left Full-Height Frosted Glass Column
-	return SNew(SBox)
-		.WidthOverride(396.f)
+			.Text(this, &SPWRMenuWidget::GetCameraCaptionText)
+			.Font(PWRUI::FontTracked(8, 130, false))
+			.ShadowOffset(FVector2D(0.f, 1.f))
+			.ShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.75f))
+			.ColorAndOpacity(FLinearColor(0.90f, 0.93f, 0.97f, 0.74f))
+		];
+		RightSide->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 18.f, 0.f))
 		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(1.f)
-			[
-				SNew(SBackgroundBlur)
-				.BlurStrength(18.f)
-				[
-					SNew(SBorder)
-					.BorderImage(PWRUI::WhiteBrush())
-					.BorderBackgroundColor(PWRUI::RailBg)
-					.Padding(FMargin(34.f, 48.f, 28.f, 26.f))
-					[
-						SNew(SVerticalBox)
-						// Warm gold architectural accent bar
-						+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left).Padding(FMargin(0.f, 0.f, 0.f, 14.f))
-						[
-							SNew(SBox).WidthOverride(64.f).HeightOverride(3.f)
-							[
-								SNew(SBorder).BorderImage(PWRUI::WhiteBrush()).BorderBackgroundColor(PWRUI::Gold)
-							]
-						]
-						// Eyebrow
-						+ SVerticalBox::Slot().AutoHeight()
-						[
-							SNew(STextBlock)
-							.Text(FText::FromString(bIsMainMenu ? TEXT("S A N   O N O F R E   •   C A L I F O R N I A") : TEXT("P W R   P L A N T   S I M   •   U N I T S   2  &  3")))
-							.Font(PWRUI::Font(8, true))
-							.ColorAndOpacity(PWRUI::Gold)
-						]
-						// Monumental Title
-						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 6.f, 0.f, 0.f))
-						[
-							SNew(STextBlock)
-							.Text(FText::FromString(bIsMainMenu ? TEXT("PWR PLANT SIM") : TEXT("PAUSED")))
-							.Font(PWRUI::Font(30, true))
-							.ColorAndOpacity(PWRUI::TextPrimary)
-						]
-						// Subtitle
-						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 20.f))
-						[
-							SNew(STextBlock)
-							.Text(FText::FromString(bIsMainMenu
-								? TEXT("UNITS 2 & 3  —  NUCLEAR GENERATING STATION")
-								: ((FindMenuGameInstance(OwnerHUD.Get()) && FindMenuGameInstance(OwnerHUD.Get())->IsInMultiplayer())
-									? TEXT("LIVE MULTIPLAYER SHIFT  (WORLD ACTIVE)")
-									: TEXT("SIMULATION SUSPENDED"))))
-							.Font(PWRUI::Font(9, false))
-							.ColorAndOpacity(PWRUI::TextMuted)
-						]
-						// Live Telemetry Pill
-						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 28.f))
-						[
-							SNew(SBorder)
-							.BorderImage(PWRUI::Pill())
-							.BorderBackgroundColor(FLinearColor(0.012f, 0.022f, 0.036f, 0.88f))
-							.Padding(FMargin(14.f, 7.f))
-							[
-								SNew(SHorizontalBox)
-								+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 9.f, 0.f))
-								[
-									SNew(SBox).WidthOverride(7.f).HeightOverride(7.f)
-									[
-										SNew(SBorder).BorderImage(PWRUI::Dot()).BorderBackgroundColor(bIsMainMenu ? PWRUI::Emerald : PWRUI::Gold)
-									]
-								]
-								+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-								[
-									SNew(STextBlock)
-									.Text(this, &SPWRMenuWidget::GetLiveStatusText)
-									.Font(PWRUI::Font(8, true))
-									.ColorAndOpacity(PWRUI::TextSecondary)
-								]
-							]
-						]
-						// Primary CTA Button
-						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 20.f))
-						[
-							HeroBtn.ToSharedRef()
-						]
-						// Subtle hairline divider
-						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 14.f))
-						[
-							SNew(SBox).HeightOverride(1.f)
-							[
-								SNew(SBorder).BorderImage(PWRUI::WhiteBrush()).BorderBackgroundColor(PWRUI::Divider)
-							]
-						]
-						// Vertical Navigation Items
-						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
-						[
-							MakeNavRow(1, TEXT("ASSIGNMENT & ROLES"), FText::FromString(RoleDesc.ShortCode))
-						]
-						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
-						[
-							MakeNavRow(6, TEXT("MULTIPLAYER"), TAttribute<FText>(this, &SPWRMenuWidget::GetMultiplayerHintText))
-						]
-						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
-						[
-							MakeNavRow(2, TEXT("FACILITY TRAVEL"), FText::FromString(TEXT("12 SITES")))
-						]
-						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
-						[
-							MakeNavRow(3, TEXT("TIME & WEATHER"), TAttribute<FText>(this, &SPWRMenuWidget::GetShortClockText))
-						]
-						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
-						[
-							MakeNavRow(4, TEXT("DISPLAY & GRAPHICS"), FText::FromString(GfxNames[FMath::Clamp(ActiveGraphicsPreset, 0, 3)]))
-						]
-						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
-						[
-							MakeNavRow(5, TEXT("CONTROLS"), FText::FromString(TEXT("GUIDE")))
-						]
-						// Flexible spacer pushing utility controls cleanly to the bottom edge
-						+ SVerticalBox::Slot().FillHeight(1.f)
-						[
-							SNew(SSpacer)
-						]
-						// Bottom utility actions
-						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 10.f, 0.f, 14.f))
-						[
-							BottomStack
-						]
-						// Quiet colophon with release version
-						+ SVerticalBox::Slot().AutoHeight()
-						[
-							SNew(STextBlock)
-							.Text(FText::FromString(TEXT("v0.0.3  •  UE 5.8 NANITE + TSR  •  SAN ONOFRE")))
-							.Font(PWRUI::Font(8, false))
-							.ColorAndOpacity(FLinearColor(0.38f, 0.46f, 0.56f, 0.85f))
-						]
-					]
-				]
-			]
-			// Crisp vertical hairline separating the left rail from the 3D scene / drawer
-			+ SHorizontalBox::Slot().AutoWidth()
-			[
-				SNew(SBox).WidthOverride(1.f)
-				[
-					SNew(SBorder).BorderImage(PWRUI::WhiteBrush()).BorderBackgroundColor(PWRUI::Hairline)
-				]
-			]
+			MakeSubtleArrow(TEXT(">"), FOnClicked::CreateLambda([this]() {
+				PlayClick(false);
+				if (APWRHUD* HUD = OwnerHUD.Get()) HUD->NextMenuCamera();
+				return FReply::Handled();
+			}))
+		];
+	}
+
+	RightSide->AddSlot().AutoWidth().VAlign(VAlign_Center)
+	[
+		SNew(STextBlock)
+		.Text(FText::FromString(TEXT("v0.0.5   ·   SAN ONOFRE   ·   UNREAL ENGINE 5.8")))
+		.Font(PWRUI::FontTracked(8, 140, false))
+		.ShadowOffset(FVector2D(0.f, 1.f))
+		.ShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.75f))
+		.ColorAndOpacity(FLinearColor(0.86f, 0.90f, 0.95f, 0.62f))
+	];
+
+	return SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+		[
+			SNew(STextBlock)
+			.Text(this, &SPWRMenuWidget::GetLiveStatusText)
+			.Font(PWRUI::FontTracked(8, 140, false))
+			.ShadowOffset(FVector2D(0.f, 1.f))
+			.ShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.75f))
+			.ColorAndOpacity(FLinearColor(0.88f, 0.92f, 0.96f, 0.68f))
+		]
+		+ SHorizontalBox::Slot().FillWidth(1.f)
+		[
+			SNew(SSpacer)
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+		[
+			RightSide
 		];
 }
 
@@ -1258,6 +1256,69 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildGraphicsDrawer()
 	};
 
 	TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
+
+	// Automatic Graphics Hardware Detection Card + Re-Run Auto-Detect Button
+	UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get());
+	const FString GpuSummary = (GI && !GI->GetAutoGraphicsSummary().IsEmpty())
+		? GI->GetAutoGraphicsSummary()
+		: TEXT("Hardware automatically profiled on startup");
+
+	TSharedPtr<SButton> AutoBtn;
+	SAssignNew(AutoBtn, SButton)
+		.ButtonStyle(&PWRUI::NoBorderBtn())
+		.ContentPadding(FMargin(0.f))
+		.OnClicked(this, &SPWRMenuWidget::OnAutoDetectGraphicsClicked);
+	TWeakPtr<SButton> WAutoBtn = AutoBtn;
+
+	AutoBtn->SetContent(
+		SNew(SBorder)
+		.BorderImage(PWRUI::Rounded4())
+		.BorderBackgroundColor_Lambda([WAutoBtn]() {
+			return PWRUI::IsBtnHovered(WAutoBtn) ? PWRUI::PrimaryHover : PWRUI::PrimaryBg;
+		})
+		.Padding(FMargin(14.f, 7.f))
+		[
+			SNew(STextBlock)
+			.Text(FText::FromString(TEXT("AUTO-DETECT")))
+			.Font(PWRUI::Font(9, true))
+			.ColorAndOpacity(PWRUI::TextPrimary)
+		]
+	);
+
+	Box->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 14.f))
+	[
+		SNew(SBorder)
+		.BorderImage(PWRUI::Rounded8Outlined())
+		.BorderBackgroundColor(PWRUI::Surface)
+		.Padding(FMargin(15.f, 11.f))
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 12.f, 0.f))
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(TEXT("AUTOMATIC GRAPHICS PROFILE")))
+					.Font(PWRUI::Font(9, true))
+					.ColorAndOpacity(PWRUI::Gold)
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 3.f, 0.f, 0.f))
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(GpuSummary))
+					.Font(PWRUI::Font(8, false))
+					.ColorAndOpacity(PWRUI::TextSecondary)
+					.AutoWrapText(true)
+				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				AutoBtn.ToSharedRef()
+			]
+		]
+	];
+
 	Box->AddSlot().AutoHeight().Padding(FMargin(4.f, 0.f, 0.f, 8.f))
 	[
 		SNew(STextBlock).Text(FText::FromString(TEXT("RENDER QUALITY PRESET"))).Font(PWRUI::Font(9, true)).ColorAndOpacity(PWRUI::Gold)
@@ -2464,6 +2525,11 @@ void SPWRMenuWidget::OnResScaleSliderChanged(float Norm01)
 	CurrentResScalePct = 38.f + FMath::Clamp(Norm01, 0.f, 1.f) * 62.f;
 	const int32 Pct = FMath::RoundToInt(CurrentResScalePct);
 	ActiveUpscalerMode = (Pct >= 95) ? 0 : (Pct >= 63 ? 1 : (Pct >= 54 ? 2 : (Pct >= 44 ? 3 : 4)));
+	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
+	{
+		GI->ApplyResScalePct(float(Pct), true);
+		return;
+	}
 	if (APWRHUD* HUD = OwnerHUD.Get())
 	{
 		if (HUD->PlayerOwner)
@@ -2527,28 +2593,24 @@ FReply SPWRMenuWidget::OnUpscalerModeClicked(int32 ModeIdx)
 	PlayClick(false);
 	ActiveUpscalerMode = FMath::Clamp(ModeIdx, 0, 4);
 	static const int32 ModePcts[5] = { 100, 67, 58, 50, 38 };
-	const int32 Pct = ModePcts[ActiveUpscalerMode];
-	CurrentResScalePct = float(Pct);
-	if (APWRHUD* HUD = OwnerHUD.Get())
+	CurrentResScalePct = float(ModePcts[ActiveUpscalerMode]);
+	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
 	{
-		if (APlayerController* PC = HUD->PlayerOwner)
-		{
-			PC->ConsoleCommand(TEXT("r.AntiAliasingMethod 4"));
-			PC->ConsoleCommand(TEXT("r.TemporalAA.Upsampling 1"));
-			PC->ConsoleCommand(FString::Printf(TEXT("r.ScreenPercentage %d"), Pct));
-			// Automatically engage NVIDIA DLSS or AMD FSR quality tiers if those vendor plugins are present
-			if (IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.Enable")))
-			{
-				static const int32 DlssQ[5] = { 0, 4, 3, 2, 1 }; // Off/DLAA, Quality, Balanced, Perf, UltraPerf
-				PC->ConsoleCommand(ActiveUpscalerMode == 0 ? TEXT("r.NGX.DLSS.Enable 0") : TEXT("r.NGX.DLSS.Enable 1"));
-				PC->ConsoleCommand(FString::Printf(TEXT("r.NGX.DLSS.Quality %d"), DlssQ[ActiveUpscalerMode]));
-			}
-			if (IConsoleManager::Get().FindConsoleVariable(TEXT("r.FidelityFX.FSR3.Enabled")))
-			{
-				PC->ConsoleCommand(ActiveUpscalerMode == 0 ? TEXT("r.FidelityFX.FSR3.Enabled 0") : TEXT("r.FidelityFX.FSR3.Enabled 1"));
-				PC->ConsoleCommand(FString::Printf(TEXT("r.FidelityFX.FSR3.QualityMode %d"), ActiveUpscalerMode));
-			}
-		}
+		GI->ApplyUpscalerMode(ActiveUpscalerMode, true);
+	}
+	RebuildAll();
+	return FReply::Handled();
+}
+
+FReply SPWRMenuWidget::OnAutoDetectGraphicsClicked()
+{
+	PlayClick(true);
+	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
+	{
+		GI->AutoDetectAndApplyGraphics(true);
+		ActiveGraphicsPreset = GI->GetActiveGraphicsPreset();
+		ActiveUpscalerMode   = GI->GetActiveUpscalerMode();
+		CurrentResScalePct   = GI->GetActiveResScalePct();
 	}
 	RebuildAll();
 	return FReply::Handled();
@@ -2557,58 +2619,12 @@ FReply SPWRMenuWidget::OnUpscalerModeClicked(int32 ModeIdx)
 FReply SPWRMenuWidget::OnGraphicsPresetClicked(int32 PresetIdx)
 {
 	PlayClick(false);
-	ActiveGraphicsPreset = PresetIdx;
-	if (APWRHUD* HUD = OwnerHUD.Get())
+	ActiveGraphicsPreset = FMath::Clamp(PresetIdx, 0, 3);
+	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
 	{
-		if (APlayerController* PC = HUD->PlayerOwner)
-		{
-			PC->ConsoleCommand(TEXT("r.AntiAliasingMethod 4"));
-			PC->ConsoleCommand(TEXT("r.TemporalAA.Upsampling 1"));
-			if (PresetIdx == 0)
-			{
-				CurrentResScalePct = 50.f;
-				ActiveUpscalerMode = 3;
-				PC->ConsoleCommand(TEXT("sg.ShadowQuality 1"));
-				PC->ConsoleCommand(TEXT("sg.GlobalIlluminationQuality 1"));
-				PC->ConsoleCommand(TEXT("sg.ReflectionQuality 1"));
-				PC->ConsoleCommand(TEXT("sg.EffectsQuality 1"));
-				PC->ConsoleCommand(TEXT("r.LightMaxDrawDistanceScale 0.7"));
-				PC->ConsoleCommand(TEXT("r.ScreenPercentage 50"));
-			}
-			else if (PresetIdx == 1)
-			{
-				CurrentResScalePct = 67.f;
-				ActiveUpscalerMode = 1;
-				PC->ConsoleCommand(TEXT("sg.ShadowQuality 2"));
-				PC->ConsoleCommand(TEXT("sg.GlobalIlluminationQuality 2"));
-				PC->ConsoleCommand(TEXT("sg.ReflectionQuality 2"));
-				PC->ConsoleCommand(TEXT("sg.EffectsQuality 2"));
-				PC->ConsoleCommand(TEXT("r.LightMaxDrawDistanceScale 1.0"));
-				PC->ConsoleCommand(TEXT("r.ScreenPercentage 67"));
-			}
-			else if (PresetIdx == 2)
-			{
-				CurrentResScalePct = 75.f;
-				ActiveUpscalerMode = 1;
-				PC->ConsoleCommand(TEXT("sg.ShadowQuality 3"));
-				PC->ConsoleCommand(TEXT("sg.GlobalIlluminationQuality 3"));
-				PC->ConsoleCommand(TEXT("sg.ReflectionQuality 3"));
-				PC->ConsoleCommand(TEXT("sg.EffectsQuality 3"));
-				PC->ConsoleCommand(TEXT("r.LightMaxDrawDistanceScale 1.15"));
-				PC->ConsoleCommand(TEXT("r.ScreenPercentage 75"));
-			}
-			else
-			{
-				CurrentResScalePct = 100.f;
-				ActiveUpscalerMode = 0;
-				PC->ConsoleCommand(TEXT("sg.ShadowQuality 4"));
-				PC->ConsoleCommand(TEXT("sg.GlobalIlluminationQuality 4"));
-				PC->ConsoleCommand(TEXT("sg.ReflectionQuality 4"));
-				PC->ConsoleCommand(TEXT("sg.EffectsQuality 4"));
-				PC->ConsoleCommand(TEXT("r.LightMaxDrawDistanceScale 1.3"));
-				PC->ConsoleCommand(TEXT("r.ScreenPercentage 100"));
-			}
-		}
+		GI->ApplyGraphicsPreset(ActiveGraphicsPreset, -1, true);
+		ActiveUpscalerMode = GI->GetActiveUpscalerMode();
+		CurrentResScalePct = GI->GetActiveResScalePct();
 	}
 	RebuildAll();
 	return FReply::Handled();

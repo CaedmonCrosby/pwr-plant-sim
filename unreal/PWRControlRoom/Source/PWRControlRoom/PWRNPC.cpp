@@ -647,9 +647,9 @@ void APWRNPC::SayLine(const FString& Text, const FColor& Col, float Dur)
 	APawn* PP = UGameplayStatics::GetPlayerPawn(this, 0);
 	const float Dist = PP ? FVector::Dist(PP->GetActorLocation(), GetActorLocation()) : 99999.f;
 	if (Dist > 1400.f) return; // Never spam speech from NPCs out of earshot!
-	if (GEngine)
+	if (APWRCharacter* PC = Cast<APWRCharacter>(PP))
 	{
-		GEngine->AddOnScreenDebugMessage(-1, Dur, Col, FString::Printf(TEXT("%s: \"%s\""), *PersonName, *Text));
+		PC->SetOfficerSubtitle(PersonName, Text, Dur);
 	}
 }
 
@@ -679,9 +679,12 @@ void APWRNPC::SpeakVoiced(const FString& LineId, const FString& DisplayText, con
 		}
 	}
 
-	if (bShowOnScreen && !DisplayText.IsEmpty() && Dist <= 1450.f && GEngine)
+	if (bShowOnScreen && !DisplayText.IsEmpty() && Dist <= 1450.f)
 	{
-		GEngine->AddOnScreenDebugMessage(-1, Dur, Col, FString::Printf(TEXT("%s: \"%s\""), *PersonName, *DisplayText));
+		if (APWRCharacter* PC = Cast<APWRCharacter>(PP))
+		{
+			PC->SetOfficerSubtitle(PersonName, DisplayText, Dur);
+		}
 	}
 }
 

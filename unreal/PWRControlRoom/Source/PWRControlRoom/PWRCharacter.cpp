@@ -1927,9 +1927,18 @@ void APWRCharacter::OnInteract()
 			ServerInteractNPC(Best, 0, FVector::ZeroVector);
 		}
 		const FString Line = Best->TalkToPlayer(this);
-		if (GEngine && !Line.IsEmpty())
+		if (!Line.IsEmpty())
 		{
-			GEngine->AddOnScreenDebugMessage(-1, 6.f, FColor::White, Line);
+			FString Spk, Msg;
+			if (Line.Split(TEXT(": "), &Spk, &Msg))
+			{
+				Msg.TrimQuotesInline();
+				SetOfficerSubtitle(Spk, Msg, 5.5f);
+			}
+			else
+			{
+				SetOfficerSubtitle(TEXT(""), Line, 5.5f);
+			}
 		}
 	}
 }
@@ -1970,20 +1979,29 @@ void APWRCharacter::OnAntagonize()
 	if (Best)
 	{
 		static const TCHAR* Taunts[] = {
-			TEXT("You: \"Hey — get out of my way, pal!\""),
-			TEXT("You: \"What are you looking at?!\""),
-			TEXT("You: \"Nice hard hat, genius.\""),
-			TEXT("You: \"Move it before I move you.\""),
+			TEXT("Hey — get out of my way, pal!"),
+			TEXT("What are you looking at?!"),
+			TEXT("Nice hard hat, genius."),
+			TEXT("Move it before I move you."),
 		};
-		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor(160, 220, 255), Taunts[FMath::RandHelper(4)]);
+		SetOfficerSubtitle(TEXT("You"), Taunts[FMath::RandHelper(4)], 3.0f);
 		if (!HasAuthority())
 		{
 			ServerInteractNPC(Best, 1, FVector::ZeroVector);
 		}
 		const FString Reply = Best->AntagonizeByPlayer(this);
-		if (GEngine && !Reply.IsEmpty())
+		if (!Reply.IsEmpty())
 		{
-			GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor(255, 195, 95), Reply);
+			FString Spk, Msg;
+			if (Reply.Split(TEXT(": "), &Spk, &Msg))
+			{
+				Msg.TrimQuotesInline();
+				SetOfficerSubtitle(Spk, Msg, 5.0f);
+			}
+			else
+			{
+				SetOfficerSubtitle(TEXT(""), Reply, 5.0f);
+			}
 		}
 	}
 }

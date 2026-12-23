@@ -704,18 +704,92 @@ void APWRHUD::DrawHUD()
 			}
 		}
 
-		// ---- Cinema-Grade Spoken Officer Dialogue Subtitle Bar (always visible when Security Officer speaks!)
+		// ---- GTA-Style Bottom-Center Audio Captions (readable centered subtitles with drop-shadow)
 		if (Char->GetOfficerSubtitleTimer() > 0.f && !Char->GetOfficerSubtitleText().IsEmpty())
 		{
-			const float Alpha = FMath::Clamp(Char->GetOfficerSubtitleTimer() * 2.0f, 0.f, 1.f);
-			const FString SubLine = FString::Printf(TEXT("%s:  \"%s\""), *Char->GetOfficerSubtitleSpeaker(), *Char->GetOfficerSubtitleText());
-			const float SW = FMath::Clamp(SubLine.Len() * 7.8f + 44.f, 440.f, W - 80.f);
-			const float SH = 38.f;
-			const float SX = (W - SW) * 0.5f;
-			const float SY = H - 148.f;
-			DrawRect(FLinearColor(0.02f, 0.03f, 0.05f, 0.86f * Alpha), SX, SY, SW, SH);
-			DrawRect(FLinearColor(0.28f, 0.72f, 1.0f, 0.95f * Alpha), SX, SY, 4.f, SH);
-			DrawText(SubLine, FLinearColor(0.95f, 0.97f, 1.0f, Alpha), SX + 16.f, SY + 10.f, Font, 0.92f);
+			const float Alpha = FMath::Clamp(Char->GetOfficerSubtitleTimer() * 2.2f, 0.f, 1.f);
+			const FString Speaker = Char->GetOfficerSubtitleSpeaker().TrimStartAndEnd();
+			const FString Body = Char->GetOfficerSubtitleText().TrimStartAndEnd();
+			const FString FullLine = Speaker.IsEmpty()
+				? Body
+				: FString::Printf(TEXT("%s: %s"), *Speaker, *Body);
+
+			const float CaptionScale = 1.08f;
+			const float MaxWrapW = FMath::Clamp(W - 220.f, 420.f, 760.f);
+
+			// Word-wrap into centered lines (up to 3 lines)
+			TArray<FString> Words;
+			FullLine.ParseIntoArrayWS(Words);
+			TArray<FString> Lines;
+			FString Cur;
+			for (const FString& Word : Words)
+			{
+				const FString Cand = Cur.IsEmpty() ? Word : (Cur + TEXT(" ") + Word);
+				float CW = 0.f, CH = 0.f;
+				GetTextSize(Cand, CW, CH, Font, CaptionScale);
+				if (!Cur.IsEmpty() && CW > MaxWrapW && Lines.Num() < 2)
+				{
+					Lines.Add(Cur);
+					Cur = Word;
+				}
+				else
+				{
+					Cur = Cand;
+				}
+			}
+			if (!Cur.IsEmpty()) Lines.Add(Cur);
+
+			float LineH = 22.f;
+			float MaxLineW = 0.f;
+			TArray<float> LineWidths;
+			LineWidths.Reserve(Lines.Num());
+			for (const FString& L : Lines)
+			{
+				float LW = 0.f, LH = 0.f;
+				GetTextSize(L, LW, LH, Font, CaptionScale);
+				LineWidths.Add(LW);
+				MaxLineW = FMath::Max(MaxLineW, LW);
+				LineH = FMath::Max(LineH, LH + 4.f);
+			}
+
+			// Sit cleanly near bottom-center like GTA; lift slightly if an interact prompt or cell hint is active
+			const bool bHasBottomPrompt = !Char->GetInteractPrompt().IsEmpty() || (Char->GetArrestStage() == EPWRArrestStage::InHoldingCell);
+			const float BaseBottomY = bHasBottomPrompt ? (H - 122.f) : (H - 72.f);
+			const float TotalH = Lines.Num() * LineH + 14.f;
+			const float BoxW = MaxLineW + 34.f;
+			const float BoxX = (W - BoxW) * 0.5f;
+			const float BoxY = BaseBottomY - TotalH;
+
+			// Soft translucent dark scrim for crisp readability over sky, ocean, or sunlit concrete
+			DrawRect(FLinearColor(0.01f, 0.015f, 0.025f, 0.52f * Alpha), BoxX, BoxY, BoxW, TotalH);
+
+			const FLinearColor ShadowCol(0.f, 0.f, 0.f, 0.92f * Alpha);
+			const FLinearColor SpeakerCol = Speaker.Equals(TEXT("You"), ESearchCase::IgnoreCase)
+				? FLinearColor(0.55f, 0.85f, 1.0f, Alpha)
+				: FLinearColor(0.98f, 0.82f, 0.36f, Alpha);
+			const FLinearColor TextCol(0.97f, 0.98f, 1.0f, Alpha);
+
+			for (int32 li = 0; li < Lines.Num(); ++li)
+			{
+				const float LX = (W - LineWidths[li]) * 0.5f;
+				const float LY = BoxY + 7.f + li * LineH;
+				// Crisp 1.5px drop shadow (GTA subtitle readability)
+				DrawText(Lines[li], ShadowCol, LX + 1.5f, LY + 1.5f, Font, CaptionScale);
+
+				if (li == 0 && !Speaker.IsEmpty())
+				{
+					const FString Prefix = Speaker + TEXT(":");
+					float PW = 0.f, PH = 0.f;
+					GetTextSize(Prefix, PW, PH, Font, CaptionScale);
+					const FString Rest = Lines[li].Mid(Prefix.Len());
+					DrawText(Prefix, SpeakerCol, LX, LY, Font, CaptionScale);
+					DrawText(Rest, TextCol, LX + PW, LY, Font, CaptionScale);
+				}
+				else
+				{
+					DrawText(Lines[li], TextCol, LX, LY, Font, CaptionScale);
+				}
+			}
 		}
 
 		const uint32 Mask = Char->GetEquippedItemMask();

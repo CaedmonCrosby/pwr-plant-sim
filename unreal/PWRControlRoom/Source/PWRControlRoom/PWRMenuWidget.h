@@ -41,7 +41,9 @@ public:
 private:
 	// Layout builders
 	TSharedRef<SWidget> BuildRootLayout();
+	TSharedRef<SWidget> BuildLeftVignette();
 	TSharedRef<SWidget> BuildLeftRail();
+	TSharedRef<SWidget> BuildBottomBar();
 	TSharedRef<SWidget> BuildDrawerShell();
 	TSharedRef<SWidget> BuildRolesDrawer();
 	TSharedRef<SWidget> BuildMultiplayerDrawer();
@@ -74,6 +76,7 @@ private:
 	FReply OnTimeSpeedClicked(float Speed);
 	FReply OnWeatherClicked(FString Preset);
 	FReply OnGraphicsPresetClicked(int32 PresetIdx);
+	FReply OnAutoDetectGraphicsClicked();
 	FReply OnUpscalerModeClicked(int32 ModeIdx);
 	FReply OnToggleCameraClicked();
 	FReply OnToggleFpsClicked();

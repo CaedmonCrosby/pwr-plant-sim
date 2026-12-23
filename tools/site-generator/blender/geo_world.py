@@ -467,6 +467,147 @@ def nearest_line_dir(x, y):
     return best
 
 
+def _build_hv_lattice_tower(mb, x, y, z, tx, ty, px, py):
+    """Authentic SoCal Edison 230 kV double-circuit waisted steel lattice transmission tower."""
+    # Profile stations: (height_m, half_width_along_line, half_width_across_line)
+    # Flared 4-leg skirt -> slender waist -> straight upper cage
+    stations = [
+        (0.0,  4.2, 4.2),
+        (4.0,  3.5, 3.5),
+        (8.0,  2.85, 2.85),
+        (12.0, 2.30, 2.30),
+        (17.0, 1.95, 1.95),
+        (22.0, 1.68, 1.68),
+        (27.0, 1.50, 1.50),
+        (32.0, 1.42, 1.42),
+        (37.0, 1.34, 1.34),
+        (42.0, 1.25, 1.25),
+    ]
+
+    def corner(st_h, st_u, st_v, su, sv):
+        return (
+            x + tx * (su * st_u) + px * (sv * st_v),
+            y + ty * (su * st_u) + py * (sv * st_v),
+            z + st_h,
+        )
+
+    # 1) Concrete pier footings embedded deep into sloped terrain so no leg ever floats
+    for su in (-1, 1):
+        for sv in (-1, 1):
+            fx, fy, _ = corner(0.0, 4.2, 4.2, su, sv)
+            gz = min(z, hf.h1(fx, fy))
+            cyl(mb, fx, fy, gz - 2.2, 0.52, (z + 0.55) - (gz - 2.2), 8, 'concrete', r_top=0.40, cap_top=True)
+            # Steel base shoe plate
+            cyl(mb, fx, fy, z + 0.55, 0.34, 0.14, 8, 'steel_dark', cap_top=True)
+
+    # 2) Continuous 4 corner angle-iron legs + horizontal girts + X-bracing diagonals on all 4 faces
+    faces = [((-1, -1), (1, -1)), ((1, -1), (1, 1)), ((1, 1), (-1, 1)), ((-1, 1), (-1, -1))]
+    for i in range(len(stations) - 1):
+        h0, u0, v0 = stations[i]
+        h1, u1, v1 = stations[i + 1]
+        leg_w = 0.24 if i < 3 else (0.19 if i < 6 else 0.16)
+        brace_w = 0.11 if i < 3 else 0.085
+        for su in (-1, 1):
+            for sv in (-1, 1):
+                strut(mb, corner(h0, u0, v0, su, sv), corner(h1, u1, v1, su, sv), leg_w, 'steel_galv')
+        for (a_u, a_v), (b_u, b_v) in faces:
+            p00 = corner(h0, u0, v0, a_u, a_v)
+            p10 = corner(h0, u0, v0, b_u, b_v)
+            p01 = corner(h1, u1, v1, a_u, a_v)
+            p11 = corner(h1, u1, v1, b_u, b_v)
+            # Horizontal girt at top of bay + X-bracing
+            strut(mb, p01, p11, brace_w, 'steel_galv')
+            strut(mb, p00, p11, brace_w, 'steel_galv')
+            strut(mb, p10, p01, brace_w, 'steel_galv')
+
+    # 3) Twin tapered lightning-shield peak ears rising above the top cage (z+42 -> z+46.8)
+    for sv in (-1, 1):
+        tip = (x + px * (sv * 1.55), y + py * (sv * 1.55), z + 46.8)
+        for su in (-1, 1):
+            strut(mb, corner(42.0, 1.25, 1.25, su, sv), tip, 0.12, 'steel_galv')
+            strut(mb, corner(42.0, 1.25, 1.25, su, -sv), tip, 0.08, 'steel_galv')
+        cyl(mb, tip[0], tip[1], tip[2], 0.045, 0.65, 6, 'steel_galv', r_top=0.02, cap_top=True)
+
+    # 4) 3-tier triangulated tapered steel truss cross-arms + ribbed porcelain suspension insulator strings
+    arm_tiers = (
+        (29.5, 5.8, 1.46),
+        (35.5, 6.6, 1.38),
+        (41.5, 5.1, 1.26),
+    )
+    for hh, hw, cage_w in arm_tiers:
+        zz = z + hh
+        for sv in (-1, 1):
+            tip_pt = (x + px * (sv * hw), y + py * (sv * hw), zz)
+            mid_lo = (x + px * (sv * (cage_w + (hw - cage_w) * 0.52)), y + py * (sv * (cage_w + (hw - cage_w) * 0.52)), zz)
+            mid_hi = (x + px * (sv * (cage_w + (hw - cage_w) * 0.45)), y + py * (sv * (cage_w + (hw - cage_w) * 0.45)), zz + 1.15)
+            # Front & back lower compression chords + upper tension chords converging to the arm tip
+            for su in (-1, 1):
+                root_lo = (x + tx * (su * cage_w) + px * (sv * cage_w), y + ty * (su * cage_w) + py * (sv * cage_w), zz)
+                root_hi = (x + tx * (su * cage_w) + px * (sv * cage_w), y + ty * (su * cage_w) + py * (sv * cage_w), zz + 2.25)
+                root_kn = (x + tx * (su * cage_w) + px * (sv * cage_w), y + ty * (su * cage_w) + py * (sv * cage_w), zz - 1.55)
+                strut(mb, root_lo, tip_pt, 0.16, 'steel_galv')
+                strut(mb, root_hi, tip_pt, 0.13, 'steel_galv')
+                strut(mb, root_kn, mid_lo, 0.11, 'steel_galv')
+                strut(mb, root_lo, mid_hi, 0.085, 'steel_galv')
+            # Internal web diagonal inside arm truss
+            strut(mb, mid_lo, mid_hi, 0.085, 'steel_galv')
+            # Ribbed porcelain suspension insulator string (2.6 m) + 7 ceramic sheds + lower conductor clamp
+            ix, iy = tip_pt[0], tip_pt[1]
+            cyl(mb, ix, iy, zz - 2.6, 0.055, 2.6, 6, 'steel_dark', cap_top=True)
+            for q in range(7):
+                cyl(mb, ix, iy, zz - 2.35 + q * 0.30, 0.22, 0.065, 8, 'insulator', cap_top=True)
+            # Lower aluminum corona/conductor suspension clamp
+            box(mb, ix, iy, zz - 2.74, 0.18, 0.28, 0.16, 'steel_galv')
+
+
+def _build_utility_pole(mb, x, y, z, tx, ty, px, py, idx):
+    """Realistic tapered timber distribution/sub-transmission pole with V-braces, ceramic insulators & transformer."""
+    H = 18.5
+    gz = min(z, hf.h1(x, y))
+    # Tapered wooden pole embedded deep below terrain
+    cyl(mb, x, y, gz - 1.4, 0.27, (z + H) - (gz - 1.4), 10, 'wood_dark', r_top=0.16, cap_top=True)
+    # Galvanized steel pole-top lightning static wire pin
+    cyl(mb, x, y, z + H, 0.04, 0.85, 6, 'steel_galv', r_top=0.025, cap_top=True)
+    cyl(mb, x, y, z + H + 0.72, 0.11, 0.14, 8, 'insulator', cap_top=True)
+
+    # Double cross-arms with galvanized V-shaped diagonal knee braces + porcelain pin insulators
+    for hh, wid in ((H - 1.2, 4.4), (H - 4.2, 3.6)):
+        zz = z + hh
+        hw = wid * 0.5
+        # Cross-arm timber beam mounted slightly offset from pole face
+        ax = x + tx * 0.22
+        ay = y + ty * 0.22
+        strut(mb, (ax - px * hw, ay - py * hw, zz), (ax + px * hw, ay + py * hw, zz), 0.16, 'wood_dark')
+        # Galvanized steel mounting collar band around pole
+        cyl(mb, x, y, zz - 0.12, 0.21, 0.24, 8, 'steel_galv', cap_top=False)
+        # Galvanized V-shaped diagonal knee braces underneath cross-arm
+        brace_base = (x + tx * 0.18, y + ty * 0.18, zz - 1.05)
+        for s_ in (-1, 1):
+            b_end = (ax + px * s_ * (hw * 0.62), ay + py * s_ * (hw * 0.62), zz - 0.06)
+            strut(mb, brace_base, b_end, 0.055, 'steel_galv')
+            # Porcelain pin insulator stack at each arm tip
+            ix = ax + px * s_ * (hw - 0.12)
+            iy = ay + py * s_ * (hw - 0.12)
+            cyl(mb, ix, iy, zz + 0.08, 0.035, 0.34, 6, 'steel_galv', cap_top=True)
+            for q in range(3):
+                cyl(mb, ix, iy, zz + 0.14 + q * 0.09, 0.12 - q * 0.015, 0.05, 8, 'insulator', cap_top=True)
+
+    # Every 3rd distribution pole carries a pole-mounted cylindrical distribution transformer
+    if idx % 3 == 0:
+        tx_c = x - tx * 0.52
+        ty_c = y - ty * 0.52
+        tz_c = z + H - 6.8
+        cyl(mb, tx_c, ty_c, tz_c, 0.32, 1.15, 10, 'steel_galv', cap_top=True)
+        # Mounting brackets to pole
+        strut(mb, (x, y, tz_c + 0.25), (tx_c, ty_c, tz_c + 0.25), 0.07, 'steel_dark')
+        strut(mb, (x, y, tz_c + 0.92), (tx_c, ty_c, tz_c + 0.92), 0.07, 'steel_dark')
+        # Twin porcelain HV bushings on transformer lid
+        for s_ in (-1, 1):
+            bx = tx_c + px * s_ * 0.14
+            by = ty_c + py * s_ * 0.14
+            cyl(mb, bx, by, tz_c + 1.15, 0.055, 0.42, 6, 'insulator', r_top=0.04, cap_top=True)
+
+
 def build_power(rng):
     towers = {}
     for tw in W['towers']:
@@ -475,31 +616,18 @@ def build_power(rng):
             continue
         d, tdir, li = nearest_line_dir(x, y)
         towers[(round(x, 1), round(y, 1))] = (x, y, tdir, tw['k'], li)
-    for (x, y, tdir, kind, li) in towers.values():
+    for idx, (x, y, tdir, kind, li) in enumerate(towers.values()):
         z = hf.h1(x, y)
         mb = TM('GPower', x, y)
-        px, py = -tdir[1], tdir[0]
+        tx, ty = tdir[0], tdir[1]
+        px, py = -ty, tx
         if kind == 'tower':
-            H = 43.0
-            lattice_mast(mb, x, y, z - 0.3, H, 9.0, 2.6, 'steel_galv', n=9, bar=0.2)
-            for zz, wid in ((z + 30.0, 10.0), (z + 36.0, 11.0), (z + 42.0, 8.5)):
-                strut(mb, (x - px * wid / 2, y - py * wid / 2, zz), (x + px * wid / 2, y + py * wid / 2, zz), 0.32, 'steel_galv')
-                for s_ in (-1, 1):
-                    ix, iy = x + px * s_ * wid / 2, y + py * s_ * wid / 2
-                    cyl(mb, ix, iy, zz - 2.3, 0.09, 2.3, 6, 'insulator', cap_top=False)
+            _build_hv_lattice_tower(mb, x, y, z, tx, ty, px, py)
         else:
-            H = 21.0
-            cyl(mb, x, y, z - 0.3, 0.32, H + 0.3, 10, 'wood_dark', r_top=0.22)
-            for zz, wid in ((z + H - 1.0, 4.2), (z + H - 4.5, 3.4)):
-                strut(mb, (x - px * wid / 2, y - py * wid / 2, zz), (x + px * wid / 2, y + py * wid / 2, zz), 0.2, 'wood_dark')
+            _build_utility_pole(mb, x, y, z, tx, ty, px, py, idx)
         OCC.rect(x - 6, x + 6, y - 6, y + 6)
-    # conductors along each line between structures
-    skey = {k: v for k, v in towers.items()}
-
+    # conductors & overhead lightning shield wires along each line between structures
     def find(px_, py_):
-        for dx in (-0.5, 0, 0.5):
-            for dy in (-0.5, 0, 0.5):
-                pass
         best, bd = None, 6.0
         for v in towers.values():
             d = math.hypot(v[0] - px_, v[1] - py_)
@@ -522,22 +650,64 @@ def build_power(rng):
                 continue
             ux, uy = dirx / L, diry / L
             px, py = -uy, ux
+            n = max(8, int(L / 22.0))
             if tw:
-                heights = ((30.0, 5.0), (36.0, 5.5), (42.0, 4.25))
-            else:
-                heights = ((20.0, 2.1), (16.5, 1.7))
-            for hh, off in heights:
+                # 6 phase conductors hanging from the bottom of each 2.6 m porcelain insulator string
+                heights = ((29.5, 5.8), (35.5, 6.6), (41.5, 5.1))
+                for hh, off in heights:
+                    for s_ in (-1, 1):
+                        p0 = (a[0] + px * off * s_, a[1] + py * off * s_, za + hh - 2.68)
+                        p1 = (b[0] + px * off * s_, b[1] + py * off * s_, zb + hh - 2.68)
+                        sag = 0.022 * L
+                        pts_ = [
+                            (p0[0] + (p1[0] - p0[0]) * (k / n),
+                             p0[1] + (p1[1] - p0[1]) * (k / n),
+                             p0[2] + (p1[2] - p0[2]) * (k / n) - sag * 4 * (k / n) * (1 - k / n))
+                            for k in range(n + 1)
+                        ]
+                        mid = pts_[len(pts_) // 2]
+                        tube(TM('GPower', mid[0], mid[1]), pts_, 0.055, 4, 'cable', caps=False)
+                # Twin overhead lightning shield wires between peak ears (z + 46.8)
                 for s_ in (-1, 1):
-                    p0 = (a[0] + px * off * s_, a[1] + py * off * s_, za + hh - (2.3 if tw else 0.3))
-                    p1 = (b[0] + px * off * s_, b[1] + py * off * s_, zb + hh - (2.3 if tw else 0.3))
-                    n = max(6, int(L / 25.0))
-                    sag = 0.022 * L
-                    pts_ = []
-                    for k in range(n + 1):
-                        tt = k / n
-                        pts_.append((p0[0] + (p1[0] - p0[0]) * tt, p0[1] + (p1[1] - p0[1]) * tt, p0[2] + (p1[2] - p0[2]) * tt - sag * 4 * tt * (1 - tt)))
+                    p0 = (a[0] + px * 1.55 * s_, a[1] + py * 1.55 * s_, za + 46.8)
+                    p1 = (b[0] + px * 1.55 * s_, b[1] + py * 1.55 * s_, zb + 46.8)
+                    sag = 0.015 * L
+                    pts_ = [
+                        (p0[0] + (p1[0] - p0[0]) * (k / n),
+                         p0[1] + (p1[1] - p0[1]) * (k / n),
+                         p0[2] + (p1[2] - p0[2]) * (k / n) - sag * 4 * (k / n) * (1 - k / n))
+                        for k in range(n + 1)
+                    ]
                     mid = pts_[len(pts_) // 2]
-                    tube(TM('GPower', mid[0], mid[1]), pts_, 0.045, 4, 'cable', caps=False)
+                    tube(TM('GPower', mid[0], mid[1]), pts_, 0.032, 4, 'steel_galv', caps=False)
+            else:
+                # Distribution pole conductors perched on top of ceramic pin insulators + static wire at peak
+                heights = ((17.3, 2.08), (14.3, 1.68))
+                for hh, off in heights:
+                    for s_ in (-1, 1):
+                        p0 = (a[0] + px * off * s_, a[1] + py * off * s_, za + hh + 0.36)
+                        p1 = (b[0] + px * off * s_, b[1] + py * off * s_, zb + hh + 0.36)
+                        sag = 0.018 * L
+                        pts_ = [
+                            (p0[0] + (p1[0] - p0[0]) * (k / n),
+                             p0[1] + (p1[1] - p0[1]) * (k / n),
+                             p0[2] + (p1[2] - p0[2]) * (k / n) - sag * 4 * (k / n) * (1 - k / n))
+                            for k in range(n + 1)
+                        ]
+                        mid = pts_[len(pts_) // 2]
+                        tube(TM('GPower', mid[0], mid[1]), pts_, 0.038, 4, 'cable', caps=False)
+                # Overhead static wire between pole peaks
+                p0 = (a[0], a[1], za + 19.3)
+                p1 = (b[0], b[1], zb + 19.3)
+                sag = 0.013 * L
+                pts_ = [
+                    (p0[0] + (p1[0] - p0[0]) * (k / n),
+                     p0[1] + (p1[1] - p0[1]) * (k / n),
+                     p0[2] + (p1[2] - p0[2]) * (k / n) - sag * 4 * (k / n) * (1 - k / n))
+                    for k in range(n + 1)
+                ]
+                mid = pts_[len(pts_) // 2]
+                tube(TM('GPower', mid[0], mid[1]), pts_, 0.025, 4, 'steel_galv', caps=False)
 
 
 # ------------------------------------------------------------------ buildings
