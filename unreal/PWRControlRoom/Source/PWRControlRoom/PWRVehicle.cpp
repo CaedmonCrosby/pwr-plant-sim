@@ -1067,6 +1067,7 @@ void APWRVehicle::StartEngineAudio(bool bWithStarterCrank)
 				USoundWave* W = LoadObject<USoundWave>(nullptr, *Path);
 				if (!W) { bAllLoaded = false; break; }
 				W->bLooping = true;
+				W->VirtualizationMode = EVirtualizationMode::PlayWhenSilent;
 				Waves.Add(W);
 			}
 			if (bAllLoaded)
@@ -1074,11 +1075,11 @@ void APWRVehicle::StartEngineAudio(bool bWithStarterCrank)
 				for (int32 i = 0; i < 6; ++i)
 				{
 					UAudioComponent* Comp = NewObject<UAudioComponent>(this);
-					Comp->SetupAttachment(Body);
 					Comp->bAutoActivate = false;
-					Comp->bAllowSpatialization = true;
+					Comp->bAllowSpatialization = false; // Player's own car engine: full, centered, never attenuated away
 					Comp->SetSound(Waves[i]);
 					Comp->RegisterComponent();
+					Comp->AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
 					RealEngineLayers.Add(Comp);
 				}
 			}
@@ -1090,7 +1091,7 @@ void APWRVehicle::StartEngineAudio(bool bWithStarterCrank)
 			{
 				if (RealEngineLayers[i] && !RealEngineLayers[i]->IsPlaying())
 				{
-					RealEngineLayers[i]->SetVolumeMultiplier(i == 0 ? 0.25f : 0.001f);
+					RealEngineLayers[i]->SetVolumeMultiplier(i == 0 ? 0.55f : 0.01f);
 					RealEngineLayers[i]->Play();
 				}
 			}
@@ -1101,16 +1102,16 @@ void APWRVehicle::StartEngineAudio(bool bWithStarterCrank)
 					if (USoundWave* StarterWave = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Vehicles/car_starter.car_starter")))
 					{
 						StarterAudio = NewObject<UAudioComponent>(this);
-						StarterAudio->SetupAttachment(Body);
 						StarterAudio->bAutoActivate = false;
-						StarterAudio->bAllowSpatialization = true;
+						StarterAudio->bAllowSpatialization = false;
 						StarterAudio->SetSound(StarterWave);
 						StarterAudio->RegisterComponent();
+						StarterAudio->AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
 					}
 				}
 				if (StarterAudio)
 				{
-					StarterAudio->SetVolumeMultiplier(0.85f);
+					StarterAudio->SetVolumeMultiplier(1.0f);
 					StarterAudio->Play();
 				}
 			}
@@ -3428,15 +3429,16 @@ void APWRVehicle::TickGearboxAndAudio(float Dt)
 		const float StarterFade = (StarterTimer > 0.f) ? FMath::Clamp(1.f - (StarterTimer / 1.15f), 0.05f, 1.f) : 1.f;
 		// Subtle per-vehicle-class timbre shift (V8 pickup/SUV deeper, V6 van mid, 4-cyl sedan/hatch higher)
 		const float BasePitch = (NumCylinders >= 8) ? 0.86f : ((NumCylinders >= 6) ? 0.94f : 1.04f);
-		const float MasterVol = FMath::Lerp(0.50f, 0.98f, Load * 0.72f + RpmNorm * 0.28f) * CabinMuffle * StarterFade;
+		const float MasterVol = FMath::Lerp(0.65f, 1.25f, Load * 0.72f + RpmNorm * 0.28f) * CabinMuffle * StarterFade;
 
 		for (int32 i = 0; i < 6; ++i)
 		{
 			UAudioComponent* Layer = RealEngineLayers[i];
 			if (!Layer) continue;
+			if (!Layer->IsPlaying()) Layer->Play();
 			const float Dist = FMath::Abs(BandPos - float(i));
 			const float Weight = FMath::Clamp(1.f - Dist, 0.f, 1.f);
-			const float Gain = (Weight > 0.001f) ? (FMath::Sqrt(Weight) * MasterVol) : 0.0005f;
+			const float Gain = (Weight > 0.001f) ? (FMath::Sqrt(Weight) * MasterVol) : 0.005f;
 			const float BandPitch = BasePitch * FMath::Pow(2.f, FMath::Clamp(BandPos - float(i), -1.f, 1.f) * 0.14f);
 			Layer->SetVolumeMultiplier(Gain);
 			Layer->SetPitchMultiplier(BandPitch);
