@@ -162,7 +162,7 @@ private:
 	TArray<FPWRLanSessionInfo> DiscoveredSessions;
 	TArray<FPWROnlineSessionInfo> OnlineSessions;
 
-	FString RelayBaseUrl = TEXT("https://pwr-sim-relay.caedmoncrosby.workers.dev");
+	FString RelayBaseUrl = TEXT("https://pwr-sim-relay.caedcros.workers.dev");
 	FString ActiveRoomCode;
 	FString ActiveRoomToken;
 	FString OnlineBrowserStatus = TEXT("Click Refresh to browse public shifts worldwide");
