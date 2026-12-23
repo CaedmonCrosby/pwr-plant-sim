@@ -246,6 +246,8 @@ protected:
 	void OnPausePressed();
 
 	void StartEngineAudio(bool bWithStarterCrank);
+	void StopAllEngineAudio();
+	bool IsEngineAudioPlaying() const;
 	void EnsureNPCDriver();
 	void SeatDriverVisibly(APawn* Driver);
 	void ComputeCleanExitTransform(FVector& OutLoc, FRotator& OutRot) const;
@@ -288,6 +290,8 @@ protected:
 	UPROPERTY() TArray<FPWRWheel> Wheels;
 	UPROPERTY() TObjectPtr<UInputMappingContext> VehicleIMC;
 	UPROPERTY() TObjectPtr<USoundWaveProcedural> EngineWave;
+	UPROPERTY() TArray<TObjectPtr<UAudioComponent>> RealEngineLayers;
+	UPROPERTY() TObjectPtr<UAudioComponent> StarterAudio;
 
 	TArray<FPWRCrumpleSection> CrumpleSections;
 	TMap<TWeakObjectPtr<AActor>, float> VictimCooldowns;

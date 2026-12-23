@@ -1025,13 +1025,100 @@ void APWRVehicle::OnFlipPressed()
 // Visible Multi-Stage GTA Break-In, Hijack (Rip Driver Out!) & Exact Exit
 // ============================================================================
 
+void APWRVehicle::StopAllEngineAudio()
+{
+	if (EngineAudio && EngineAudio->IsPlaying()) EngineAudio->Stop();
+	if (StarterAudio && StarterAudio->IsPlaying()) StarterAudio->Stop();
+	for (UAudioComponent* Layer : RealEngineLayers)
+	{
+		if (Layer && Layer->IsPlaying()) Layer->Stop();
+	}
+}
+
+bool APWRVehicle::IsEngineAudioPlaying() const
+{
+	if (EngineAudio && EngineAudio->IsPlaying()) return true;
+	for (const UAudioComponent* Layer : RealEngineLayers)
+	{
+		if (Layer && Layer->IsPlaying()) return true;
+	}
+	return false;
+}
+
 void APWRVehicle::StartEngineAudio(bool bWithStarterCrank)
 {
 	if (bWrecked) return;
 	if (bWithStarterCrank)
 	{
-		StarterTimer = 0.58f; // Realistic chug-chug-VROOM ignition!
+		StarterTimer = bIsElectricCart ? 0.25f : 1.15f;
 	}
+
+	// Real-world recorded 6-layer RPM engine audio + real starter crank for all IC vehicles!
+	if (!bIsElectricCart)
+	{
+		if (RealEngineLayers.Num() == 0)
+		{
+			bool bAllLoaded = true;
+			TArray<USoundWave*> Waves;
+			Waves.Reserve(6);
+			for (int32 i = 0; i < 6; ++i)
+			{
+				const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/Vehicles/car_engine_%d.car_engine_%d"), i, i);
+				USoundWave* W = LoadObject<USoundWave>(nullptr, *Path);
+				if (!W) { bAllLoaded = false; break; }
+				W->bLooping = true;
+				Waves.Add(W);
+			}
+			if (bAllLoaded)
+			{
+				for (int32 i = 0; i < 6; ++i)
+				{
+					UAudioComponent* Comp = NewObject<UAudioComponent>(this);
+					Comp->SetupAttachment(Body);
+					Comp->bAutoActivate = false;
+					Comp->bAllowSpatialization = true;
+					Comp->SetSound(Waves[i]);
+					Comp->RegisterComponent();
+					RealEngineLayers.Add(Comp);
+				}
+			}
+		}
+
+		if (RealEngineLayers.Num() == 6)
+		{
+			for (int32 i = 0; i < 6; ++i)
+			{
+				if (RealEngineLayers[i] && !RealEngineLayers[i]->IsPlaying())
+				{
+					RealEngineLayers[i]->SetVolumeMultiplier(i == 0 ? 0.25f : 0.001f);
+					RealEngineLayers[i]->Play();
+				}
+			}
+			if (bWithStarterCrank)
+			{
+				if (!StarterAudio)
+				{
+					if (USoundWave* StarterWave = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Vehicles/car_starter.car_starter")))
+					{
+						StarterAudio = NewObject<UAudioComponent>(this);
+						StarterAudio->SetupAttachment(Body);
+						StarterAudio->bAutoActivate = false;
+						StarterAudio->bAllowSpatialization = true;
+						StarterAudio->SetSound(StarterWave);
+						StarterAudio->RegisterComponent();
+					}
+				}
+				if (StarterAudio)
+				{
+					StarterAudio->SetVolumeMultiplier(0.85f);
+					StarterAudio->Play();
+				}
+			}
+			return;
+		}
+	}
+
+	// Electric utility cart (or fallback if real engine assets unavailable)
 	if (!EngineWave)
 	{
 		EngineWave = NewObject<USoundWaveProcedural>(this);
@@ -1478,7 +1565,7 @@ void APWRVehicle::ExitImmediate()
 	ActionState = EPWRCarAction::None;
 	ThrottleIn = SteerIn = HandbrakeIn = 0.f;
 
-	if (EngineAudio) EngineAudio->Stop();
+	StopAllEngineAudio();
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{
 		if (PC->IsLocalController() && VehicleIMC)
@@ -1642,13 +1729,13 @@ void APWRVehicle::Tick(float Dt)
 			const float WheelTurnDeg = CurrentSteerVisual * (bIsElectricCart ? 300.f : 420.f);
 			SteerWheel->SetRelativeRotation(FQuat(FRotator(TiltPitch, 0.f, 0.f)) * FQuat(FRotator(0.f, 0.f, WheelTurnDeg)));
 		}
-		if (DriverPawn && !bWrecked && EngineAudio && !EngineAudio->IsPlaying())
+		if (DriverPawn && !bWrecked && !IsEngineAudioPlaying())
 		{
 			StartEngineAudio(false);
 		}
-		else if (!DriverPawn && EngineAudio && EngineAudio->IsPlaying())
+		else if (!DriverPawn && IsEngineAudioPlaying())
 		{
-			EngineAudio->Stop();
+			StopAllEngineAudio();
 		}
 		TickGearboxAndAudio(Dt);
 		TickVFXAndFire(Dt);
@@ -3039,7 +3126,7 @@ void APWRVehicle::TriggerExplosion()
 	BodyHealth = 0.f;
 	bAIDrive = false;
 	bTrafficPromoted = false;
-	if (EngineAudio) EngineAudio->Stop();
+	StopAllEngineAudio();
 	if (HeadlightL) HeadlightL->SetVisibility(false);
 	if (HeadlightR) HeadlightR->SetVisibility(false);
 
@@ -3329,6 +3416,33 @@ void APWRVehicle::TickGearboxAndAudio(float Dt)
 	// Compute max wheel tire slip for real-time tire screech!
 	float MaxSlip = 0.f;
 	for (const FPWRWheel& W : Wheels) MaxSlip = FMath::Max(MaxSlip, W.SlipRatio);
+
+	// Real-world recorded 6-layer RPM crossfade engine audio for all IC vehicles!
+	if (DriverPawn && !bIsElectricCart && RealEngineLayers.Num() == 6)
+	{
+		const float RpmNorm = FMath::Clamp((EngineRPM - 800.f) / 6200.f, 0.f, 1.f);
+		const float BandPos = RpmNorm * 5.0f; // 0..5 across car_engine_0 .. car_engine_5
+		const float Load = FMath::Clamp(FMath::Abs(ThrottleIn), 0.f, 1.f);
+		const float CabinMuffle = (CamMode == 2) ? 0.78f : 1.0f;
+		// Fade in real engine smoothly as starter crank finishes
+		const float StarterFade = (StarterTimer > 0.f) ? FMath::Clamp(1.f - (StarterTimer / 1.15f), 0.05f, 1.f) : 1.f;
+		// Subtle per-vehicle-class timbre shift (V8 pickup/SUV deeper, V6 van mid, 4-cyl sedan/hatch higher)
+		const float BasePitch = (NumCylinders >= 8) ? 0.86f : ((NumCylinders >= 6) ? 0.94f : 1.04f);
+		const float MasterVol = FMath::Lerp(0.50f, 0.98f, Load * 0.72f + RpmNorm * 0.28f) * CabinMuffle * StarterFade;
+
+		for (int32 i = 0; i < 6; ++i)
+		{
+			UAudioComponent* Layer = RealEngineLayers[i];
+			if (!Layer) continue;
+			const float Dist = FMath::Abs(BandPos - float(i));
+			const float Weight = FMath::Clamp(1.f - Dist, 0.f, 1.f);
+			const float Gain = (Weight > 0.001f) ? (FMath::Sqrt(Weight) * MasterVol) : 0.0005f;
+			const float BandPitch = BasePitch * FMath::Pow(2.f, FMath::Clamp(BandPos - float(i), -1.f, 1.f) * 0.14f);
+			Layer->SetVolumeMultiplier(Gain);
+			Layer->SetPitchMultiplier(BandPitch);
+		}
+		return;
+	}
 
 	// Stream real-time 4-stroke combustion + exhaust formant + tire screech + high-speed wind audio!
 	if (DriverPawn && EngineWave && EngineAudio && EngineAudio->IsPlaying())
