@@ -143,6 +143,7 @@ void APWRTraffic::Init()
 		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		C->SetCastShadow(true);
 		C->bAffectDistanceFieldLighting = false;
+		C->SetCullDistances(60000, 115000);
 		C->RegisterComponent();
 		for (int32 i = 0; i < MeshCount[m]; ++i)
 		{
@@ -648,6 +649,10 @@ void APWRTraffic::Tick(float Dt)
 	const FVector PlayerLoc = bHasPlayer ? PlayerPawn->GetActorLocation() : FVector::ZeroVector;
 	// Promote highway cars 42m around the player so they physically brake, honk, change lanes & crash!
 	const float PromoteRadSq = 4200.f * 4200.f;
+	const float DrawDistSq = FMath::Square(FMath::Min(DrawDistance, 115000.f));
+	const float MidLodSq = 18000.f * 18000.f;   // 180 m: full IDM/MOBIL every frame
+	const float FarLodSq = 48000.f * 48000.f;   // 480 m: 2x step; beyond 480 m: 4x lightweight cruise
+	++TrafficFrame;
 
 	for (int32 idx = 0; idx < Cars.Num(); ++idx)
 	{
@@ -658,16 +663,37 @@ void APWRTraffic::Tick(float Dt)
 			continue;
 		}
 
-		Car.LaneChangeCooldown = FMath::Max(0.f, Car.LaneChangeCooldown - Dt);
+		// Distance-based CPU throttling for distant highway traffic (preserves full 60Hz+ fidelity within 180 m!)
+		const float DistSqToPlayer = (bHasPlayer && Car.LastPos.SizeSquared() > 10.f)
+			? FVector::DistSquared2D(Car.LastPos, PlayerLoc)
+			: 0.f;
+		const bool bVeryFar = (DistSqToPlayer > FarLodSq);
+		const bool bMidFar = (!bVeryFar && DistSqToPlayer > MidLodSq);
+		if (bVeryFar && ((TrafficFrame + uint32(idx)) & 3u) != 0u)
+		{
+			// Skip 3 out of 4 frames for cars > 480 m away; keep existing transform or cull beyond DrawDistance
+			Tf[Car.Mesh][Car.Slot] = (DistSqToPlayer > DrawDistSq)
+				? FTransform(FRotator::ZeroRotator, FVector(0, 0, -100000.f), FVector::ZeroVector)
+				: FTransform(Car.LastRot, Car.LastPos, FVector::OneVector);
+			continue;
+		}
+		if (bMidFar && ((TrafficFrame + uint32(idx)) & 1u) != 0u)
+		{
+			Tf[Car.Mesh][Car.Slot] = FTransform(Car.LastRot, Car.LastPos, FVector::OneVector);
+			continue;
+		}
+		const float CarDt = bVeryFar ? (Dt * 4.f) : (bMidFar ? (Dt * 2.f) : Dt);
+
+		Car.LaneChangeCooldown = FMath::Max(0.f, Car.LaneChangeCooldown - CarDt);
 
 		// ---- 1) Intelligent Driver Model (IDM) longitudinal speed control
 		float LeaderSpd = 99999.f;
 		bool bStoppedObs = false;
-		const float RawCenterGap = FindLeaderInLane(Car.Path, Car.S, idx, nullptr, LeaderSpd, bStoppedObs);
+		const float RawCenterGap = bVeryFar ? 99999.f : FindLeaderInLane(Car.Path, Car.S, idx, nullptr, LeaderSpd, bStoppedObs);
 
 		// If mid-lane-change, ALSO respect any leader in the target lane!
 		float EffectiveGap = RawCenterGap;
-		if (Car.bChangingLane && Cache.IsValidIndex(Car.TargetPath))
+		if (!bVeryFar && Car.bChangingLane && Cache.IsValidIndex(Car.TargetPath))
 		{
 			float TgtSpd = 99999.f;
 			bool bTgtStop = false;
@@ -680,8 +706,8 @@ void APWRTraffic::Tick(float Dt)
 			}
 		}
 
-		// Cross-path spatial check: prevent cars on merging/crossing roads from phasing through each other!
-		if (Car.LastPos.SizeSquared() > 10.f)
+		// Cross-path spatial check: only run O(N) scan within 200 m of player (huge CPU win!)
+		if (!bMidFar && !bVeryFar && Car.LastPos.SizeSquared() > 10.f)
 		{
 			const FVector MyFwd = Car.LastRot.Vector().GetSafeNormal2D();
 			for (int32 j = 0; j < Cars.Num(); ++j)
@@ -722,10 +748,10 @@ void APWRTraffic::Tick(float Dt)
 			Accel = FMath::Min(Accel, -980.f);
 		}
 
-		Car.CurSpeed = FMath::Clamp(Car.CurSpeed + Accel * Dt, 0.f, V0 * 1.08f);
+		Car.CurSpeed = FMath::Clamp(Car.CurSpeed + Accel * CarDt, 0.f, V0 * 1.08f);
 
 		// ---- 2) Smart MOBIL Multi-Lane Overtaking & Wreck-Avoidance Lane Changing!
-		if (!Car.bChangingLane && Car.LaneChangeCooldown <= 0.f && Cache.IsValidIndex(Car.Path))
+		if (!bVeryFar && !Car.bChangingLane && Car.LaneChangeCooldown <= 0.f && Cache.IsValidIndex(Car.Path))
 		{
 			const bool bImpeded = (EffectiveGap < 8500.f) && (LeaderSpd < Car.DesiredSpeed * 0.88f || bStoppedObs);
 			// Also allow faster cars in slow right lanes to seek open passing lanes, or slow cars to cruise right
@@ -780,7 +806,7 @@ void APWRTraffic::Tick(float Dt)
 		}
 
 		// ---- 3) Advance S with STRICT non-penetration safety clamp (NEVER phases through leader!)
-		float Step = Car.CurSpeed * Dt;
+		float Step = Car.CurSpeed * CarDt;
 		if (EffectiveGap < 99999.f)
 		{
 			const float MaxSafeStep = FMath::Max(0.f, EffectiveGap - kMinCarSpacingCm);
@@ -809,7 +835,7 @@ void APWRTraffic::Tick(float Dt)
 			Car.TargetS += Step;
 			if (Car.TargetS >= TLen) Car.TargetS -= TLen;
 
-			Car.LaneChangeT += Dt / FMath::Max(0.5f, Car.LaneChangeDur);
+			Car.LaneChangeT += CarDt / FMath::Max(0.5f, Car.LaneChangeDur);
 			const float Alpha = FMath::SmoothStep(0.f, 1.f, FMath::Clamp(Car.LaneChangeT, 0.f, 1.f));
 
 			FVector Pos0, Pos1;
@@ -873,7 +899,10 @@ void APWRTraffic::Tick(float Dt)
 				}
 			}
 
-			Tf[Car.Mesh][Car.Slot] = FTransform(Rot, Pos, FVector::OneVector);
+			const bool bVisible = (!bHasPlayer || FVector::DistSquared2D(Pos, PlayerLoc) <= DrawDistSq);
+			Tf[Car.Mesh][Car.Slot] = bVisible
+				? FTransform(Rot, Pos, FVector::OneVector)
+				: FTransform(FRotator::ZeroRotator, FVector(0, 0, -100000.f), FVector::ZeroVector);
 		}
 	}
 

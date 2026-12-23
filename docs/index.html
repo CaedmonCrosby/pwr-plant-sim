@@ -26,7 +26,8 @@
       line-height: 1.55;
       min-height: 100vh;
     }
-    .wrap { max-width: 960px; margin: 0 auto; padding: 48px 20px 80px; }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 48px 20px 80px; }
+    .top-badges { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
     .badge {
       display: inline-flex; align-items: center; gap: 8px;
       padding: 6px 12px; border-radius: 999px;
@@ -34,16 +35,20 @@
       color: var(--emerald); font-size: 12px; font-weight: 700; letter-spacing: 0.08em;
       text-transform: uppercase;
     }
+    .badge.ver {
+      background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.38);
+      color: var(--cyan);
+    }
     .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--emerald); }
     h1 {
       font-size: clamp(32px, 5vw, 52px);
       line-height: 1.08; margin: 16px 0 12px; letter-spacing: -0.02em;
     }
     .lead {
-      font-size: 18px; color: var(--muted); max-width: 680px; margin: 0 0 32px;
+      font-size: 18px; color: var(--muted); max-width: 720px; margin: 0 0 32px;
     }
     .cards {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
       gap: 18px; margin-bottom: 28px;
     }
     .card {
@@ -55,21 +60,40 @@
       border-color: rgba(34, 211, 138, 0.55);
       box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
     }
+    .card.mac-ready {
+      border-color: rgba(56, 189, 248, 0.55);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+    }
     .card h2 { margin: 0 0 6px; font-size: 21px; }
-    .card p { margin: 0 0 18px; color: var(--muted); font-size: 14.5px; }
+    .card p { margin: 0 0 16px; color: var(--muted); font-size: 14.5px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 10px;
       padding: 14px 20px; border-radius: 10px; text-decoration: none;
       font-weight: 700; font-size: 15px; transition: transform 0.12s ease, background 0.12s ease;
     }
     .btn:hover { transform: translateY(-1px); }
-    .btn-win { background: var(--emerald-dark); color: #fff; }
+    .btn-win { background: var(--emerald-dark); color: #fff; flex: 1; }
     .btn-win:hover { background: #14b072; }
-    .btn-mac { background: #1c3148; color: var(--text); border: 1px solid #2d4e70; }
+    .btn-mac { background: #1c3148; color: var(--text); border: 1px solid #2d4e70; flex: 1; }
     .btn-mac:hover { background: #243f5c; }
     .btn-mac.ready { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    .btn-mac.ready:hover { background: #039be5; }
+    .btn-sub {
+      background: rgba(255,255,255,0.04); color: var(--muted); border: 1px solid var(--border);
+      padding: 10px 14px; font-size: 13px; border-radius: 9px; text-decoration: none; font-weight: 600;
+    }
+    .btn-sub:hover { color: var(--text); border-color: #35587a; }
     .meta {
       margin-top: 10px; font-size: 12.5px; color: var(--muted);
+    }
+    .bypass-note {
+      margin-top: 12px; padding: 11px 13px; border-radius: 9px;
+      background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.28);
+      font-size: 12.5px; color: #e2cfa4;
+    }
+    .bypass-note code {
+      background: rgba(0, 0, 0, 0.45); color: #fde68a; padding: 1px 5px; border-radius: 4px;
     }
     .mp-banner {
       background: linear-gradient(135deg, rgba(16, 152, 98, 0.14), rgba(56, 189, 248, 0.10));
@@ -86,56 +110,70 @@
       border-radius: 10px; padding: 14px; font-size: 13.5px; color: var(--muted);
     }
     .mp-item strong { display: block; color: var(--text); margin-bottom: 4px; font-size: 14px; }
+    .steps-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 18px;
+    }
     .steps {
       background: var(--surface); border: 1px solid var(--border);
-      border-radius: 14px; padding: 24px;
+      border-radius: 14px; padding: 22px;
     }
-    .steps h3 { margin: 0 0 12px; font-size: 18px; }
-    .steps ol { margin: 0; padding-left: 20px; color: var(--muted); }
+    .steps h3 { margin: 0 0 12px; font-size: 17px; }
+    .steps ol { margin: 0; padding-left: 20px; color: var(--muted); font-size: 14px; }
     .steps li { margin-bottom: 8px; }
     .steps code {
       background: var(--bg); color: var(--cyan); padding: 2px 6px;
-      border-radius: 5px; font-size: 13px;
+      border-radius: 5px; font-size: 12.5px;
     }
     footer {
       margin-top: 36px; text-align: center; color: var(--muted); font-size: 13px;
     }
     footer a { color: var(--cyan); text-decoration: none; }
-    #live-ver { color: var(--emerald); font-weight: 600; }
+    #live-ver, #badge-ver { color: var(--cyan); font-weight: 700; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <div class="badge"><span class="dot"></span> Free Standalone Download &bull; Auto-Updating</div>
+    <div class="top-badges">
+      <div class="badge"><span class="dot"></span> Free Standalone Download &bull; Auto-Updating</div>
+      <div class="badge ver">Release <span id="badge-ver">v0.0.1</span></div>
+    </div>
     <h1>PWR Plant Simulator</h1>
     <p class="lead">
-      Explore a coastal San Onofre nuclear generating station in Unreal Engine 5.8 — drive realistic vehicles, explore the Main Control Room and containment domes, and play online with anyone worldwide.
+      Explore a coastal San Onofre nuclear generating station in Unreal Engine 5.8 (Nanite + TSR + World Partition) — drive realistic vehicles, explore the Main Control Room and containment domes, and play online with anyone worldwide.
     </p>
 
     <div class="cards">
       <div class="card primary">
         <div>
-          <h2>Windows (64-bit)</h2>
-          <p>Download the tiny auto-updating launcher (~40 KB). Double-click it once — it installs the game, adds a Desktop shortcut, and keeps itself up to date automatically.</p>
+          <h2>Windows PC (64-bit)</h2>
+          <p>Download the tiny auto-updating launcher (~40 KB). Double-click it once — it installs the game, adds a Desktop shortcut, and auto-updates on every launch.</p>
         </div>
         <div>
-          <a class="btn btn-win" href="https://github.com/CaedmonCrosby/pwr-plant-sim/releases/download/standalone-latest/PWRSim-Launcher.exe">
-            Download for Windows (.exe)
-          </a>
-          <div class="meta">Windows 10 / 11 &bull; No Unreal Engine required &bull; Latest build: <span id="live-ver">checking...</span></div>
+          <div class="btn-row">
+            <a class="btn btn-win" href="https://github.com/CaedmonCrosby/pwr-plant-sim/releases/download/standalone-latest/PWRSim-Launcher.exe">
+              Download for Windows (.exe)
+            </a>
+          </div>
+          <div class="meta">Windows 10 / 11 &bull; No Unreal Engine required &bull; Latest: <span id="live-ver">v0.0.1</span></div>
         </div>
       </div>
 
-      <div class="card">
+      <div id="mac-card" class="card">
         <div>
           <h2>macOS (Apple Silicon)</h2>
-          <p id="mac-desc">Cross-play ready with Windows. Checking if a native macOS Apple Silicon binary has been uploaded to the latest release...</p>
+          <p id="mac-desc">Native Apple Silicon Metal build (unsigned for testing) with full Windows &amp; Mac cross-play. Checking latest release...</p>
         </div>
         <div>
-          <a id="mac-btn" class="btn btn-mac" href="https://github.com/CaedmonCrosby/pwr-plant-sim/blob/main/docs/MACOS_CLOUD_BUILD.md">
-            macOS Build Guide &amp; Launcher
-          </a>
-          <div id="mac-meta" class="meta">Requires Apple Silicon Mac (M1/M2/M3/M4)</div>
+          <div class="btn-row">
+            <a id="mac-btn" class="btn btn-mac" href="https://github.com/CaedmonCrosby/pwr-plant-sim/releases/download/standalone-latest/Play-PWRSim.command">
+              Download Mac Auto-Updater (.command)
+            </a>
+          </div>
+          <div id="mac-meta" class="meta">Apple Silicon (M1 / M2 / M3 / M4) &bull; Cross-play with Windows</div>
+          <div class="bypass-note">
+            <strong>Unsigned Test Build (First Launch):</strong> Right-click the app &rarr; <strong>Open</strong> &rarr; <strong>Open</strong>, or run <code>xattr -cr /Applications/PWRControlRoom.app</code> in Terminal once.
+          </div>
         </div>
       </div>
     </div>
@@ -143,63 +181,86 @@
     <div class="mp-banner">
       <h3>Play Online With Anyone — Zero Router Setup</h3>
       <p style="margin:0;color:var(--muted);font-size:14.5px;">
-        Built-in global multiplayer relay works behind every Wi-Fi router, Nest Wi-Fi, apartment/school network, and firewall — with Windows &amp; macOS cross-play.
+        Built-in global multiplayer relay works behind every Wi-Fi router, apartment/school network, and firewall — with Windows &amp; macOS cross-play.
       </p>
       <div class="mp-grid">
         <div class="mp-item">
           <strong>1. Public Server Browser</strong>
-          Open <em>Multiplayer</em> in the main or pause menu to see every live public shift worldwide and click <strong>JOIN</strong>.
+          Open <em>Multiplayer</em> in the main or pause menu to see live public shifts worldwide and click <strong>JOIN</strong>.
         </div>
         <div class="mp-item">
           <strong>2. 6-Character Room Codes</strong>
           Click <strong>Host Online</strong> to get a short Room Code (like <code>A7K2P9</code>) you can text to friends.
         </div>
         <div class="mp-item">
-          <strong>3. Up to 16 Crew + Radio Chat</strong>
-          Drive together, share weather &amp; time-of-day, and press <code>Enter</code> for Station Radio chat.
+          <strong>3. Up to 16 Crew + Multi-Passenger Cars</strong>
+          Ride together (up to 4 per car), share weather &amp; time-of-day, and press <code>Enter</code> for Station Radio chat.
         </div>
       </div>
     </div>
 
-    <div class="steps">
-      <h3>Quick Start (30 Seconds)</h3>
-      <ol>
-        <li>Click <strong>Download for Windows</strong> above to get <code>PWRSim-Launcher.exe</code>.</li>
-        <li>Double-click it (if Windows SmartScreen appears on first launch, click <em>More info &rarr; Run anyway</em>).</li>
-        <li>It automatically downloads the latest build (~1 GB once; tiny delta updates after that), adds a Desktop shortcut, and launches straight into San Onofre.</li>
-      </ol>
+    <div class="steps-grid">
+      <div class="steps">
+        <h3>Windows Quick Start</h3>
+        <ol>
+          <li>Click <strong>Download for Windows</strong> above to get <code>PWRSim-Launcher.exe</code>.</li>
+          <li>Double-click it (if SmartScreen shows, click <em>More info &rarr; Run anyway</em>).</li>
+          <li>It installs once, creates a Desktop shortcut, and auto-updates every release.</li>
+        </ol>
+      </div>
+      <div class="steps">
+        <h3>macOS Quick Start (Unsigned)</h3>
+        <ol>
+          <li>Download <code>PWRSim-macOS.dmg</code> (or <code>Play-PWRSim.command</code> for auto-updates).</li>
+          <li>Drag <code>PWRControlRoom.app</code> into <strong>Applications</strong>.</li>
+          <li>First launch: <strong>Right-click &rarr; Open</strong> (or run <code>xattr -cr /Applications/PWRControlRoom.app</code>).</li>
+        </ol>
+      </div>
     </div>
 
     <footer>
       <a href="https://github.com/CaedmonCrosby/pwr-plant-sim">Source on GitHub</a> &nbsp;&bull;&nbsp;
-      <a href="https://github.com/CaedmonCrosby/pwr-plant-sim/releases/tag/standalone-latest">All Release Assets</a>
+      <a id="rel-link" href="https://github.com/CaedmonCrosby/pwr-plant-sim/releases/latest">Latest Versioned Release</a> &nbsp;&bull;&nbsp;
+      <a href="https://github.com/CaedmonCrosby/pwr-plant-sim/releases/tag/standalone-latest">Auto-Update Assets</a>
     </footer>
   </div>
 
   <script>
     (async () => {
       const verEl = document.getElementById("live-ver");
+      const badgeVer = document.getElementById("badge-ver");
+      const relLink = document.getElementById("rel-link");
+      const macCard = document.getElementById("mac-card");
       const macBtn = document.getElementById("mac-btn");
       const macDesc = document.getElementById("mac-desc");
       const macMeta = document.getElementById("mac-meta");
       try {
-        const res = await fetch("https://api.github.com/repos/CaedmonCrosby/pwr-plant-sim/releases/tags/standalone-latest");
-        const rel = await res.json();
-        const assets = rel.assets || [];
+        const [latestRes, rollRes] = await Promise.all([
+          fetch("https://api.github.com/repos/CaedmonCrosby/pwr-plant-sim/releases/latest"),
+          fetch("https://api.github.com/repos/CaedmonCrosby/pwr-plant-sim/releases/tags/standalone-latest")
+        ]);
+        const latest = latestRes.ok ? await latestRes.json() : null;
+        const roll = rollRes.ok ? await rollRes.json() : null;
+        const tag = (latest && latest.tag_name) ? latest.tag_name : "v0.0.1";
+        verEl.textContent = tag;
+        badgeVer.textContent = tag;
+        if (latest && latest.html_url) relLink.href = latest.html_url;
+
+        const assets = [...((latest && latest.assets) || []), ...((roll && roll.assets) || [])];
         const hasDmg = assets.find(a => a.name === "PWRSim-macOS.dmg");
-        const hasLauncher = assets.find(a => a.name === "PWRSim-Launcher.exe");
-        verEl.textContent = rel.target_commitish ? rel.published_at.slice(0, 10) : "latest";
         if (hasDmg) {
           macBtn.href = hasDmg.browser_download_url;
           macBtn.textContent = "Download for macOS (.dmg)";
           macBtn.classList.add("ready");
-          macDesc.textContent = "Native Apple Silicon macOS build. Open the DMG, drag to Applications, and play online with Windows and Mac friends.";
-          macMeta.textContent = (hasDmg.size / 1048576).toFixed(0) + " MB • Apple Silicon (M1/M2/M3/M4)";
+          macCard.classList.add("mac-ready");
+          macDesc.textContent = "Native Apple Silicon macOS build (" + tag + ", unsigned for testing). Open the DMG, drag to Applications, and play online with Windows & Mac friends.";
+          macMeta.textContent = (hasDmg.size / 1048576).toFixed(0) + " MB • Apple Silicon (M1/M2/M3/M4) • Unsigned";
         } else {
-          macDesc.textContent = "Code, Metal config, and cross-play are macOS-ready. Run ./tools/publish-macos.sh on a cloud Mac once to activate the direct .dmg download here.";
+          macDesc.textContent = "Metal config, cross-play & Mac auto-updater are ready. Native .dmg appears automatically as soon as ./tools/publish-macos.sh runs on an Apple Silicon Mac.";
         }
       } catch {
-        verEl.textContent = "standalone-latest";
+        verEl.textContent = "v0.0.1";
+        badgeVer.textContent = "v0.0.1";
       }
     })();
   </script>

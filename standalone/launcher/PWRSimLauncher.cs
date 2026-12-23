@@ -247,9 +247,11 @@ namespace PWRSimLauncher
                     throw new Exception("Could not reach GitHub Releases (" + netEx.Message + "). Check your internet connection.");
                 }
 
+                string relVer = manifest.ContainsKey("release_version") ? Convert.ToString(manifest["release_version"]) : "";
                 string commit = manifest.ContainsKey("commit") ? Convert.ToString(manifest["commit"]) : "latest";
                 string notes = manifest.ContainsKey("notes") ? Convert.ToString(manifest["notes"]) : "";
-                BeginInvoke((Action)(() => lblVersion.Text = "Latest build: " + commit + (string.IsNullOrEmpty(notes) ? "" : "  —  " + notes)));
+                string verLabel = string.IsNullOrEmpty(relVer) ? commit : (relVer + " (" + commit + ")");
+                BeginInvoke((Action)(() => lblVersion.Text = "Latest release: " + verLabel + (string.IsNullOrEmpty(notes) ? "" : "  —  " + notes)));
 
                 var pkgsObj = manifest.ContainsKey("packages") ? manifest["packages"] as object[] : null;
                 if (pkgsObj == null || pkgsObj.Length == 0)
@@ -335,7 +337,7 @@ namespace PWRSimLauncher
 
                 await EnsurePrereqsAsync();
 
-                SetUi("Ready to Play! (Build " + commit + ")",
+                SetUi("Ready to Play! (" + verLabel + ")",
                     "Multiplayer: click MULTIPLAYER in-game to Host Online or Join anyone worldwide!", 100);
                 btnPlay.Text = "PLAY PWR SIMULATOR";
                 btnPlay.Enabled = true;

@@ -1,5 +1,7 @@
 ﻿param(
     [switch]$SkipBuild,
+    [string]$Version = "",
+    [switch]$NoBump,
     [string]$Notes = "",
     [string]$OutDir = "C:\Users\caedc\PWR Sim\PWRControlRoom-Standalone",
     [string]$UE = "C:\Program Files\Epic Games\UE_5.8"
@@ -8,12 +10,75 @@
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $UProject = Join-Path $RepoRoot "unreal\PWRControlRoom\PWRControlRoom.uproject"
+$VersionFile = Join-Path $RepoRoot "VERSION"
 $Owner = "CaedmonCrosby"
 $Repo = "pwr-plant-sim"
-$Tag = "standalone-latest"
+$RollingTag = "standalone-latest"
+
+# ---- Resolve semantic release version (vX.X.Y starting at v0.0.1; default auto-bumps Y only!)
+if ($Version) {
+    $CleanVer = $Version.TrimStart("v", "V").Trim()
+} elseif (Test-Path $VersionFile) {
+    $CleanVer = (Get-Content -Raw $VersionFile).Trim().TrimStart("v", "V")
+} else {
+    $CleanVer = "0.0.1"
+}
+
+if ($CleanVer -notmatch '^(\d+)\.(\d+)\.(\d+)$') {
+    throw "Invalid semantic version '$CleanVer'. Expected X.X.Y (e.g. 0.0.1)."
+}
+
+# Fetch GitHub token from git credential manager (exact ASCII LF bytes via Python)
+$CredOut = (& python -c "import subprocess; print(subprocess.check_output(['git','credential','fill'], input=b'protocol=https\nhost=github.com\n\n').decode())") -join "`n"
+if ($CredOut -match "password=([^\r\n]+)") {
+    $Token = $Matches[1].Trim()
+} else {
+    throw "Could not retrieve GitHub token from git credential fill."
+}
+
+$Headers = @{
+    Authorization = "Bearer $Token"
+    Accept = "application/vnd.github+json"
+    "X-GitHub-Api-Version" = "2022-11-28"
+    "User-Agent" = "PWRSim-Publisher"
+}
+
+# If no explicit -Version override and tag vX.X.Y already exists on GitHub, auto-bump Y (never X!)
+if (-not $Version -and -not $NoBump) {
+    $CheckTag = "v$CleanVer"
+    $TagExists = $false
+    try {
+        $null = Invoke-RestMethod -Headers $Headers -Uri "https://api.github.com/repos/$Owner/$Repo/releases/tags/$CheckTag"
+        $TagExists = $true
+    } catch {
+        $TagExists = $false
+    }
+    if ($TagExists) {
+        $Parts = $CleanVer.Split(".")
+        $NextY = [int]$Parts[2] + 1
+        $CleanVer = "$($Parts[0]).$($Parts[1]).$NextY"
+        Write-Host "=== Auto-bumped minor/patch release version to v$CleanVer ===" -ForegroundColor Cyan
+    }
+}
+
+$ReleaseTag = "v$CleanVer"
+[System.IO.File]::WriteAllText($VersionFile, "$CleanVer`n", (New-Object System.Text.UTF8Encoding($false)))
+
+# Keep in-game menu version string in sync with VERSION before building!
+$MenuCpp = Join-Path $RepoRoot "unreal\PWRControlRoom\Source\PWRControlRoom\PWRMenuWidget.cpp"
+if (Test-Path $MenuCpp) {
+    $MenuText = [System.IO.File]::ReadAllText($MenuCpp)
+    $UpdatedMenu = [regex]::Replace($MenuText, 'v\d+\.\d+\.\d+  •  UE 5\.8', "$ReleaseTag  •  UE 5.8")
+    if ($UpdatedMenu -ne $MenuText) {
+        [System.IO.File]::WriteAllText($MenuCpp, $UpdatedMenu, (New-Object System.Text.UTF8Encoding($false)))
+        Write-Host "  Synced in-game menu version to $ReleaseTag" -ForegroundColor Gray
+    }
+}
+
+Write-Host "=== Release Version: $ReleaseTag (rolling alias: $RollingTag) ===" -ForegroundColor Green
 
 if (-not $SkipBuild) {
-    Write-Host "=== Packaging standalone Win64 build ===" -ForegroundColor Cyan
+    Write-Host "=== Packaging standalone Win64 build ($ReleaseTag) ===" -ForegroundColor Cyan
     Get-Process -Name "UnrealEditor*" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
     & "$UE\Engine\Build\BatchFiles\RunUAT.bat" BuildCookRun `
@@ -100,75 +165,18 @@ foreach ($p in $Packages) {
 }
 
 $ManifestObj = [ordered]@{
-    version  = 1
-    commit   = $Commit
-    built_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-    notes    = $Notes
-    packages = $Packages
+    version         = 1
+    release_version = $ReleaseTag
+    commit          = $Commit
+    built_at        = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    notes           = $Notes
+    packages        = $Packages
 }
 
-# Fetch GitHub token from git credential manager (exact ASCII LF bytes via Python)
-$CredOut = (& python -c "import subprocess; print(subprocess.check_output(['git','credential','fill'], input=b'protocol=https\nhost=github.com\n\n').decode())") -join "`n"
-if ($CredOut -match "password=([^\r\n]+)") {
-    $Token = $Matches[1].Trim()
-} else {
-    throw "Could not retrieve GitHub token from git credential fill."
-}
-
-$Headers = @{
-    Authorization = "Bearer $Token"
-    Accept = "application/vnd.github+json"
-    "X-GitHub-Api-Version" = "2022-11-28"
-    "User-Agent" = "PWRSim-Publisher"
-}
-
-Write-Host "=== Publishing to GitHub Release '$Tag' ===" -ForegroundColor Cyan
-
-# Ensure lightweight git tag exists & is pushed (points to current HEAD)
-git -C $RepoRoot tag -f $Tag HEAD
-git -C $RepoRoot push -f origin "refs/tags/$Tag"
-
-# Check if release already exists
-$Release = $null
-try {
-    $Release = Invoke-RestMethod -Headers $Headers -Uri "https://api.github.com/repos/$Owner/$Repo/releases/tags/$Tag"
-} catch {
-    $Release = $null
-}
-
-$BodyText = "Standalone build of **PWR Plant Simulator (San Onofre)** — Windows & macOS cross-play, global online multiplayer, no Unreal Engine required.`n`n" +
-    "- **Easy Download Page:** https://caedmoncrosby.github.io/pwr-plant-sim/`n" +
-    "- **Commit:** ``$Commit```n" +
-    "- **Built:** $($ManifestObj.built_at)`n" +
-    "- **Latest change:** $Notes`n`n" +
-    "### Easy 1-Click Install (Windows)`n" +
-    "1. Download **``PWRSim-Launcher.exe``** from this release (or from the download page above).`n" +
-    "2. Double-click it — it installs automatically, adds a Desktop shortcut, and auto-updates every time you play."
-
-if (-not $Release) {
-    $CreateBody = @{
-        tag_name = $Tag
-        name = "PWR Plant Simulator (Standalone - Auto-Updating)"
-        body = $BodyText
-        draft = $false
-        prerelease = $false
-    } | ConvertTo-Json
-    $Release = Invoke-RestMethod -Method Post -Headers $Headers -ContentType "application/json" `
-        -Uri "https://api.github.com/repos/$Owner/$Repo/releases" -Body $CreateBody
-} else {
-    $PatchBody = @{
-        tag_name = $Tag
-        name = "PWR Plant Simulator (Standalone - Auto-Updating)"
-        body = $BodyText
-    } | ConvertTo-Json
-    $Release = Invoke-RestMethod -Method Patch -Headers $Headers -ContentType "application/json" `
-        -Uri "https://api.github.com/repos/$Owner/$Repo/releases/$($Release.id)" -Body $PatchBody
-}
-
-# Check existing remote manifest so we skip unchanged big zips AND preserve any published macOS section!
+# Check existing rolling manifest so we skip unchanged big zips on rolling tag AND preserve any published macOS section!
 $OldHashes = @{}
 try {
-    $OldResp = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 -Uri "https://github.com/$Owner/$Repo/releases/download/$Tag/standalone-manifest.json"
+    $OldResp = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 -Uri "https://github.com/$Owner/$Repo/releases/download/$RollingTag/standalone-manifest.json"
     $OldText = if ($OldResp.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($OldResp.Content) } else { [string]$OldResp.Content }
     $OldMan = ($OldText -replace '^\uFEFF', '') | ConvertFrom-Json
     foreach ($op in $OldMan.packages) { $OldHashes[$op.file] = $op.sha256.ToLower() }
@@ -181,16 +189,14 @@ $ManifestPath = Join-Path $StageDir "standalone-manifest.json"
 $ManifestJson = $ManifestObj | ConvertTo-Json -Depth 8
 [System.IO.File]::WriteAllText($ManifestPath, $ManifestJson, (New-Object System.Text.UTF8Encoding($false)))
 
-$UploadBase = $Release.upload_url -replace "\{\?.*$", ""
-
-function Upload-Asset {
-    param([string]$LocalPath, [string]$AssetName, [string]$ContentType)
-    $Existing = $Release.assets | Where-Object { $_.name -eq $AssetName }
+function Upload-AssetToRelease {
+    param($RelObj, [string]$LocalPath, [string]$AssetName, [string]$ContentType)
+    $UploadBase = $RelObj.upload_url -replace "\{\?.*$", ""
+    $Existing = $RelObj.assets | Where-Object { $_.name -eq $AssetName }
     if ($Existing) {
         Invoke-RestMethod -Method Delete -Headers $Headers -Uri "https://api.github.com/repos/$Owner/$Repo/releases/assets/$($Existing.id)" | Out-Null
     }
-    Write-Host "  Uploading $AssetName..." -ForegroundColor Yellow
-    # Use curl.exe so large multi-hundred-MB uploads stream from disk without RAM spikes
+    Write-Host "  Uploading $AssetName -> $($RelObj.tag_name)..." -ForegroundColor Yellow
     & curl.exe -fsS --progress-bar -X POST `
         -H "Authorization: Bearer $Token" `
         -H "Accept: application/vnd.github+json" `
@@ -200,20 +206,75 @@ function Upload-Asset {
     if ($LASTEXITCODE -ne 0) { throw "Upload failed for $AssetName ($LASTEXITCODE)" }
 }
 
-foreach ($z in @($EngZip, $BinZip, $PakZip)) {
-    if ($OldHashes[$z.file] -eq $z.sha256) {
-        Write-Host "  Skipping unchanged $($z.file)" -ForegroundColor DarkGray
-    } else {
-        Upload-Asset -LocalPath $z.path -AssetName $z.file -ContentType "application/zip"
+function Publish-ToTag {
+    param([string]$TargetTag, [string]$Title, [bool]$SkipUnchangedZips, [bool]$MakeLatest)
+    Write-Host "=== Publishing to GitHub Release '$TargetTag' ===" -ForegroundColor Cyan
+    git -C $RepoRoot tag -f $TargetTag HEAD
+    git -C $RepoRoot push -f origin "refs/tags/$TargetTag"
+
+    $Rel = $null
+    try {
+        $Rel = Invoke-RestMethod -Headers $Headers -Uri "https://api.github.com/repos/$Owner/$Repo/releases/tags/$TargetTag"
+    } catch {
+        $Rel = $null
     }
+
+    $BodyText = "Standalone build **$ReleaseTag** of **PWR Plant Simulator (San Onofre)** — Windows & macOS cross-play, global online multiplayer, no Unreal Engine required.`n`n" +
+        "- **Easy Download Page (PC & Mac):** https://caedmoncrosby.github.io/pwr-plant-sim/`n" +
+        "- **Version:** ``$ReleaseTag`` (commit ``$Commit``)`n" +
+        "- **Built:** $($ManifestObj.built_at)`n" +
+        "- **What's new:** $Notes`n`n" +
+        "### Easy 1-Click Install (Windows PC)`n" +
+        "1. Download **``PWRSim-Launcher.exe``** below (or from the download page above).`n" +
+        "2. Double-click it — installs automatically, adds a Desktop shortcut, and auto-updates every time you play.`n`n" +
+        "### macOS (Apple Silicon — Unsigned Test Build)`n" +
+        "1. Download **``PWRSim-macOS.dmg``** (when published) or **``Play-PWRSim.command``**.`n" +
+        "2. Since test builds are unsigned, **Right-click → Open** on first launch (or run ``xattr -cr /Applications/PWRControlRoom.app``)."
+
+    if (-not $Rel) {
+        $CreateBody = @{
+            tag_name    = $TargetTag
+            name        = $Title
+            body        = $BodyText
+            draft       = $false
+            prerelease  = $false
+            make_latest = if ($MakeLatest) { "true" } else { "false" }
+        } | ConvertTo-Json
+        $Rel = Invoke-RestMethod -Method Post -Headers $Headers -ContentType "application/json" `
+            -Uri "https://api.github.com/repos/$Owner/$Repo/releases" -Body $CreateBody
+    } else {
+        $PatchBody = @{
+            tag_name    = $TargetTag
+            name        = $Title
+            body        = $BodyText
+            make_latest = if ($MakeLatest) { "true" } else { "false" }
+        } | ConvertTo-Json
+        $Rel = Invoke-RestMethod -Method Patch -Headers $Headers -ContentType "application/json" `
+            -Uri "https://api.github.com/repos/$Owner/$Repo/releases/$($Rel.id)" -Body $PatchBody
+    }
+
+    foreach ($z in @($EngZip, $BinZip, $PakZip)) {
+        $HasAsset = ($Rel.assets | Where-Object { $_.name -eq $z.file }) -ne $null
+        if ($SkipUnchangedZips -and $HasAsset -and ($OldHashes[$z.file] -eq $z.sha256)) {
+            Write-Host "  Skipping unchanged $($z.file) on $TargetTag" -ForegroundColor DarkGray
+        } else {
+            Upload-AssetToRelease -RelObj $Rel -LocalPath $z.path -AssetName $z.file -ContentType "application/zip"
+        }
+    }
+
+    $LauncherExe = Join-Path $RepoRoot "standalone\PWRSim-Launcher.exe"
+    if (Test-Path $LauncherExe) {
+        Upload-AssetToRelease -RelObj $Rel -LocalPath $LauncherExe -AssetName "PWRSim-Launcher.exe" -ContentType "application/vnd.microsoft.portable-executable"
+    }
+    Upload-AssetToRelease -RelObj $Rel -LocalPath (Join-Path $RepoRoot "standalone\Play-PWRSim.bat") -AssetName "Play-PWRSim.bat" -ContentType "application/octet-stream"
+    Upload-AssetToRelease -RelObj $Rel -LocalPath (Join-Path $RepoRoot "standalone\Play-PWRSim.command") -AssetName "Play-PWRSim.command" -ContentType "application/octet-stream"
+    Upload-AssetToRelease -RelObj $Rel -LocalPath $ManifestPath -AssetName "standalone-manifest.json" -ContentType "application/json"
 }
 
-$LauncherExe = Join-Path $RepoRoot "standalone\PWRSim-Launcher.exe"
-if (Test-Path $LauncherExe) {
-    Upload-Asset -LocalPath $LauncherExe -AssetName "PWRSim-Launcher.exe" -ContentType "application/vnd.microsoft.portable-executable"
-}
-Upload-Asset -LocalPath (Join-Path $RepoRoot "standalone\Play-PWRSim.bat") -AssetName "Play-PWRSim.bat" -ContentType "application/octet-stream"
-Upload-Asset -LocalPath (Join-Path $RepoRoot "standalone\Play-PWRSim.command") -AssetName "Play-PWRSim.command" -ContentType "application/octet-stream"
-Upload-Asset -LocalPath $ManifestPath -AssetName "standalone-manifest.json" -ContentType "application/json"
+# 1) Update rolling 'standalone-latest' (so all existing auto-updaters pull the latest build automatically)
+Publish-ToTag -TargetTag $RollingTag -Title "PWR Plant Simulator $ReleaseTag (Auto-Updating Latest)" -SkipUnchangedZips $true -MakeLatest $false
 
-Write-Host "=== Published standalone build ($Commit) to https://github.com/$Owner/$Repo/releases/tag/$Tag ===" -ForegroundColor Green
+# 2) Publish immutable versioned release tag 'vX.X.Y' as the Latest GitHub Release!
+Publish-ToTag -TargetTag $ReleaseTag -Title "PWR Plant Simulator $ReleaseTag" -SkipUnchangedZips $false -MakeLatest $true
+
+Write-Host "=== Published $ReleaseTag ($Commit) to https://github.com/$Owner/$Repo/releases/tag/$ReleaseTag ===" -ForegroundColor Green

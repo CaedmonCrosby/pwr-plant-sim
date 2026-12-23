@@ -87,8 +87,17 @@ void APWRWeather::Cache()
 		It->GetComponents<ULightComponent>(Ls);
 		for (ULightComponent* L : Ls)
 		{
+			float BaseInt = L->Intensity;
+			if (const float* Saved = KnownNightBase.Find(L))
+			{
+				BaseInt = *Saved;
+			}
+			else
+			{
+				KnownNightBase.Add(L, BaseInt);
+			}
 			NightComps.Add(L);
-			NightBase.Add(L->Intensity);
+			NightBase.Add(BaseInt);
 		}
 	}
 	bCached = true;
@@ -344,6 +353,16 @@ void APWRWeather::Tick(float Dt)
 	SmoothOvercast = FMath::FInterpTo(SmoothOvercast, Overcast, Dt, 0.4f);
 	SmoothRain = FMath::FInterpTo(SmoothRain, Rain, Dt, 0.5f);
 	SmoothFog = FMath::FInterpTo(SmoothFog, Fog, Dt, 0.4f);
+	NightRefreshAccum += Dt;
+	if (NightRefreshAccum > 3.5f)
+	{
+		NightRefreshAccum = 0.f;
+		// Refresh streamed-in NightLight actors smoothly in World Partition worlds
+		if (GetWorld() && GetWorld()->IsPartitionedWorld())
+		{
+			Cache();
+		}
+	}
 	static float Acc = 0.f;
 	Acc += Dt;
 	if (Acc > 0.25f)

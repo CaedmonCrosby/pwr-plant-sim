@@ -10,6 +10,7 @@
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformApplicationMisc.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Styling/CoreStyle.h"
@@ -348,7 +349,7 @@ float SPWRMenuWidget::GetFovSliderValue() const
 
 float SPWRMenuWidget::GetResScaleSliderValue() const
 {
-	return FMath::Clamp((CurrentResScalePct - 60.f) / 40.f, 0.f, 1.f);
+	return FMath::Clamp((CurrentResScalePct - 38.f) / 62.f, 0.f, 1.f);
 }
 
 // =========================================================================
@@ -704,11 +705,11 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildLeftRail()
 						[
 							BottomStack
 						]
-						// Quiet colophon
+						// Quiet colophon with release version
 						+ SVerticalBox::Slot().AutoHeight()
 						[
 							SNew(STextBlock)
-							.Text(FText::FromString(TEXT("UE 5.8 LUMEN  •  SAN ONOFRE COASTAL SIM")))
+							.Text(FText::FromString(TEXT("v0.0.1  •  UE 5.8 NANITE + TSR  •  SAN ONOFRE")))
 							.Font(PWRUI::Font(8, false))
 							.ColorAndOpacity(FLinearColor(0.38f, 0.46f, 0.56f, 0.85f))
 						]
@@ -1250,10 +1251,10 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildGraphicsDrawer()
 {
 	struct FPreset { int32 Id; const TCHAR* Name; const TCHAR* Desc; };
 	static const FPreset Presets[4] = {
-		{0, TEXT("PERFORMANCE  (LOW GPU)"),   TEXT("75% render scale & lightweight lighting for maximum frame rate on laptops.")},
-		{1, TEXT("BALANCED  (RECOMMENDED)"),  TEXT("Crisp Lumen GI at 90% TSR scale and culled VSM shadows (~45% lower GPU load).")},
-		{2, TEXT("HIGH REALISM"),             TEXT("Native 100% TSR, Lumen GI + Reflections, detailed VSM shadows & volumetric clouds.")},
-		{3, TEXT("ULTRA CINEMATIC"),          TEXT("Maximum Lumen GI precision, shadow resolution & post-process realism.")},
+		{0, TEXT("PERFORMANCE  (LOW GPU)"),   TEXT("TSR Performance (50%), lighter Lumen & shadows for laptops / integrated GPUs.")},
+		{1, TEXT("BALANCED  (RECOMMENDED)"),  TEXT("Nanite + TSR Quality (67%), Lumen GI & budgeted VSM shadows (~45% lower GPU load, native clarity).")},
+		{2, TEXT("HIGH REALISM"),             TEXT("TSR High (75%), full Lumen GI + Reflections, crisp VSM shadows & volumetric clouds.")},
+		{3, TEXT("ULTRA CINEMATIC"),          TEXT("Native 100% TSR, maximum Lumen GI precision, shadow resolution & post-process realism.")},
 	};
 
 	TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
@@ -1295,6 +1296,62 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildGraphicsDrawer()
 		);
 		Box->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))[ Btn.ToSharedRef() ];
 	}
+
+	// Built-In Upscaling Selector (UE5 TSR built-in on all GPUs + automatic DLSS/FSR hook if installed)
+	const bool bHasDLSS = (IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.Enable")) != nullptr);
+	const bool bHasFSR  = (IConsoleManager::Get().FindConsoleVariable(TEXT("r.FidelityFX.FSR3.Enabled")) != nullptr);
+	const FString UpscalerLabel = bHasDLSS
+		? TEXT("BUILT-IN UPSCALING  (NVIDIA DLSS + UE5 TSR)")
+		: (bHasFSR ? TEXT("BUILT-IN UPSCALING  (AMD FSR + UE5 TSR)") : TEXT("BUILT-IN UPSCALING  (UE5 TSR  •  ALL GPUs)"));
+
+	Box->AddSlot().AutoHeight().Padding(FMargin(4.f, 6.f, 0.f, 6.f))
+	[
+		SNew(STextBlock).Text(FText::FromString(UpscalerLabel)).Font(PWRUI::Font(9, true)).ColorAndOpacity(PWRUI::Gold)
+	];
+
+	struct FUpscaleMode { int32 Id; const TCHAR* Name; const TCHAR* Pct; };
+	static const FUpscaleMode Modes[5] = {
+		{0, TEXT("NATIVE"),     TEXT("100%")},
+		{1, TEXT("QUALITY"),    TEXT("67%")},
+		{2, TEXT("BALANCED"),   TEXT("58%")},
+		{3, TEXT("PERF"),       TEXT("50%")},
+		{4, TEXT("ULTRA"),      TEXT("38%")},
+	};
+	TSharedRef<SHorizontalBox> UpscaleRow = SNew(SHorizontalBox);
+	for (const FUpscaleMode& M : Modes)
+	{
+		const bool bAct = (ActiveUpscalerMode == M.Id);
+		const int32 Mid = M.Id;
+		TSharedPtr<SButton> UBtn;
+		SAssignNew(UBtn, SButton)
+			.ButtonStyle(&PWRUI::NoBorderBtn())
+			.ContentPadding(FMargin(0.f))
+			.OnClicked_Lambda([this, Mid]() { return OnUpscalerModeClicked(Mid); });
+		TWeakPtr<SButton> WUBtn = UBtn;
+		UBtn->SetContent(
+			SNew(SBorder)
+			.BorderImage(bAct ? PWRUI::Rounded8Selected() : PWRUI::Rounded8Outlined())
+			.BorderBackgroundColor_Lambda([WUBtn, bAct]() {
+				if (bAct) return PWRUI::SurfaceSelected;
+				return PWRUI::IsBtnHovered(WUBtn) ? PWRUI::SurfaceHover : PWRUI::Surface;
+			})
+			.Padding(FMargin(6.f, 8.f))
+			.HAlign(HAlign_Center)
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				[
+					SNew(STextBlock).Text(FText::FromString(M.Name)).Font(PWRUI::Font(8, true)).ColorAndOpacity(bAct ? PWRUI::Cyan : PWRUI::TextPrimary)
+				]
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				[
+					SNew(STextBlock).Text(FText::FromString(M.Pct)).Font(PWRUI::Font(8, false)).ColorAndOpacity(PWRUI::TextMuted)
+				]
+			]
+		);
+		UpscaleRow->AddSlot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, (M.Id < 4) ? 6.f : 0.f, 0.f))[ UBtn.ToSharedRef() ];
+	}
+	Box->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 10.f))[ UpscaleRow ];
 
 	// Live Sliders Card (Field of View + Resolution Scale)
 	Box->AddSlot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 12.f))
@@ -2404,12 +2461,16 @@ void SPWRMenuWidget::OnFovSliderChanged(float Norm01)
 
 void SPWRMenuWidget::OnResScaleSliderChanged(float Norm01)
 {
-	CurrentResScalePct = 60.f + FMath::Clamp(Norm01, 0.f, 1.f) * 40.f;
+	CurrentResScalePct = 38.f + FMath::Clamp(Norm01, 0.f, 1.f) * 62.f;
+	const int32 Pct = FMath::RoundToInt(CurrentResScalePct);
+	ActiveUpscalerMode = (Pct >= 95) ? 0 : (Pct >= 63 ? 1 : (Pct >= 54 ? 2 : (Pct >= 44 ? 3 : 4)));
 	if (APWRHUD* HUD = OwnerHUD.Get())
 	{
 		if (HUD->PlayerOwner)
 		{
-			HUD->PlayerOwner->ConsoleCommand(FString::Printf(TEXT("r.ScreenPercentage %d"), FMath::RoundToInt(CurrentResScalePct)));
+			HUD->PlayerOwner->ConsoleCommand(TEXT("r.AntiAliasingMethod 4"));
+			HUD->PlayerOwner->ConsoleCommand(TEXT("r.TemporalAA.Upsampling 1"));
+			HUD->PlayerOwner->ConsoleCommand(FString::Printf(TEXT("r.ScreenPercentage %d"), Pct));
 		}
 	}
 }
@@ -2461,6 +2522,38 @@ FReply SPWRMenuWidget::OnWeatherClicked(FString Preset)
 	return FReply::Handled();
 }
 
+FReply SPWRMenuWidget::OnUpscalerModeClicked(int32 ModeIdx)
+{
+	PlayClick(false);
+	ActiveUpscalerMode = FMath::Clamp(ModeIdx, 0, 4);
+	static const int32 ModePcts[5] = { 100, 67, 58, 50, 38 };
+	const int32 Pct = ModePcts[ActiveUpscalerMode];
+	CurrentResScalePct = float(Pct);
+	if (APWRHUD* HUD = OwnerHUD.Get())
+	{
+		if (APlayerController* PC = HUD->PlayerOwner)
+		{
+			PC->ConsoleCommand(TEXT("r.AntiAliasingMethod 4"));
+			PC->ConsoleCommand(TEXT("r.TemporalAA.Upsampling 1"));
+			PC->ConsoleCommand(FString::Printf(TEXT("r.ScreenPercentage %d"), Pct));
+			// Automatically engage NVIDIA DLSS or AMD FSR quality tiers if those vendor plugins are present
+			if (IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.Enable")))
+			{
+				static const int32 DlssQ[5] = { 0, 4, 3, 2, 1 }; // Off/DLAA, Quality, Balanced, Perf, UltraPerf
+				PC->ConsoleCommand(ActiveUpscalerMode == 0 ? TEXT("r.NGX.DLSS.Enable 0") : TEXT("r.NGX.DLSS.Enable 1"));
+				PC->ConsoleCommand(FString::Printf(TEXT("r.NGX.DLSS.Quality %d"), DlssQ[ActiveUpscalerMode]));
+			}
+			if (IConsoleManager::Get().FindConsoleVariable(TEXT("r.FidelityFX.FSR3.Enabled")))
+			{
+				PC->ConsoleCommand(ActiveUpscalerMode == 0 ? TEXT("r.FidelityFX.FSR3.Enabled 0") : TEXT("r.FidelityFX.FSR3.Enabled 1"));
+				PC->ConsoleCommand(FString::Printf(TEXT("r.FidelityFX.FSR3.QualityMode %d"), ActiveUpscalerMode));
+			}
+		}
+	}
+	RebuildAll();
+	return FReply::Handled();
+}
+
 FReply SPWRMenuWidget::OnGraphicsPresetClicked(int32 PresetIdx)
 {
 	PlayClick(false);
@@ -2469,40 +2562,50 @@ FReply SPWRMenuWidget::OnGraphicsPresetClicked(int32 PresetIdx)
 	{
 		if (APlayerController* PC = HUD->PlayerOwner)
 		{
+			PC->ConsoleCommand(TEXT("r.AntiAliasingMethod 4"));
+			PC->ConsoleCommand(TEXT("r.TemporalAA.Upsampling 1"));
 			if (PresetIdx == 0)
 			{
-				CurrentResScalePct = 75.f;
+				CurrentResScalePct = 50.f;
+				ActiveUpscalerMode = 3;
 				PC->ConsoleCommand(TEXT("sg.ShadowQuality 1"));
 				PC->ConsoleCommand(TEXT("sg.GlobalIlluminationQuality 1"));
 				PC->ConsoleCommand(TEXT("sg.ReflectionQuality 1"));
 				PC->ConsoleCommand(TEXT("sg.EffectsQuality 1"));
-				PC->ConsoleCommand(TEXT("r.ScreenPercentage 75"));
+				PC->ConsoleCommand(TEXT("r.LightMaxDrawDistanceScale 0.7"));
+				PC->ConsoleCommand(TEXT("r.ScreenPercentage 50"));
 			}
 			else if (PresetIdx == 1)
 			{
-				CurrentResScalePct = 90.f;
+				CurrentResScalePct = 67.f;
+				ActiveUpscalerMode = 1;
 				PC->ConsoleCommand(TEXT("sg.ShadowQuality 2"));
 				PC->ConsoleCommand(TEXT("sg.GlobalIlluminationQuality 2"));
 				PC->ConsoleCommand(TEXT("sg.ReflectionQuality 2"));
 				PC->ConsoleCommand(TEXT("sg.EffectsQuality 2"));
-				PC->ConsoleCommand(TEXT("r.ScreenPercentage 90"));
+				PC->ConsoleCommand(TEXT("r.LightMaxDrawDistanceScale 1.0"));
+				PC->ConsoleCommand(TEXT("r.ScreenPercentage 67"));
 			}
 			else if (PresetIdx == 2)
 			{
-				CurrentResScalePct = 100.f;
+				CurrentResScalePct = 75.f;
+				ActiveUpscalerMode = 1;
 				PC->ConsoleCommand(TEXT("sg.ShadowQuality 3"));
 				PC->ConsoleCommand(TEXT("sg.GlobalIlluminationQuality 3"));
 				PC->ConsoleCommand(TEXT("sg.ReflectionQuality 3"));
 				PC->ConsoleCommand(TEXT("sg.EffectsQuality 3"));
-				PC->ConsoleCommand(TEXT("r.ScreenPercentage 100"));
+				PC->ConsoleCommand(TEXT("r.LightMaxDrawDistanceScale 1.15"));
+				PC->ConsoleCommand(TEXT("r.ScreenPercentage 75"));
 			}
 			else
 			{
 				CurrentResScalePct = 100.f;
+				ActiveUpscalerMode = 0;
 				PC->ConsoleCommand(TEXT("sg.ShadowQuality 4"));
 				PC->ConsoleCommand(TEXT("sg.GlobalIlluminationQuality 4"));
 				PC->ConsoleCommand(TEXT("sg.ReflectionQuality 4"));
 				PC->ConsoleCommand(TEXT("sg.EffectsQuality 4"));
+				PC->ConsoleCommand(TEXT("r.LightMaxDrawDistanceScale 1.3"));
 				PC->ConsoleCommand(TEXT("r.ScreenPercentage 100"));
 			}
 		}

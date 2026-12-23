@@ -312,6 +312,8 @@ APWRVehicle::APWRVehicle()
 		L->SetOuterConeAngle(44.f);
 		L->SetLightColor(FLinearColor(1.0f, 0.96f, 0.88f));
 		L->SetCastShadows(false);
+		L->MaxDrawDistance = 14000.f;
+		L->MaxDistanceFadeRange = 2500.f;
 		L->SetVisibility(false);
 		return L;
 	};
@@ -328,6 +330,8 @@ APWRVehicle::APWRVehicle()
 		L->SetAttenuationRadius(210.f);
 		L->SetLightColor(FLinearColor(1.0f, 0.06f, 0.03f));
 		L->SetCastShadows(false);
+		L->MaxDrawDistance = 7500.f;
+		L->MaxDistanceFadeRange = 1500.f;
 		return L;
 	};
 	TaillightL = MakeTaillight(TEXT("TaillightL"), -64.f);
@@ -341,6 +345,8 @@ APWRVehicle::APWRVehicle()
 	FireLight->SetAttenuationRadius(2200.f);
 	FireLight->SetLightColor(FLinearColor(1.0f, 0.40f, 0.06f));
 	FireLight->SetCastShadows(false);
+	FireLight->MaxDrawDistance = 12000.f;
+	FireLight->MaxDistanceFadeRange = 2200.f;
 
 	// Physically plausible soft skylight-bounce & night ambient fill (active ONLY in local 1st-person cabin view!)
 	CabinFillLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("CabinFillLight"));
@@ -353,6 +359,8 @@ APWRVehicle::APWRVehicle()
 	CabinFillLight->SetSoftSourceRadius(42.f);
 	CabinFillLight->SetLightColor(FLinearColor(0.92f, 0.96f, 1.0f));
 	CabinFillLight->SetCastShadows(false);
+	CabinFillLight->MaxDrawDistance = 1200.f;
+	CabinFillLight->MaxDistanceFadeRange = 300.f;
 	CabinFillLight->SetVisibility(false);
 
 	DashGlowLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("DashGlowLight"));
@@ -365,6 +373,8 @@ APWRVehicle::APWRVehicle()
 	DashGlowLight->SetSoftSourceRadius(24.f);
 	DashGlowLight->SetLightColor(FLinearColor(0.55f, 0.84f, 1.0f));
 	DashGlowLight->SetCastShadows(false);
+	DashGlowLight->MaxDrawDistance = 800.f;
+	DashGlowLight->MaxDistanceFadeRange = 200.f;
 	DashGlowLight->SetVisibility(false);
 
 	EngineAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("EngineAudio"));
@@ -1309,6 +1319,7 @@ void APWRVehicle::SeatDriverVisibly(APawn* Driver)
 void APWRVehicle::Enter(APawn* Driver)
 {
 	if (!Driver || IsOccupied() || bWrecked) return;
+	SetActorTickInterval(0.f);
 	DriverPawn = Driver;
 	bAIDrive = false;
 	bTrafficPromoted = false;
@@ -1337,6 +1348,7 @@ void APWRVehicle::Enter(APawn* Driver)
 void APWRVehicle::Hijack(APawn* Hijacker)
 {
 	if (!Hijacker || IsOccupied() || bWrecked) return;
+	SetActorTickInterval(0.f);
 	const bool bOccupiedByNPC = bAIDrive || bHasNPCDriver || SeatedNPCDriver != nullptr || Velocity.Size2D() > 120.f;
 	if (!bOccupiedByNPC)
 	{
@@ -1949,7 +1961,48 @@ void APWRVehicle::Tick(float Dt)
 		}
 	}
 
-	constexpr int32 Substeps = 4;
+	// Distance-based CPU & physics throttling for sleeping parked or far-away AI vehicles
+	float NearestPlayerDistSq = TNumericLimits<float>::Max();
+	if (UWorld* W = GetWorld())
+	{
+		const FVector MyLoc = GetActorLocation();
+		for (FConstPlayerControllerIterator It = W->GetPlayerControllerIterator(); It; ++It)
+		{
+			if (const APlayerController* PC = It->Get())
+			{
+				if (const APawn* P = PC->GetPawn())
+				{
+					NearestPlayerDistSq = FMath::Min(NearestPlayerDistSq, FVector::DistSquared(MyLoc, P->GetActorLocation()));
+				}
+			}
+		}
+	}
+
+	const bool bParkedAtRest = (!DriverPawn && ActionState == EPWRCarAction::None && !bOnFire
+		&& !bAIDrive && !bTrafficPromoted
+		&& Velocity.SizeSquared() < 25.f && AngularVel.SizeSquared() < 0.05f
+		&& FMath::Abs(DoorAngleDeg - DoorTargetDeg) < 0.5f && DoorAutoCloseTimer <= 0.f);
+
+	if (bParkedAtRest)
+	{
+		const float DesiredTick = (NearestPlayerDistSq > 4500.f * 4500.f) ? 0.25f : 0.05f;
+		if (!FMath::IsNearlyEqual(GetActorTickInterval(), DesiredTick, 0.005f))
+		{
+			SetActorTickInterval(DesiredTick);
+		}
+		TickVFXAndFire(Dt);
+		return; // Sleeping parked car: skip 4x physics substeps until moved or entered!
+	}
+
+	const bool bFarAI = (!DriverPawn && ActionState == EPWRCarAction::None && !bOnFire
+		&& (bAIDrive || bTrafficPromoted) && NearestPlayerDistSq > 12000.f * 12000.f);
+	const float ActiveTickInterval = bFarAI ? 0.05f : 0.f;
+	if (!FMath::IsNearlyEqual(GetActorTickInterval(), ActiveTickInterval, 0.005f))
+	{
+		SetActorTickInterval(ActiveTickInterval);
+	}
+
+	const int32 Substeps = bFarAI ? 2 : 4;
 	const float SubDt = Dt / float(Substeps);
 	for (int32 s = 0; s < Substeps; ++s)
 	{
@@ -3019,6 +3072,7 @@ void APWRVehicle::ApplyPedestrianHit(AActor* Other, const FVector& ImpactVel, co
 
 void APWRVehicle::ApplyCrashDamage(const FVector& WorldHitPoint, const FVector& WorldNormal, float ImpactSpeedCms)
 {
+	SetActorTickInterval(0.f);
 	if (CrashCooldown > 0.f) return;
 	CrashCooldown = 0.12f;
 

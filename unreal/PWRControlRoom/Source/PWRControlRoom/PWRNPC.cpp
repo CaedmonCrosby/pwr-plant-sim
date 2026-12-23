@@ -198,6 +198,8 @@ APWRNPC::APWRNPC()
 	CameraFlash->SetRelativeLocation(FVector(55.f, 0.f, 45.f));
 	CameraFlash->SetIntensity(0.f);
 	CameraFlash->SetAttenuationRadius(650.f);
+	CameraFlash->MaxDrawDistance = 4500.f;
+	CameraFlash->MaxDistanceFadeRange = 1000.f;
 	CameraFlash->SetLightColor(FLinearColor(0.95f, 0.97f, 1.f));
 	CameraFlash->SetCastShadows(false);
 
@@ -501,6 +503,14 @@ void APWRNPC::BeginPlay()
 	}
 	SetupRoleProp();
 	UpdateTag();
+
+	// Enable UE5 Skeletal Mesh Update Rate Optimizations (URO) & visibility-based anim ticking
+	// to cut distant NPC skinning/animation CPU cost without affecting close-up realism.
+	if (USkeletalMeshComponent* Skel = GetMesh())
+	{
+		Skel->bEnableUpdateRateOptimizations = true;
+		Skel->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+	}
 }
 
 FString APWRNPC::GetRoleTitle() const
@@ -751,6 +761,8 @@ static void PickRoleGreeting(UWorld* World, EPWRRole R, int32& Salt, FString& Ou
 FString APWRNPC::TalkToPlayer(AActor* Player)
 {
 	if (bRagdoll || State == EPWRNPCState::SeatedDriver) return FString();
+	SetActorTickInterval(0.f);
+	if (UCharacterMovementComponent* CMC = GetCharacterMovement()) CMC->SetComponentTickInterval(0.f);
 	auto SpeakReturn = [&](const FString& LineId, const FString& RawLine) -> FString
 	{
 		SpeakVoiced(LineId, RawLine, FColor::White, 4.5f, false);
@@ -801,6 +813,8 @@ FString APWRNPC::TalkToPlayer(AActor* Player)
 FString APWRNPC::AntagonizeByPlayer(AActor* Player)
 {
 	if (bRagdoll || State == EPWRNPCState::SeatedDriver) return FString();
+	SetActorTickInterval(0.f);
+	if (UCharacterMovementComponent* CMC = GetCharacterMovement()) CMC->SetComponentTickInterval(0.f);
 	auto SpeakReturn = [&](const FString& LineId, const FString& RawLine) -> FString
 	{
 		SpeakVoiced(LineId, RawLine, FColor(255, 195, 95), 4.5f, false);
@@ -860,6 +874,8 @@ FString APWRNPC::AntagonizeByPlayer(AActor* Player)
 void APWRNPC::ReceiveMeleeHit(AActor* Attacker, const FVector& Impulse, float Damage)
 {
 	if (State == EPWRNPCState::SeatedDriver) return;
+	SetActorTickInterval(0.f);
+	if (UCharacterMovementComponent* CMC = GetCharacterMovement()) CMC->SetComponentTickInterval(0.f);
 	Health = FMath::Max(0.f, Health - Damage);
 	const bool bPlayerAttacker = IsPlayerCrimeSource(Attacker);
 	if (bPlayerAttacker) PendingGrudge = Attacker; // only the player earns a grudge; an AI car bump is an accident
@@ -1192,6 +1208,7 @@ void APWRNPC::UpdateTag()
 
 void APWRNPC::PWRRagdoll(FVector Impulse, float DurationSec)
 {
+	SetActorTickInterval(0.f);
 	if (bRagdoll)
 	{
 		if (USkeletalMeshComponent* M = GetMesh())
@@ -1312,11 +1329,63 @@ void APWRNPC::Tick(float Dt)
 
 	if (State == EPWRNPCState::SeatedDriver)
 	{
+		SetActorTickInterval(0.25f);
 		return; // Driven by vehicle attachment
 	}
 
-	// Natural procedural turn-lean & subtle breathing sway on standing/walking NPCs (zero stiff robot motion!)
-	if (!bRagdoll && GetMesh())
+	// Distance-based CPU/AI/Animation throttling across all active players (preserves 60Hz+ close-up fidelity)
+	float NearestPlayerDistSq = TNumericLimits<float>::Max();
+	if (UWorld* W = GetWorld())
+	{
+		const FVector MyLoc = GetActorLocation();
+		for (FConstPlayerControllerIterator It = W->GetPlayerControllerIterator(); It; ++It)
+		{
+			if (const APlayerController* PC = It->Get())
+			{
+				if (const APawn* P = PC->GetPawn())
+				{
+					NearestPlayerDistSq = FMath::Min(NearestPlayerDistSq, FVector::DistSquared(MyLoc, P->GetActorLocation()));
+				}
+			}
+		}
+	}
+
+	const bool bHighPriorityState = bRagdoll
+		|| State == EPWRNPCState::Hostile
+		|| State == EPWRNPCState::Fleeing
+		|| State == EPWRNPCState::Talking
+		|| State == EPWRNPCState::Dodging
+		|| State == EPWRNPCState::Extinguishing;
+
+	float DesiredTickInterval = 0.f;
+	if (bHighPriorityState && NearestPlayerDistSq < 9500.f * 9500.f)
+	{
+		DesiredTickInterval = 0.f;
+	}
+	else if (NearestPlayerDistSq > 16000.f * 16000.f)
+	{
+		DesiredTickInterval = 0.35f; // > 160 m: ~3 Hz background patrol
+	}
+	else if (NearestPlayerDistSq > 7500.f * 7500.f)
+	{
+		DesiredTickInterval = 0.12f; // 75-160 m: ~8 Hz
+	}
+	else if (NearestPlayerDistSq > 3000.f * 3000.f)
+	{
+		DesiredTickInterval = 0.045f; // 30-75 m: ~22 Hz
+	}
+
+	if (!FMath::IsNearlyEqual(GetActorTickInterval(), DesiredTickInterval, 0.005f))
+	{
+		SetActorTickInterval(DesiredTickInterval);
+		if (UCharacterMovementComponent* CMC = GetCharacterMovement())
+		{
+			CMC->SetComponentTickInterval(DesiredTickInterval);
+		}
+	}
+
+	// Natural procedural turn-lean & subtle breathing sway on standing/walking NPCs (only needed within 45 m!)
+	if (!bRagdoll && GetMesh() && NearestPlayerDistSq < 4500.f * 4500.f)
 	{
 		const float CurY = GetActorRotation().Yaw;
 		const float YawRate = FMath::FindDeltaAngleDegrees(PrevNPCYaw, CurY) / FMath::Max(Dt, 0.001f);

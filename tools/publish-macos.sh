@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Turnkey 1-command macOS Apple Silicon UE 5.8 Build, DMG Packager & GitHub Release Publisher
-# Run on any Mac (local or cloud Mac VM) with Xcode + Unreal Engine 5.8 installed:
+# Turnkey 1-command macOS Apple Silicon UE 5.8 Unsigned Build, DMG Packager & GitHub Release Publisher
+# Run on any Apple Silicon Mac (local or cloud Mac) with Xcode + Unreal Engine 5.8 installed:
 #   GITHUB_TOKEN=<your_pat> ./tools/publish-macos.sh
 set -euo pipefail
 
@@ -10,14 +10,20 @@ UE_ROOT="${UE_ROOT:-/Users/Shared/Epic Games/UE_5.8}"
 OUT_DIR="${OUT_DIR:-${HOME}/PWRControlRoom-Standalone-Mac}"
 OWNER="CaedmonCrosby"
 REPO="pwr-plant-sim"
-TAG="standalone-latest"
+ROLLING_TAG="standalone-latest"
+
+VER_RAW="0.0.1"
+if [ -f "${REPO_ROOT}/VERSION" ]; then
+  VER_RAW="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION" | sed 's/^[vV]//')"
+fi
+RELEASE_TAG="v${VER_RAW}"
 
 if [ ! -d "${UE_ROOT}" ]; then
   echo "ERROR: Unreal Engine 5.8 not found at '${UE_ROOT}'. Set UE_ROOT=/path/to/UE_5.8"
   exit 1
 fi
 
-echo "=== Packaging standalone macOS Apple Silicon build ==="
+echo "=== Packaging unsigned standalone macOS Apple Silicon build (${RELEASE_TAG}) ==="
 mkdir -p "${OUT_DIR}"
 "${UE_ROOT}/Engine/Build/BatchFiles/RunUAT.sh" BuildCookRun \
   -project="${UPROJECT}" -noP4 -platform=Mac -clientconfig=Development \
@@ -30,7 +36,7 @@ if [ -z "${MAC_APP}" ] || [ ! -d "${MAC_APP}" ]; then
   exit 1
 fi
 
-echo "=== Ad-hoc signing ${MAC_APP} for Apple Silicon ==="
+echo "=== Ad-hoc signing ${MAC_APP} (unsigned test build for Apple Silicon) ==="
 codesign --force --deep --sign - "${MAC_APP}" || true
 
 STAGE="${OUT_DIR}/_release_mac"
@@ -47,7 +53,19 @@ DMG_ROOT="${STAGE}/dmg_root"
 mkdir -p "${DMG_ROOT}"
 cp -R "${MAC_APP}" "${DMG_ROOT}/${APP_NAME}"
 ln -s /Applications "${DMG_ROOT}/Applications"
-hdiutil create -volname "PWR Plant Simulator" -srcfolder "${DMG_ROOT}" -ov -format UDZO "${STAGE}/${DMG_FILE}"
+cat > "${DMG_ROOT}/READ ME - First Launch (Unsigned).txt" << 'EOF'
+PWR Plant Simulator (macOS Unsigned Test Build)
+===============================================
+1. Drag PWRControlRoom.app into the Applications folder.
+2. Because this test build is unsigned, macOS Gatekeeper will warn on first launch.
+   To open it:
+   - Right-click (or Control-click) PWRControlRoom.app in Applications and click "Open", then click "Open" again.
+   - OR open Terminal and run:
+       xattr -cr /Applications/PWRControlRoom.app
+   After that, it opens normally every time!
+EOF
+
+hdiutil create -volname "PWR Plant Simulator ${RELEASE_TAG}" -srcfolder "${DMG_ROOT}" -ov -format UDZO "${STAGE}/${DMG_FILE}"
 
 ZIP_SHA=$(shasum -a 256 "${STAGE}/${ZIP_FILE}" | awk '{print $1}')
 ZIP_SIZE=$(stat -f%z "${STAGE}/${ZIP_FILE}")
@@ -69,57 +87,71 @@ if [ -z "${TOKEN}" ]; then
 fi
 
 API="https://api.github.com/repos/${OWNER}/${REPO}"
-REL_JSON=$(curl -fsSL -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" "${API}/releases/tags/${TAG}")
-REL_ID=$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read())["id"])' <<< "${REL_JSON}")
-UPLOAD_URL=$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read())["upload_url"].split("{")[0])' <<< "${REL_JSON}")
 
-# Download existing standalone-manifest.json and merge the macos section without touching Windows packages
-MANIFEST_TMP="${STAGE}/standalone-manifest.json"
-curl -fsSL "https://github.com/${OWNER}/${REPO}/releases/download/${TAG}/standalone-manifest.json" -o "${MANIFEST_TMP}" || echo '{}' > "${MANIFEST_TMP}"
+publish_mac_to_tag() {
+  local TARGET_TAG="$1"
+  echo "=== Uploading macOS assets to release '${TARGET_TAG}' ==="
+  local REL_JSON
+  REL_JSON=$(curl -fsSL -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" "${API}/releases/tags/${TARGET_TAG}" || true)
+  if [ -z "${REL_JSON}" ]; then
+    echo "  Release '${TARGET_TAG}' not found — skipping."
+    return 0
+  fi
+  local UPLOAD_URL
+  UPLOAD_URL=$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read())["upload_url"].split("{")[0])' <<< "${REL_JSON}")
 
-python3 -c '
+  local MANIFEST_TMP="${STAGE}/standalone-manifest-${TARGET_TAG}.json"
+  curl -fsSL "https://github.com/${OWNER}/${REPO}/releases/download/${TARGET_TAG}/standalone-manifest.json" -o "${MANIFEST_TMP}" || echo '{}' > "${MANIFEST_TMP}"
+
+  python3 -c '
 import json, sys
-p, commit, built_at, zfile, zsize, zsha, dfile, dsize, dsha = sys.argv[1:10]
+p, relver, commit, built_at, zfile, zsize, zsha, dfile, dsize, dsha = sys.argv[1:11]
 m = json.load(open(p))
+m["release_version"] = relver
 m["macos"] = {
+    "release_version": relver,
     "commit": commit,
     "built_at": built_at,
+    "unsigned": True,
     "dmg": {"file": dfile, "size": int(dsize), "sha256": dsha},
     "packages": [
         {"name": "macos_app", "file": zfile, "size": int(zsize), "sha256": zsha}
     ]
 }
 json.dump(m, open(p, "w"), indent=2)
-' "${MANIFEST_TMP}" "${COMMIT}" "${BUILT_AT}" "${ZIP_FILE}" "${ZIP_SIZE}" "${ZIP_SHA}" "${DMG_FILE}" "${DMG_SIZE}" "${DMG_SHA}"
+' "${MANIFEST_TMP}" "${RELEASE_TAG}" "${COMMIT}" "${BUILT_AT}" "${ZIP_FILE}" "${ZIP_SIZE}" "${ZIP_SHA}" "${DMG_FILE}" "${DMG_SIZE}" "${DMG_SHA}"
 
-upload_asset() {
-  local filepath="$1"
-  local ctype="$2"
-  local fname="$(basename "${filepath}")"
-  # Delete existing asset with same name
-  local old_id
-  old_id=$(python3 -c '
+  upload_one() {
+    local filepath="$1"
+    local ctype="$2"
+    local fname="$3"
+    local old_id
+    old_id=$(python3 -c '
 import json, sys
 r = json.loads(sys.stdin.read())
 for a in r.get("assets", []):
     if a["name"] == sys.argv[1]:
         print(a["id"]); break
 ' "${fname}" <<< "${REL_JSON}")
-  if [ -n "${old_id}" ]; then
-    curl -fsS -X DELETE -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" "${API}/releases/assets/${old_id}" >/dev/null || true
-  fi
-  echo "  Uploading ${fname}..."
-  curl -fsS --progress-bar -X POST \
-    -H "Authorization: Bearer ${TOKEN}" \
-    -H "Accept: application/vnd.github+json" \
-    -H "Content-Type: ${ctype}" \
-    --data-binary "@${filepath}" \
-    "${UPLOAD_URL}?name=${fname}" >/dev/null
+    if [ -n "${old_id}" ]; then
+      curl -fsS -X DELETE -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" "${API}/releases/assets/${old_id}" >/dev/null || true
+    fi
+    echo "  Uploading ${fname} -> ${TARGET_TAG}..."
+    curl -fsS --progress-bar -X POST \
+      -H "Authorization: Bearer ${TOKEN}" \
+      -H "Accept: application/vnd.github+json" \
+      -H "Content-Type: ${ctype}" \
+      --data-binary "@${filepath}" \
+      "${UPLOAD_URL}?name=${fname}" >/dev/null
+  }
+
+  upload_one "${STAGE}/${DMG_FILE}" "application/x-apple-diskimage" "${DMG_FILE}"
+  upload_one "${STAGE}/${ZIP_FILE}" "application/zip" "${ZIP_FILE}"
+  upload_one "${REPO_ROOT}/standalone/Play-PWRSim.command" "application/octet-stream" "Play-PWRSim.command"
+  upload_one "${MANIFEST_TMP}" "application/json" "standalone-manifest.json"
 }
 
-upload_asset "${STAGE}/${DMG_FILE}" "application/x-apple-diskimage"
-upload_asset "${STAGE}/${ZIP_FILE}" "application/zip"
-upload_asset "${REPO_ROOT}/standalone/Play-PWRSim.command" "application/octet-stream"
-upload_asset "${MANIFEST_TMP}" "application/json"
+publish_mac_to_tag "${ROLLING_TAG}"
+publish_mac_to_tag "${RELEASE_TAG}"
 
-echo "=== Published macOS build (${COMMIT}) to https://github.com/${OWNER}/${REPO}/releases/tag/${TAG} ==="
+echo "=== Published unsigned macOS build ${RELEASE_TAG} (${COMMIT}) to ${ROLLING_TAG} & ${RELEASE_TAG} ==="

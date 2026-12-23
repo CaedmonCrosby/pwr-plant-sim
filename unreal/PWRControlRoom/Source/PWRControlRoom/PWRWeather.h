@@ -76,4 +76,6 @@ protected:
 	float BaseFogDensity = 0.006f;
 	bool bCached = false;
 	float SmoothOvercast = 0.f, SmoothRain = 0.f, SmoothFog = 0.f;
+	float NightRefreshAccum = 0.f;
+	TMap<TWeakObjectPtr<ULightComponent>, float> KnownNightBase;
 };

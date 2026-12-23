@@ -44,7 +44,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Traffic") TArray<FPWRTrafficPath> Paths;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Traffic") TArray<TObjectPtr<UStaticMesh>> CarMeshes;
 	/** Cars further than this (cm) from the player are not simulated visually (hidden by scale 0) */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Traffic") float DrawDistance = 300000.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Traffic") float DrawDistance = 115000.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Traffic") int32 Seed = 1234;
 
 	/** Find the closest live moving traffic car within MaxDist cm. */
@@ -121,6 +121,7 @@ protected:
 	TArray<FLiveObs> LiveObstacles;
 	TArray<TArray<FProjectedObs>> LaneObstacles; // per-path projected live APWRVehicles
 	bool bInit = false;
+	uint32 TrafficFrame = 0;
 
 	void Init();
 	void BuildLaneTopology();

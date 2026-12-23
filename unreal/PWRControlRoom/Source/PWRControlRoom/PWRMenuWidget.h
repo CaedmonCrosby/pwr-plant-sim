@@ -74,6 +74,7 @@ private:
 	FReply OnTimeSpeedClicked(float Speed);
 	FReply OnWeatherClicked(FString Preset);
 	FReply OnGraphicsPresetClicked(int32 PresetIdx);
+	FReply OnUpscalerModeClicked(int32 ModeIdx);
 	FReply OnToggleCameraClicked();
 	FReply OnToggleFpsClicked();
 	void OnTimeSliderChanged(float Norm01);
@@ -108,9 +109,10 @@ private:
 	float MpRefreshAccum = 0.f;
 	bool bCopiedAddressFlash = false;
 	EPWRPlayerRole SelectedRole = EPWRPlayerRole::FieldOperator;
-	int32 ActiveGraphicsPreset = 2; // 0=Low, 1=Balanced, 2=High, 3=Ultra
+	int32 ActiveGraphicsPreset = 1; // 0=Low, 1=Balanced (Default), 2=High, 3=Ultra
+	int32 ActiveUpscalerMode = 1;   // 0=Native(100%), 1=Quality(67%), 2=Balanced(58%), 3=Perf(50%), 4=UltraPerf(38%)
 	float CurrentFovDeg = 90.f;
-	float CurrentResScalePct = 100.f;
+	float CurrentResScalePct = 67.f;
 	FString ActiveWeatherPreset = TEXT("clear");
 	float ActiveTimeSpeed = 0.5f;
 	bool bFpsShown = false;
