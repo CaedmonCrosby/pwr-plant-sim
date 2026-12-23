@@ -30,7 +30,9 @@
 #include "StaticMeshResources.h"
 #include "Rendering/PositionVertexBuffer.h"
 #include "Rendering/StaticMeshVertexBuffer.h"
+#include "Sound/SoundWave.h"
 #include "Sound/SoundWaveProcedural.h"
+#include "UObject/StrongObjectPtr.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -41,6 +43,39 @@
 #include "Net/UnrealNetwork.h"
 
 static int32 GActiveDebrisCount = 0;
+
+// Pre-loaded & GC-rooted vehicle engine waves so parked cars play instantly with zero async stream-cache delay!
+static TMap<FString, TStrongObjectPtr<USoundWave>> GPreloadedEngineWaves;
+static bool GEngineAudioPreloaded = false;
+
+static void PreloadVehicleEngineAudioOnce()
+{
+	if (GEngineAudioPreloaded) return;
+	GEngineAudioPreloaded = true;
+
+	static const TCHAR* Packs[4] = { TEXT("eng_i4"), TEXT("eng_v8"), TEXT("eng_sport"), TEXT("eng_ev") };
+	for (const TCHAR* Pack : Packs)
+	{
+		for (int32 i = 0; i < 4; ++i)
+		{
+			const FString Key = FString::Printf(TEXT("%s_%d"), Pack, i);
+			const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/Vehicles/%s.%s"), *Key, *Key);
+			if (USoundWave* W = LoadObject<USoundWave>(nullptr, *Path))
+			{
+				W->bLooping = true;
+				W->VirtualizationMode = EVirtualizationMode::PlayWhenSilent;
+				W->OverrideLoadingBehavior(ESoundWaveLoadingBehavior::RetainOnLoad);
+				GPreloadedEngineWaves.Add(Key, TStrongObjectPtr<USoundWave>(W));
+			}
+		}
+	}
+	if (USoundWave* StarterW = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Vehicles/car_starter.car_starter")))
+	{
+		StarterW->VirtualizationMode = EVirtualizationMode::PlayWhenSilent;
+		StarterW->OverrideLoadingBehavior(ESoundWaveLoadingBehavior::RetainOnLoad);
+		GPreloadedEngineWaves.Add(TEXT("car_starter"), TStrongObjectPtr<USoundWave>(StarterW));
+	}
+}
 
 static UMaterialInterface* LoadCarMI(const TCHAR* Name)
 {
@@ -781,6 +816,7 @@ void APWRVehicle::ServerExitVehicle_Implementation()
 void APWRVehicle::BeginPlay()
 {
 	Super::BeginPlay();
+	PreloadVehicleEngineAudioOnce();
 	RngState = 2463534242u ^ GetTypeHash(GetName());
 	bLocked = ((RngState % 100) < 48); // ~48% of parked cars are locked -> break-in window smash!
 
@@ -1209,9 +1245,10 @@ bool APWRVehicle::IsEngineAudioPlaying() const
 void APWRVehicle::StartEngineAudio(bool bWithStarterCrank)
 {
 	if (bWrecked) return;
+	PreloadVehicleEngineAudioOnce();
 	if (bWithStarterCrank)
 	{
-		StarterTimer = bIsElectricCart ? 0.25f : 1.15f;
+		StarterTimer = bIsElectricCart ? 0.20f : 0.55f;
 	}
 
 	// Real-world recorded 4-layer octave-locked RPM engine audio (distinct I4 / V8 / Sport / EV packs!)
@@ -1228,11 +1265,21 @@ void APWRVehicle::StartEngineAudio(bool bWithStarterCrank)
 			Waves.Reserve(4);
 			for (int32 i = 0; i < 4; ++i)
 			{
-				const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/Vehicles/%s_%d.%s_%d"), *PackPrefix, i, *PackPrefix, i);
-				USoundWave* W = LoadObject<USoundWave>(nullptr, *Path);
+				const FString Key = FString::Printf(TEXT("%s_%d"), *PackPrefix, i);
+				USoundWave* W = nullptr;
+				if (TStrongObjectPtr<USoundWave>* Found = GPreloadedEngineWaves.Find(Key))
+				{
+					W = Found->Get();
+				}
+				if (!W)
+				{
+					const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/Vehicles/%s.%s"), *Key, *Key);
+					W = LoadObject<USoundWave>(nullptr, *Path);
+				}
 				if (!W) { bAllLoaded = false; break; }
 				W->bLooping = true;
 				W->VirtualizationMode = EVirtualizationMode::PlayWhenSilent;
+				W->OverrideLoadingBehavior(ESoundWaveLoadingBehavior::RetainOnLoad);
 				Waves.Add(W);
 			}
 			if (bAllLoaded)
@@ -1242,6 +1289,9 @@ void APWRVehicle::StartEngineAudio(bool bWithStarterCrank)
 					UAudioComponent* Comp = NewObject<UAudioComponent>(this);
 					Comp->bAutoActivate = false;
 					Comp->bAllowSpatialization = false; // Full stereo clarity for driver/passengers
+					Comp->bOverridePriority = true;
+					Comp->Priority = 100.f;             // Never culled/delayed by ambient plant or NPC audio voices
+					Comp->bAlwaysPlay = true;           // Keep voice active even at low idle/crossfade gains
 					Comp->SetSound(Waves[i]);
 					Comp->SetLowPassFilterEnabled(true);
 					Comp->SetLowPassFilterFrequency(2400.f);
@@ -1256,21 +1306,39 @@ void APWRVehicle::StartEngineAudio(bool bWithStarterCrank)
 		{
 			for (int32 i = 0; i < 4; ++i)
 			{
-				if (RealEngineLayers[i] && !RealEngineLayers[i]->IsPlaying())
+				if (RealEngineLayers[i])
 				{
-					RealEngineLayers[i]->SetVolumeMultiplier(i == 0 ? 0.42f : 0.005f);
-					RealEngineLayers[i]->Play();
+					RealEngineLayers[i]->SetVolumeMultiplier(i == 0 ? 0.56f : 0.02f);
+					RealEngineLayers[i]->SetPitchMultiplier(1.0f);
+					if (RealEngineLayers[i]->GetPlayState() != EAudioComponentPlayState::Playing)
+					{
+						RealEngineLayers[i]->Play();
+					}
 				}
 			}
 			if (bWithStarterCrank && !bIsElectricCart)
 			{
 				if (!StarterAudio)
 				{
-					if (USoundWave* StarterWave = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Vehicles/car_starter.car_starter")))
+					USoundWave* StarterWave = nullptr;
+					if (TStrongObjectPtr<USoundWave>* Found = GPreloadedEngineWaves.Find(TEXT("car_starter")))
 					{
+						StarterWave = Found->Get();
+					}
+					if (!StarterWave)
+					{
+						StarterWave = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Vehicles/car_starter.car_starter"));
+					}
+					if (StarterWave)
+					{
+						StarterWave->VirtualizationMode = EVirtualizationMode::PlayWhenSilent;
+						StarterWave->OverrideLoadingBehavior(ESoundWaveLoadingBehavior::RetainOnLoad);
 						StarterAudio = NewObject<UAudioComponent>(this);
 						StarterAudio->bAutoActivate = false;
 						StarterAudio->bAllowSpatialization = false;
+						StarterAudio->bOverridePriority = true;
+						StarterAudio->Priority = 100.f;
+						StarterAudio->bAlwaysPlay = true;
 						StarterAudio->SetSound(StarterWave);
 						StarterAudio->RegisterComponent();
 						StarterAudio->AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
@@ -1278,7 +1346,7 @@ void APWRVehicle::StartEngineAudio(bool bWithStarterCrank)
 				}
 				if (StarterAudio)
 				{
-					StarterAudio->SetVolumeMultiplier(0.95f);
+					StarterAudio->SetVolumeMultiplier(1.0f);
 					StarterAudio->Play();
 				}
 			}
@@ -3954,29 +4022,29 @@ void APWRVehicle::TickGearboxAndAudio(float Dt)
 
 		// Subtle gearshift torque-cut dip for crisp mechanical shifts
 		const float ShiftDip = (ShiftCooldown > 0.14f) ? 0.62f : 1.0f;
-		const float StarterFade = (StarterTimer > 0.f) ? FMath::Clamp(1.f - (StarterTimer / 1.15f), 0.08f, 1.f) : 1.f;
+		const float StarterFade = (StarterTimer > 0.f) ? FMath::Clamp(1.f - (StarterTimer / 0.55f) * 0.52f, 0.48f, 1.f) : 1.f;
 
-		// Realistic dynamic range: quiet relaxed purr at idle, throaty roar under WOT, softer overrun off-throttle
+		// Realistic dynamic range: audible warm idle immediately on startup, throaty roar under WOT
 		const float RpmFrac = FMath::Clamp((EffRpm - 800.f) / 6000.f, 0.f, 1.f);
 		const float MasterVol = bIsElectricCart
-			? FMath::Lerp(0.08f, 0.65f, FMath::Clamp(SpeedFrac * 0.8f + Load * 0.4f, 0.f, 1.f))
-			: FMath::Lerp(0.36f, 1.12f, Load * 0.65f + RpmFrac * 0.35f) * ShiftDip * StarterFade;
+			? FMath::Lerp(0.18f, 0.72f, FMath::Clamp(SpeedFrac * 0.8f + Load * 0.4f, 0.f, 1.f))
+			: FMath::Lerp(0.54f, 1.15f, Load * 0.65f + RpmFrac * 0.35f) * ShiftDip * StarterFade;
 
-		// Dynamic Low-Pass Filter: muffled warm idle & insulated 1st-person cabin, wide-open intake/exhaust roar under load!
+		// Dynamic Low-Pass Filter: clear warm idle & insulated 1st-person cabin, wide-open intake/exhaust roar under load!
 		const float BaseLpf = bIsElectricCart
-			? FMath::Lerp(1400.f, 4800.f, SpeedFrac)
-			: FMath::Lerp(950.f, 11500.f, FMath::Clamp(Load * 0.72f + RpmFrac * 0.38f, 0.f, 1.f));
-		const float FinalLpf = (CamMode == 2) ? (BaseLpf * 0.52f) : BaseLpf;
+			? FMath::Lerp(1600.f, 5200.f, SpeedFrac)
+			: FMath::Lerp(1550.f, 11500.f, FMath::Clamp(Load * 0.72f + RpmFrac * 0.38f, 0.f, 1.f));
+		const float FinalLpf = (CamMode == 2) ? (BaseLpf * 0.58f) : BaseLpf;
 
 		for (int32 i = 0; i < 4; ++i)
 		{
 			UAudioComponent* Layer = RealEngineLayers[i];
 			if (!Layer) continue;
-			if (!Layer->IsPlaying()) Layer->Play();
+			if (Layer->GetPlayState() != EAudioComponentPlayState::Playing) Layer->Play();
 			const float Dist = FMath::Abs(LogBand - float(i));
 			// Equal-power cosine crossfade between adjacent octave bands
 			const float Weight = (Dist < 1.f) ? FMath::Cos(Dist * HALF_PI) : 0.f;
-			const float Gain = (Weight > 0.002f) ? (Weight * MasterVol) : 0.001f;
+			const float Gain = (Weight > 0.005f) ? (Weight * MasterVol) : 0.012f;
 			const float ExactPitch = FMath::Clamp((EffRpm / NativeRpm[i]) * ClassPitch, 0.42f, 2.25f);
 			Layer->SetVolumeMultiplier(Gain);
 			Layer->SetPitchMultiplier(ExactPitch);
