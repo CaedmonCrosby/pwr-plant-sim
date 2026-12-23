@@ -373,7 +373,7 @@ def strut(mb, p0, p1, w, mat, h=None):
 
 
 def ribbon(mb, pts, width, mat, z_off=0.0, uvs=1.0, widths=None, smooth=False, vrep=None,
-           prev_pt=None, next_pt=None, uv_start=0.0, skirt=0.0, skirt_w=0.55, skirt_mat=None):
+           prev_pt=None, next_pt=None, uv_start=0.0, skirt=0.0, skirt_w=0.55, skirt_mat=None, ground_fn=None):
     """Flat ribbon along a 3D polyline (width across) with tangent-continuous chunk seams and
     optional sloped shoulder embankment skirts so roads sit solidly embedded into terrain."""
     n = len(pts)
@@ -414,6 +414,13 @@ def ribbon(mb, pts, width, mat, z_off=0.0, uvs=1.0, widths=None, smooth=False, v
             sw = sw / cosh
             SL.append((p[0] + nx * sw, p[1] + ny * sw, pz - skirt))
             SR.append((p[0] - nx * sw, p[1] - ny * sw, pz - skirt))
+    if skirt > 0.0 and ground_fn is not None and SL:
+        # Seat each embankment's outer edge INTO the real ground (no floating brown wedges on hillsides).
+        # The outer edge drops to the terrain height where the ground falls away, but never more than 2.5 m below the road.
+        gl = ground_fn([(p[0], p[1]) for p in SL])
+        gr = ground_fn([(p[0], p[1]) for p in SR])
+        SL = [(p[0], p[1], max(min(p[2], g - 0.18), p[2] + skirt - 2.5)) for p, g in zip(SL, gl)]
+        SR = [(p[0], p[1], max(min(p[2], g - 0.18), p[2] + skirt - 2.5)) for p, g in zip(SR, gr)]
     run = uv_start
     wv = (widths[0] if widths else width)
     smat = skirt_mat or mat

@@ -57,7 +57,13 @@ def dens(pts, step):
     return [(p[0], p[1]) for p in resample([(p[0], p[1]) for p in pts], step)]
 
 
-def emit(name, P3, width, mat, chunk=10, z_off=0.0, uvs=1.0, skirt=0.0, skirt_w=0.55, skirt_mat=None):
+def _ground_many(xy):
+    """Vectorised terrain height for a list of (x, y) points (used to seat road embankments into the ground)."""
+    arr = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
+    return hf.height(arr[:, 0], arr[:, 1]).tolist()
+
+
+def emit(name, P3, width, mat, chunk=10, z_off=0.0, uvs=1.0, skirt=0.0, skirt_w=0.55, skirt_mat=None, ground_fn=None):
     """Emit a 3D polyline ribbon split into spatial tiles with EXACT tangent-continuous seams
     (passes prev_pt / next_pt and cumulative UV run so chunk boundaries weld 100% seamlessly!)."""
     i = 0
@@ -74,7 +80,7 @@ def emit(name, P3, width, mat, chunk=10, z_off=0.0, uvs=1.0, skirt=0.0, skirt_w=
         uv_run = ribbon(
             TM(name, m[0], m[1]), seg, width, mat, z_off=z_off, uvs=uvs,
             prev_pt=prev_pt, next_pt=next_pt, uv_start=uv_run,
-            skirt=skirt, skirt_w=skirt_w, skirt_mat=skirt_mat,
+            skirt=skirt, skirt_w=skirt_w, skirt_mat=skirt_mat, ground_fn=ground_fn,
         )
         if end >= n:
             break
@@ -261,9 +267,9 @@ def build_roads(rng):
         elif paved:
             sk_mat = 'asphalt' if hw == 'motorway' else 'gravel_white'
             sk_w = 1.15 if hw == 'motorway' else 0.75
-            emit('GRoad', P3, w, mat, skirt=0.55, skirt_w=sk_w, skirt_mat=sk_mat)
+            emit('GRoad', P3, w, mat, skirt=0.55, skirt_w=sk_w, skirt_mat=sk_mat, ground_fn=_ground_many)
         else:
-            emit('GRoad', P3, w, mat, skirt=0.30, skirt_w=0.50, skirt_mat='dirt')
+            emit('GRoad', P3, w, mat, skirt=0.30, skirt_w=0.50, skirt_mat='dirt', ground_fn=_ground_many)
         OCC.line(P, w / 2 + 2.5)
         nroad += 1
         zm = 0.024
