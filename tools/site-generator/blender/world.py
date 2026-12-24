@@ -39,7 +39,7 @@ def road(asph, mark, pts, width, kind='street', step=6.0, zoff=0.05, flat=None, 
                 s = t * t * (3.0 - 2.0 * t)
                 px, py, pz = P3[idx]
                 P3[idx] = (px, py, pz * (1.0 - s) + end_z * s)
-        sk, sk_w, sk_m = 0.85, 1.05, 'gravel_white'
+        sk, sk_w, sk_m = 0.50, 0.80, 'gravel_white'
     ribbon(asph, P3, width, 'asphalt', uvs=1.0, skirt=sk, skirt_w=sk_w, skirt_mat=sk_m)
     ROAD_LIST.append((P3, width, kind))
     zm = 0.022

@@ -15,8 +15,6 @@ class USpotLightComponent;
 class UPointLightComponent;
 class UAudioComponent;
 class USoundWaveProcedural;
-class USceneCaptureComponent2D;
-class UTextureRenderTarget2D;
 class ACharacter;
 class APWRCharacter;
 class APWRNPC;
@@ -145,24 +143,7 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UPointLightComponent> FireLight;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UPointLightComponent> CabinFillLight;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UPointLightComponent> DashGlowLight;
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UPointLightComponent> PoliceLightRed;
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UPointLightComponent> PoliceLightBlue;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UAudioComponent> EngineAudio;
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UAudioComponent> SirenAudio;
-
-	// Real-time reflective rearview/side mirrors & live moving GPS map screen (bound directly onto mesh slots in 1st-person!)
-	UPROPERTY(Transient) TObjectPtr<USceneCaptureComponent2D> RearMirrorCapture;
-	UPROPERTY(Transient) TObjectPtr<USceneCaptureComponent2D> SideMirrorLCapture;
-	UPROPERTY(Transient) TObjectPtr<USceneCaptureComponent2D> SideMirrorRCapture;
-	UPROPERTY(Transient) TObjectPtr<USceneCaptureComponent2D> GpsMapCapture;
-	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> RearMirrorMID;
-	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SideMirrorLMID;
-	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SideMirrorRMID;
-	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> GpsMapMID;
-	UPROPERTY(Transient) TObjectPtr<UTextureRenderTarget2D> RearMirrorRT;
-	UPROPERTY(Transient) TObjectPtr<UTextureRenderTarget2D> SideMirrorLRT;
-	UPROPERTY(Transient) TObjectPtr<UTextureRenderTarget2D> SideMirrorRRT;
-	UPROPERTY(Transient) TObjectPtr<UTextureRenderTarget2D> GpsMapRT;
 
 	// ---- vehicle tuning
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PWR|Vehicle") float MassKg = 1480.f;
@@ -208,9 +189,6 @@ public:
 	UPROPERTY(ReplicatedUsing = OnRep_Headlights, BlueprintReadOnly, Category = "PWR|State") bool bHeadlightsOn = false;
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|State") bool bBraking = false;
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|State") bool bHandbraking = false;
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|State") float EnergyLevel = 1.0f; // 0..1 Fuel (cars) or Battery (EUCs)
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|State") bool bIsRecharging = false;
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|State") bool bSirenActive = false;
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "PWR|State") EPWRCarAction ActionState = EPWRCarAction::None;
 
 	UFUNCTION() void OnRep_Headlights();
@@ -292,13 +270,6 @@ protected:
 	void ResolvePedestrianHits(float SubDt);
 	void TickAI(float Dt);
 	void TickTrafficPromotedAI(float Dt);
-	void TickPoliceAI(float Dt);
-	void TickFuelAndBattery(float Dt);
-	void TickPoliceSirenAndLights(float Dt);
-	void ApplyCamMode(int32 NewMode);
-	void EnsureMirrorsAndGpsSetup();
-	void TickMirrorsAndGps(float Dt);
-	bool TryBreakWeakProp(const FHitResult& Hit, float ClosingCms);
 
 	void TickGearboxAndAudio(float Dt);
 	void TickVFXAndFire(float Dt);
@@ -369,20 +340,8 @@ protected:
 	float PhysicsAccum = 0.f;
 	float ReverseHoldTimer = 0.f;
 	bool bInReverseDrive = false;
-	bool bBrakeStopLatched = false; // S brakes to 0 and holds stopped until S is released and pressed again!
-	bool bWantFirstPersonOnSeat = false;
 	float ReverseCamTimer = 0.f;
 	float RoadRumblePhase = 0.f;
-
-	// Police Interceptor AI state (patrol, high-speed pursuit, PIT takedowns, dismount & arrest)
-	bool bIsPoliceCruiser = false;
-	bool bPolicePursuing = false;
-	bool bPoliceDismounted = false;
-	float PoliceCalloutTimer = 0.f;
-	float PolicePitTimer = 0.f;
-	float MirrorCaptureAccum = 0.f;
-	bool bMirrorsInit = false;
-	bool bMirrorsBound = false;
 
 	UPROPERTY(Replicated) FVector Velocity = FVector::ZeroVector;
 	FVector AngularVel = FVector::ZeroVector;

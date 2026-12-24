@@ -2,8 +2,6 @@
 #include "PWRSecurityPortal.h"
 #include "PWRCharacter.h"
 #include "PWRNPC.h"
-#include "PWRMultiplayer.h"
-#include "Sound/SoundBase.h"
 #include "Components/PointLightComponent.h"
 #include "Components/AudioComponent.h"
 #include "Components/SceneComponent.h"
@@ -103,33 +101,9 @@ void APWRSecurityPortal::EnsureSAFPortalsSpawned(UWorld* World)
 	}
 }
 
-static float GetPortalSfxVolume(const AActor* Context)
-{
-	if (Context && Context->GetWorld())
-	{
-		if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(Context->GetWorld()->GetGameInstance()))
-		{
-			return GI->GetEffectiveSfxVolume();
-		}
-	}
-	return 1.f;
-}
-
 void APWRSecurityPortal::PlayPortalTone(int32 Mode)
 {
 	if (!AlarmAudio) return;
-	const float Vol = GetPortalSfxVolume(this);
-	const TCHAR* SfxName = (Mode == 0) ? TEXT("sfx_badge_accept")
-		: ((Mode == 3) ? TEXT("sfx_zone_alarm") : TEXT("sfx_badge_deny"));
-	const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/SFX/%s.%s"), SfxName, SfxName);
-	if (USoundBase* StudioSfx = LoadObject<USoundBase>(nullptr, *Path))
-	{
-		AlarmAudio->Stop();
-		AlarmAudio->SetSound(StudioSfx);
-		AlarmAudio->SetVolumeMultiplier(Vol);
-		AlarmAudio->Play();
-		return;
-	}
 	if (!AlarmWave)
 	{
 		AlarmWave = NewObject<USoundWaveProcedural>(this);
@@ -597,11 +571,9 @@ void APWRHoldingCell::BuildCellGeometry()
 	// ---- BOOKING CORRIDOR DESK, SECURITY TERMINAL & DETAINEE PROPERTY INTAKE BIN!
 	AddBox(R, FVector(-160.f, -165.f, 42.f), FVector(120.f, 66.f, 84.f), MatBenchDark ? MatBenchDark : MatSteelDark, true);
 	AddBox(R, FVector(-160.f, -165.f, 86.f), FVector(126.f, 72.f,  5.f), MatSteelGalv ? MatSteelGalv : MatConcWall, true);
-	// Booking monitor + keyboard + mouse (officer actively types clearance checks here!)
+	// Booking monitor
 	AddBox(R, FVector(-185.f, -172.f, 108.f), FVector(46.f,  6.f, 32.f), MatSteelDark, false);
 	AddBox(R, FVector(-185.f, -168.f, 108.f), FVector(40.f,  2.f, 26.f), MatScreen, false);
-	AddBox(R, FVector(-185.f, -148.f,  90.f), FVector(38.f, 14.f,  2.5f), MatAnodBlack ? MatAnodBlack : MatSteelDark, false);
-	AddBox(R, FVector(-158.f, -148.f,  90.f), FVector( 8.f, 11.f,  2.5f), MatAnodBlack ? MatAnodBlack : MatSteelDark, false);
 	// Detainee Property Intake Bin on desk (holds the detainee's confiscated hard hat & shift gear while locked in Cell 01!)
 	AddBox(R, FVector(-122.f, -158.f, 97.f),  FVector(42.f, 36.f, 18.f), MatAnodBlack ? MatAnodBlack : MatSteelDark, false);
 	PropertyHatMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PropertyHatMesh"));
@@ -645,16 +617,6 @@ FVector APWRHoldingCell::GetCellInteriorSpawn() const
 FVector APWRHoldingCell::GetGuardPostLocation() const
 {
 	return GetActorLocation() + FVector(-115.f, 22.f, 104.f);
-}
-
-FVector APWRHoldingCell::GetDeskWorkLocation() const
-{
-	return GetActorLocation() + FVector(-182.f, -94.f, 104.f);
-}
-
-FVector APWRHoldingCell::GetDoorLockLocation() const
-{
-	return GetActorLocation() + FVector(-46.f, -38.f, 104.f);
 }
 
 FVector APWRHoldingCell::GetReleaseExitLocation() const
@@ -722,12 +684,6 @@ void APWRHoldingCell::UpdateLockVisuals()
 
 void APWRHoldingCell::PlayBarRattleSound()
 {
-	const FVector SoundLoc = GetActorLocation() + FVector(10.f, 0.f, 130.f);
-	if (USoundBase* Sfx = LoadObject<USoundBase>(nullptr, TEXT("/Game/PWRSite/Audio/SFX/sfx_cell_bars_rattle.sfx_cell_bars_rattle")))
-	{
-		UGameplayStatics::PlaySoundAtLocation(this, Sfx, SoundLoc, GetPortalSfxVolume(this));
-		return;
-	}
 	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
 	constexpr int32 SR = 22050;
 	Wave->SetSampleRate(SR);
@@ -753,15 +709,6 @@ void APWRHoldingCell::PlayBarRattleSound()
 
 void APWRHoldingCell::PlayCellDoorSound(bool bLocking)
 {
-	const FVector SoundLoc = GetActorLocation() + FVector(10.f, 0.f, 130.f);
-	const TCHAR* Asset = bLocking
-		? TEXT("/Game/PWRSite/Audio/SFX/sfx_cell_door_close.sfx_cell_door_close")
-		: TEXT("/Game/PWRSite/Audio/SFX/sfx_cell_door_open.sfx_cell_door_open");
-	if (USoundBase* Sfx = LoadObject<USoundBase>(nullptr, Asset))
-	{
-		UGameplayStatics::PlaySoundAtLocation(this, Sfx, SoundLoc, GetPortalSfxVolume(this));
-		return;
-	}
 	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
 	constexpr int32 SR = 22050;
 	Wave->SetSampleRate(SR);

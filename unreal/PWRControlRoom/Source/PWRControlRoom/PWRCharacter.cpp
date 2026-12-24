@@ -6,7 +6,6 @@
 #include "PWRWeather.h"
 #include "PWRSecurityPortal.h"
 #include "PWRLadder.h"
-#include "PWRElevator.h"
 #include "PWRHUD.h"
 #include "PWRMultiplayer.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
@@ -37,79 +36,11 @@
 #include "InputCoreTypes.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Components/AudioComponent.h"
-#include "PhysicsEngine/BodyInstance.h"
-#include "PhysicsEngine/ConstraintInstance.h"
-#include "Sound/AmbientSound.h"
-#include "Sound/SoundBase.h"
-#include "Sound/SoundWave.h"
 #include "Sound/SoundWaveProcedural.h"
 #include "Kismet/GameplayStatics.h"
 #include "EngineUtils.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPWRChar, Log, All);
-
-static float GetCharSfxVol(const AActor* Ctx)
-{
-	if (Ctx && Ctx->GetWorld())
-	{
-		if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(Ctx->GetWorld()->GetGameInstance()))
-		{
-			return GI->GetEffectiveSfxVolume();
-		}
-	}
-	return 1.f;
-}
-
-static float GetCharVoiceVol(const AActor* Ctx)
-{
-	if (Ctx && Ctx->GetWorld())
-	{
-		if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(Ctx->GetWorld()->GetGameInstance()))
-		{
-			return GI->GetEffectiveVoiceVolume();
-		}
-	}
-	return 1.f;
-}
-
-static float GetCharAmbientVol(const AActor* Ctx)
-{
-	if (Ctx && Ctx->GetWorld())
-	{
-		if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(Ctx->GetWorld()->GetGameInstance()))
-		{
-			return GI->GetEffectiveAmbientVolume();
-		}
-	}
-	return 0.85f;
-}
-
-void APWRCharacter::SpeakPlayerVoice(const FString& LineId, const FString& SubtitleText, float SubDur)
-{
-	if (!GetWorld() || LineId.IsEmpty()) return;
-	FString Prof = TEXT("m0");
-	if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(GetWorld()->GetGameInstance()))
-	{
-		if (!GI->PlayerVoiceProfile.IsEmpty()) Prof = GI->PlayerVoiceProfile;
-	}
-	const FString Key = FString::Printf(TEXT("%s_%s"), *Prof, *LineId);
-	const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/Voices/%s.%s"), *Key, *Key);
-	if (USoundBase* Wave = LoadObject<USoundBase>(nullptr, *Path))
-	{
-		UGameplayStatics::PlaySound2D(this, Wave, GetCharVoiceVol(this) * 0.95f, 1.0f);
-	}
-	if (!SubtitleText.IsEmpty())
-	{
-		SetOfficerSubtitle(PlayerCallsign.IsEmpty() ? TEXT("YOU") : PlayerCallsign.ToUpper(), SubtitleText, SubDur);
-	}
-}
-
-void APWRCharacter::SpeakPlayerVariant(const TCHAR* Prefix, int32 Count, const TCHAR* const* Texts, float SubDur)
-{
-	if (!Prefix || Count <= 0 || !Texts) return;
-	const int32 Idx = (PlayerSpeechSalt++ + FMath::RandHelper(Count)) % Count;
-	SpeakPlayerVoice(FString::Printf(TEXT("%s_%d"), Prefix, Idx), Texts[Idx], SubDur);
-}
 
 void PWRApplyMannequin(ACharacter* C, bool bQuinn)
 {
@@ -1166,11 +1097,6 @@ void APWRCharacter::UpdateHandPropVisual()
 
 void APWRCharacter::PlayFlashlightClick()
 {
-	if (USoundBase* Sfx = LoadObject<USoundBase>(nullptr, TEXT("/Game/PWRSite/Audio/SFX/sfx_flashlight_click.sfx_flashlight_click")))
-	{
-		UGameplayStatics::PlaySoundAtLocation(this, Sfx, GetActorLocation(), GetCharSfxVol(this) * 0.85f);
-		return;
-	}
 	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
 	constexpr int32 SR = 22050;
 	Wave->SetSampleRate(SR);
@@ -1256,15 +1182,13 @@ void APWRCharacter::ReceiveVehicleHit(float ImpactSpeedCms, const FVector& Impul
 	PlayerHealth = FMath::Max(5.f, PlayerHealth - Dmg);
 	HealthRegenDelay = 8.f;
 	if (bOnLadder) ExitLadder(false);
-	static const TCHAR* HurtLines[3] = { TEXT("Ugh — damn it!"), TEXT("Ah! Watch it!"), TEXT("Oof — that hurt.") };
-	SpeakPlayerVariant(TEXT("p_hurt"), 3, HurtLines, 2.2f);
 	if (bShoveOnly)
 	{
 		LaunchCharacter(Impulse, true, false);
 	}
 	else
 	{
-		PWRRagdoll(Impulse, FMath::Clamp(RagdollDur, 1.6f, 3.2f));
+		PWRRagdoll(Impulse, RagdollDur);
 		if (GEngine)
 		{
 			GEngine->AddOnScreenDebugMessage(-1, 3.5f, FColor(255, 70, 50),
@@ -1420,22 +1344,10 @@ void APWRCharacter::OnMove(const FInputActionValue& V)
 void APWRCharacter::OnLook(const FInputActionValue& V)
 {
 	const FVector2D L = V.Get<FVector2D>();
-	float Sens = 1.0f;
-	bool bInvY = false;
-	if (UWorld* W = GetWorld())
-	{
-		if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(W->GetGameInstance()))
-		{
-			Sens = FMath::Clamp(GI->MouseSensitivity, 0.25f, 2.5f);
-			bInvY = GI->bInvertY;
-		}
-	}
-	const float DX = L.X * Sens;
-	const float DY = (bInvY ? -L.Y : L.Y) * Sens;
-	AddControllerYawInput(DX);
-	AddControllerPitchInput(DY);
-	LookSwayX = FMath::Clamp(LookSwayX + DX * 0.45f, -4.5f, 4.5f);
-	LookSwayY = FMath::Clamp(LookSwayY + DY * 0.35f, -3.5f, 3.5f);
+	AddControllerYawInput(L.X);
+	AddControllerPitchInput(L.Y);
+	LookSwayX = FMath::Clamp(LookSwayX + L.X * 0.45f, -4.5f, 4.5f);
+	LookSwayY = FMath::Clamp(LookSwayY + L.Y * 0.35f, -3.5f, 3.5f);
 }
 
 void APWRCharacter::OnJumpPressed()
@@ -1636,54 +1548,6 @@ void APWRCharacter::ExitLadder(bool bTopExit)
 
 void APWRCharacter::PlayFootstepSound(bool bMetalRung)
 {
-	const FVector FootLoc = GetActorLocation() - FVector(0.f, 0.f, 88.f);
-	const float Vol = GetCharSfxVol(this) * (bSprintHeld ? 0.85f : (bIsCrouched ? 0.38f : 0.62f));
-	FString SfxName;
-	if (bMetalRung)
-	{
-		SfxName = FString::Printf(TEXT("step_ladder_%d"), FMath::RandHelper(3));
-	}
-	else
-	{
-		// Detect floor surface material / actor name to pick concrete, metal grating, or coastal dirt/gravel!
-		const TCHAR* Surf = TEXT("concrete");
-		if (UCharacterMovementComponent* Mv = GetCharacterMovement())
-		{
-			const FHitResult& Fl = Mv->CurrentFloor.HitResult;
-			FString HitName;
-			if (Fl.GetComponent()) HitName += Fl.GetComponent()->GetName();
-			if (Fl.GetActor()) HitName += Fl.GetActor()->GetName();
-			if (UMaterialInterface* Mat = Fl.GetComponent() ? Fl.GetComponent()->GetMaterial(0) : nullptr)
-			{
-				HitName += Mat->GetName();
-			}
-			if (HitName.Contains(TEXT("steel"), ESearchCase::IgnoreCase)
-				|| HitName.Contains(TEXT("metal"), ESearchCase::IgnoreCase)
-				|| HitName.Contains(TEXT("grate"), ESearchCase::IgnoreCase)
-				|| HitName.Contains(TEXT("catwalk"), ESearchCase::IgnoreCase)
-				|| HitName.Contains(TEXT("stair"), ESearchCase::IgnoreCase)
-				|| HitName.Contains(TEXT("elev"), ESearchCase::IgnoreCase))
-			{
-				Surf = TEXT("metal");
-			}
-			else if (HitName.Contains(TEXT("terrain"), ESearchCase::IgnoreCase)
-				|| HitName.Contains(TEXT("sand"), ESearchCase::IgnoreCase)
-				|| HitName.Contains(TEXT("dirt"), ESearchCase::IgnoreCase)
-				|| HitName.Contains(TEXT("grass"), ESearchCase::IgnoreCase)
-				|| HitName.Contains(TEXT("gravel"), ESearchCase::IgnoreCase)
-				|| HitName.Contains(TEXT("beach"), ESearchCase::IgnoreCase))
-			{
-				Surf = TEXT("dirt");
-			}
-		}
-		SfxName = FString::Printf(TEXT("step_%s_%d"), Surf, FMath::RandHelper(4));
-	}
-	const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/SFX/%s.%s"), *SfxName, *SfxName);
-	if (USoundBase* StudioStep = LoadObject<USoundBase>(nullptr, *Path))
-	{
-		UGameplayStatics::PlaySoundAtLocation(this, StudioStep, FootLoc, Vol, FMath::FRandRange(0.95f, 1.05f));
-		return;
-	}
 	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
 	constexpr int32 SR = 22050;
 	Wave->SetSampleRate(SR);
@@ -1851,17 +1715,6 @@ FString APWRCharacter::GetInteractPrompt() const
 		return TEXT("[E] Exit Vehicle  |  [V] Camera");
 	}
 	const FVector MyLoc = GetActorLocation();
-
-	// Check working Control Room Elevator hall call buttons & interior floor panel first
-	for (TActorIterator<APWRElevator> It(GetWorld()); It; ++It)
-	{
-		const FString ElevPrompt = It->GetInteractPromptForPlayer(MyLoc);
-		if (!ElevPrompt.IsEmpty())
-		{
-			return ElevPrompt;
-		}
-	}
-
 	float BestD = 680.f;
 	FString Prompt;
 
@@ -1931,48 +1784,37 @@ void APWRCharacter::OnInteract()
 	// While detained inside Holding Cell 01, [E] speaks / cooperates with the Detention Guard outside the bars!
 	if (ArrestStage == EPWRArrestStage::InHoldingCell)
 	{
-		static const TCHAR* PlayerCoopLines[2] = {
-			TEXT("Alright, alright, I'm cooperating — take it easy."),
-			TEXT("Hey, I'm not fighting it. How long till you clear me?"),
-		};
-		SpeakPlayerVariant(TEXT("p_arrest_coop"), 2, PlayerCoopLines, 2.4f);
-
-		const bool bFirstCoop = !bCooperatedWithGuard;
-		if (bFirstCoop)
+		APWRNPC* Guard = DetainingOfficer.Get();
+		if (!bCooperatedWithGuard)
 		{
 			bCooperatedWithGuard = true;
-			ArrestTimer = FMath::Max(3.6f, ArrestTimer - 6.0f);
-		}
-		TWeakObjectPtr<APWRCharacter> WeakSelf(this);
-		TWeakObjectPtr<APWRNPC> WeakGuard(DetainingOfficer);
-		FTimerHandle ReplyH;
-		GetWorldTimerManager().SetTimer(ReplyH, [WeakSelf, WeakGuard, bFirstCoop]() {
-			APWRCharacter* Self = WeakSelf.Get();
-			if (!Self || Self->ArrestStage != EPWRArrestStage::InHoldingCell) return;
-			static const TCHAR* CoopReplies[2] = {
-				TEXT("Appreciate you cooperating. I'll expedite your clearance check with the lieutenant."),
-				TEXT("Good call staying calm. Let me push your release form through early."),
-			};
-			static const TCHAR* WaitReplies[2] = {
-				TEXT("Hang tight. As soon as this terminal clears your hold, I'll come unlock the door."),
-				TEXT("Almost done verifying your badge — just a few more seconds."),
-			};
-			if (APWRNPC* G = WeakGuard.Get())
+			ArrestTimer = FMath::Max(2.5f, ArrestTimer - 6.0f);
+			const FString CoopText = TEXT("Cooperation noted. I'll call the shift lieutenant and expedite your clearance check.");
+			if (Guard)
 			{
-				if (bFirstCoop) G->SpeakDetentionVoicedVariant(TEXT("arrest_coop"), 2, CoopReplies, Self, 5.8f, false);
-				else            G->SpeakDetentionVoicedVariant(TEXT("arrest_wait"), 2, WaitReplies, Self, 5.0f, false);
+				Guard->SpeakDetentionVoiced(TEXT("arrest_coop"), CoopText, this, 6.2f, false);
 			}
 			else
 			{
-				const int32 Idx = FMath::RandHelper(2);
-				const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/Voices/m1_%s_%d.m1_%s_%d"),
-					bFirstCoop ? TEXT("arrest_coop") : TEXT("arrest_wait"), Idx,
-					bFirstCoop ? TEXT("arrest_coop") : TEXT("arrest_wait"), Idx);
-				if (USoundWave* W = LoadObject<USoundWave>(nullptr, *Path))
-					UGameplayStatics::PlaySound2D(Self, W, GetCharVoiceVol(Self));
-				Self->SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), bFirstCoop ? CoopReplies[Idx] : WaitReplies[Idx], 5.5f);
+				if (USoundWave* W = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_coop.m1_arrest_coop")))
+					UGameplayStatics::PlaySound2D(this, W, 1.15f);
+				SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), CoopText, 6.2f);
 			}
-		}, 1.35f, false);
+		}
+		else
+		{
+			const FString WaitText = TEXT("Hang tight behind the bars. Your cell door unlocks as soon as your hold timer clears.");
+			if (Guard)
+			{
+				Guard->SpeakDetentionVoiced(TEXT("arrest_wait"), WaitText, this, 5.5f, false);
+			}
+			else
+			{
+				if (USoundWave* W = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_wait.m1_arrest_wait")))
+					UGameplayStatics::PlaySound2D(this, W, 1.15f);
+				SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), WaitText, 5.5f);
+			}
+		}
 		return;
 	}
 	if (IsHandcuffed()) return;
@@ -1996,15 +1838,6 @@ void APWRCharacter::OnInteract()
 	}
 
 	const FVector MyLoc = GetActorLocation();
-
-	// Interact with working Control Room Elevator (call button or interior floor selector)
-	for (TActorIterator<APWRElevator> It(GetWorld()); It; ++It)
-	{
-		if (It->HandlePlayerInteract(this))
-		{
-			return;
-		}
-	}
 
 	APWRVehicle* BestCar = nullptr;
 	float BestD = 680.f;
@@ -2050,12 +1883,6 @@ void APWRCharacter::OnInteract()
 	{
 		if (APWRVehicle* Promoted = BestTraffic->PromoteCarToVehicle(TrafficCarIdx))
 		{
-			static const TCHAR* HijackCallouts[3] = {
-				TEXT("Out of the car! Now!"),
-				TEXT("Sorry, I need this — get out!"),
-				TEXT("Move! Step out of the vehicle!"),
-			};
-			SpeakPlayerVariant(TEXT("p_hijack"), 3, HijackCallouts, 2.2f);
 			Promoted->Hijack(this);
 			return;
 		}
@@ -2076,16 +1903,7 @@ void APWRCharacter::OnInteract()
 			ServerRequestEnterVehicle(BestCar, BestCar->IsMoving());
 		}
 		else if (BestCar->IsOccupied()) BestCar->EnterAsPassenger(this);
-		else if (BestCar->IsMoving())
-		{
-			static const TCHAR* HijackCallouts[3] = {
-				TEXT("Out of the car! Now!"),
-				TEXT("Sorry, I need this — get out!"),
-				TEXT("Move! Step out of the vehicle!"),
-			};
-			SpeakPlayerVariant(TEXT("p_hijack"), 3, HijackCallouts, 2.2f);
-			BestCar->Hijack(this);
-		}
+		else if (BestCar->IsMoving()) BestCar->Hijack(this);
 		else BestCar->Enter(this);
 		return;
 	}
@@ -2104,54 +1922,29 @@ void APWRCharacter::OnInteract()
 	}
 	if (Best)
 	{
-		// Natural 2-way human conversation: player speaks first in their chosen voice, then NPC responds cleanly!
-		static const TCHAR* PlayerGreets[5] = {
-			TEXT("Hey, how's the shift going?"),
-			TEXT("Morning! Everything looking steady over here?"),
-			TEXT("Hey there — staying busy today?"),
-			TEXT("Quick question — how are things running on your end?"),
-			TEXT("Hey, good seeing you. Quiet shift so far?"),
-		};
-		SpeakPlayerVariant(TEXT("p_greet"), 5, PlayerGreets, 2.0f);
-
-		TWeakObjectPtr<APWRCharacter> WeakSelf(this);
-		TWeakObjectPtr<APWRNPC> WeakNPC(Best);
-		FTimerHandle TalkH;
-		GetWorldTimerManager().SetTimer(TalkH, [WeakSelf, WeakNPC]() {
-			APWRCharacter* Self = WeakSelf.Get();
-			APWRNPC* Target = WeakNPC.Get();
-			if (!Self || !Target || Target->IsRagdolling()) return;
-			if (!Self->HasAuthority())
+		if (!HasAuthority())
+		{
+			ServerInteractNPC(Best, 0, FVector::ZeroVector);
+		}
+		const FString Line = Best->TalkToPlayer(this);
+		if (!Line.IsEmpty())
+		{
+			FString Spk, Msg;
+			if (Line.Split(TEXT(": "), &Spk, &Msg))
 			{
-				Self->ServerInteractNPC(Target, 0, FVector::ZeroVector);
+				Msg.TrimQuotesInline();
+				SetOfficerSubtitle(Spk, Msg, 5.5f);
 			}
-			const FString Line = Target->TalkToPlayer(Self);
-			if (!Line.IsEmpty())
+			else
 			{
-				FString Spk, Msg;
-				if (Line.Split(TEXT(": "), &Spk, &Msg))
-				{
-					Msg.TrimQuotesInline();
-					Self->SetOfficerSubtitle(Spk, Msg, 5.2f);
-				}
-				else
-				{
-					Self->SetOfficerSubtitle(TEXT(""), Line, 5.2f);
-				}
+				SetOfficerSubtitle(TEXT(""), Line, 5.5f);
 			}
-		}, 1.05f, false);
+		}
 	}
 }
 
 static void PlayPunchThud(AActor* Owner, const FVector& Loc)
 {
-	const FString Name = FString::Printf(TEXT("sfx_punch_thud_%d"), FMath::RandHelper(2));
-	const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/SFX/%s.%s"), *Name, *Name);
-	if (USoundBase* StudioPunch = LoadObject<USoundBase>(nullptr, *Path))
-	{
-		UGameplayStatics::PlaySoundAtLocation(Owner, StudioPunch, Loc, GetCharSfxVol(Owner));
-		return;
-	}
 	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(Owner);
 	constexpr int32 SR = 22050;
 	Wave->SetSampleRate(SR);
@@ -2185,41 +1978,31 @@ void APWRCharacter::OnAntagonize()
 	}
 	if (Best)
 	{
-		static const TCHAR* Taunts[5] = {
-			TEXT("Hey — get out of my way, pal."),
-			TEXT("What are you looking at?"),
-			TEXT("Seriously? Move it before I move you."),
-			TEXT("You got a problem or something?"),
-			TEXT("Nice hard hat, genius — now step aside."),
+		static const TCHAR* Taunts[] = {
+			TEXT("Hey — get out of my way, pal!"),
+			TEXT("What are you looking at?!"),
+			TEXT("Nice hard hat, genius."),
+			TEXT("Move it before I move you."),
 		};
-		SpeakPlayerVariant(TEXT("p_taunt"), 5, Taunts, 2.2f);
-
-		TWeakObjectPtr<APWRCharacter> WeakSelf(this);
-		TWeakObjectPtr<APWRNPC> WeakNPC(Best);
-		FTimerHandle AntagH;
-		GetWorldTimerManager().SetTimer(AntagH, [WeakSelf, WeakNPC]() {
-			APWRCharacter* Self = WeakSelf.Get();
-			APWRNPC* Target = WeakNPC.Get();
-			if (!Self || !Target || Target->IsRagdolling()) return;
-			if (!Self->HasAuthority())
+		SetOfficerSubtitle(TEXT("You"), Taunts[FMath::RandHelper(4)], 3.0f);
+		if (!HasAuthority())
+		{
+			ServerInteractNPC(Best, 1, FVector::ZeroVector);
+		}
+		const FString Reply = Best->AntagonizeByPlayer(this);
+		if (!Reply.IsEmpty())
+		{
+			FString Spk, Msg;
+			if (Reply.Split(TEXT(": "), &Spk, &Msg))
 			{
-				Self->ServerInteractNPC(Target, 1, FVector::ZeroVector);
+				Msg.TrimQuotesInline();
+				SetOfficerSubtitle(Spk, Msg, 5.0f);
 			}
-			const FString Reply = Target->AntagonizeByPlayer(Self);
-			if (!Reply.IsEmpty())
+			else
 			{
-				FString Spk, Msg;
-				if (Reply.Split(TEXT(": "), &Spk, &Msg))
-				{
-					Msg.TrimQuotesInline();
-					Self->SetOfficerSubtitle(Spk, Msg, 5.0f);
-				}
-				else
-				{
-					Self->SetOfficerSubtitle(TEXT(""), Reply, 5.0f);
-				}
+				SetOfficerSubtitle(TEXT(""), Reply, 5.0f);
 			}
-		}, 1.0f, false);
+		}
 	}
 }
 
@@ -2324,40 +2107,22 @@ void APWRCharacter::OnMelee()
 				if (HUD->IsMenuOpen()) return;
 			}
 		}
-		BarRattleCooldown = 3.5f;
+		BarRattleCooldown = 3.2f;
 		if (APWRHoldingCell* Cell = ActiveHoldingCell.Get())
 		{
 			Cell->PlayBarRattleSound();
 		}
-		static const TCHAR* Protests[2] = {
-			TEXT("Come on, man — let me out of here already!"),
-			TEXT("Hey! How much longer am I supposed to sit in this cell?!"),
-		};
-		SpeakPlayerVariant(TEXT("p_arrest_protest"), 2, Protests, 2.2f);
-
-		TWeakObjectPtr<APWRCharacter> WeakSelf(this);
-		TWeakObjectPtr<APWRNPC> WeakGuard(DetainingOfficer);
-		FTimerHandle BarH;
-		GetWorldTimerManager().SetTimer(BarH, [WeakSelf, WeakGuard]() {
-			APWRCharacter* Self = WeakSelf.Get();
-			if (!Self || Self->ArrestStage != EPWRArrestStage::InHoldingCell) return;
-			static const TCHAR* BarReplies[2] = {
-				TEXT("Hey! Back off the bars — knock it off while I finish your paperwork."),
-				TEXT("Keep your hands off the gate unless you want extra time on that hold."),
-			};
-			if (APWRNPC* Guard = WeakGuard.Get())
-			{
-				Guard->SpeakDetentionVoicedVariant(TEXT("arrest_bars"), 2, BarReplies, Self, 5.0f, false);
-			}
-			else
-			{
-				const int32 Idx = FMath::RandHelper(2);
-				const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_bars_%d.m1_arrest_bars_%d"), Idx, Idx);
-				if (USoundWave* W = LoadObject<USoundWave>(nullptr, *Path))
-					UGameplayStatics::PlaySound2D(Self, W, GetCharVoiceVol(Self));
-				Self->SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), BarReplies[Idx], 5.0f);
-			}
-		}, 1.25f, false);
+		const FString BarsText = TEXT("Hey! Keep your hands off the bars. Clearance review is still processing.");
+		if (APWRNPC* Guard = DetainingOfficer.Get())
+		{
+			Guard->SpeakDetentionVoiced(TEXT("arrest_bars"), BarsText, this, 5.2f, false);
+		}
+		else
+		{
+			if (USoundWave* W = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_bars.m1_arrest_bars")))
+				UGameplayStatics::PlaySound2D(this, W, 1.15f);
+			SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), BarsText, 5.2f);
+		}
 		return;
 	}
 	if (bRagdoll || bMantling || bOnLadder || bArrested || IsPassengerInVehicle() || MeleeCooldown > 0.f || !GetWorld()) return;
@@ -2514,9 +2279,7 @@ void APWRCharacter::ReceiveNPCMeleeHit(AActor* Attacker, const FVector& Impulse)
 	if (bRagdoll) return;
 	if (bOnLadder) ExitLadder(false);
 	PlayPunchThud(this, GetActorLocation());
-	static const TCHAR* HurtLines[3] = { TEXT("Ugh — damn it!"), TEXT("Ah! Watch it!"), TEXT("Oof — that hurt.") };
-	SpeakPlayerVariant(TEXT("p_hurt"), 3, HurtLines, 2.0f);
-	if (FMath::FRand() < 0.35f) PWRRagdoll(Impulse * 1.1f, 2.0f);
+	if (FMath::FRand() < 0.35f) PWRRagdoll(Impulse * 1.15f, 2.2f);
 	else
 	{
 		LaunchCharacter(Impulse, true, false);
@@ -2538,13 +2301,7 @@ void APWRCharacter::PWRRagdoll(FVector Impulse, float DurationSec)
 	if (bRagdoll) return;
 	if (bOnLadder) ExitLadder(false);
 	bRagdoll = true;
-	RagdollLeft = FMath::Clamp(DurationSec, 1.4f, 3.2f);
-
-	// Clamp impulse & apply anatomical joint damping so falls look grounded and NEVER like rubber spaghetti!
-	FVector SafeImp = Impulse;
-	if (SafeImp.Size() > 520.f) SafeImp = SafeImp.GetSafeNormal() * 520.f;
-	SafeImp.Z = FMath::Clamp(SafeImp.Z, -100.f, 200.f);
-
+	RagdollLeft = DurationSec;
 	GetCharacterMovement()->DisableMovement();
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	if (USkeletalMeshComponent* M = GetMesh())
@@ -2552,21 +2309,7 @@ void APWRCharacter::PWRRagdoll(FVector Impulse, float DurationSec)
 		M->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 		M->SetAllBodiesSimulatePhysics(true);
 		M->SetAllBodiesPhysicsBlendWeight(1.f);
-		for (FBodyInstance* BI : M->Bodies)
-		{
-			if (!BI) continue;
-			BI->LinearDamping = 2.5f;
-			BI->AngularDamping = 8.5f;
-			BI->UpdateDampingProperties();
-		}
-		for (FConstraintInstance* CI : M->Constraints)
-		{
-			if (!CI) continue;
-			CI->SetAngularDriveMode(EAngularDriveMode::SLERP);
-			CI->SetOrientationDriveSLERP(true);
-			CI->SetAngularDriveParams(24.f, 5.0f, 340.f);
-		}
-		M->AddImpulse(SafeImp, NAME_None, true);
+		M->AddImpulse(Impulse, NAME_None, true);
 	}
 }
 
@@ -2700,14 +2443,6 @@ void APWRCharacter::EndMantle()
 
 void APWRCharacter::PlayHandcuffSound(bool bUnlocking)
 {
-	const TCHAR* Asset = bUnlocking
-		? TEXT("/Game/PWRSite/Audio/SFX/sfx_cuff_unlock.sfx_cuff_unlock")
-		: TEXT("/Game/PWRSite/Audio/SFX/sfx_cuff_lock.sfx_cuff_lock");
-	if (USoundBase* Sfx = LoadObject<USoundBase>(nullptr, Asset))
-	{
-		UGameplayStatics::PlaySoundAtLocation(this, Sfx, GetActorLocation(), GetCharSfxVol(this));
-		return;
-	}
 	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
 	constexpr int32 SR = 22050;
 	Wave->SetSampleRate(SR);
@@ -2888,17 +2623,6 @@ float APWRCharacter::GetEscortFadeAlpha() const
 
 void APWRCharacter::SetOfficerSubtitle(const FString& Speaker, const FString& Text, float DurationSec)
 {
-	if (UWorld* W = GetWorld())
-	{
-		if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(W->GetGameInstance()))
-		{
-			if (!GI->bSubtitlesEnabled)
-			{
-				OfficerSubtitleTimer = 0.f;
-				return;
-			}
-		}
-	}
 	OfficerSubtitleSpeaker = Speaker;
 	OfficerSubtitleText = Text;
 	OfficerSubtitleTimer = FMath::Max(1.5f, DurationSec);
@@ -2939,9 +2663,7 @@ void APWRCharacter::TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reas
 	bCooperatedWithGuard = false;
 	bEscortTransferred = false;
 	bSeizedContraband = false;
-	bGuardOrderedToUnlock = false;
 	DetainingOfficer = ArrestingOfficer;
-	if (ArrestingOfficer) APWRNPC::ClaimArrestLead(ArrestingOfficer);
 
 	// Confiscate contraband & record exactly what was seized
 	TArray<FString> Seized;
@@ -2982,12 +2704,8 @@ void APWRCharacter::TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reas
 	UpdateHandcuffsVisual();
 	PlayHandcuffSound(false);
 
-	// Officer speaks REAL VOICED varied neural audio + HUD subtitle right next to the player during cuffing!
-	static const TCHAR* CuffLines[3] = {
-		TEXT("Plant Security! Hands behind your back. You're under arrest — cuffs are going on."),
-		TEXT("Stop resisting! Put your hands behind your back — you're being detained by Plant Security."),
-		TEXT("Alright, turn around slowly. Hands behind your back — handcuffs are going on right now."),
-	};
+	// Officer speaks REAL VOICED neural audio + HUD subtitle right next to the player during cuffing!
+	const FString CuffLine = TEXT("Plant Security! Hands behind your back. You're under arrest — cuffs are going on.");
 	if (ArrestingOfficer)
 	{
 		const FVector ToPlayer = (GetActorLocation() - ArrestingOfficer->GetActorLocation()).GetSafeNormal2D();
@@ -2995,15 +2713,13 @@ void APWRCharacter::TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reas
 		{
 			ArrestingOfficer->SetActorRotation(FRotator(0.f, ToPlayer.Rotation().Yaw, 0.f));
 		}
-		ArrestingOfficer->SpeakDetentionVoicedVariant(TEXT("arrest_cuff"), 3, CuffLines, this, 5.4f, true);
+		ArrestingOfficer->SpeakDetentionVoiced(TEXT("arrest_cuff"), CuffLine, this, 5.2f, true);
 	}
 	else
 	{
-		const int32 Idx = FMath::RandHelper(3);
-		const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_cuff_%d.m1_arrest_cuff_%d"), Idx, Idx);
-		if (USoundWave* W = LoadObject<USoundWave>(nullptr, *Path))
-			UGameplayStatics::PlaySound2D(this, W, GetCharVoiceVol(this));
-		SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), CuffLines[Idx], 5.4f);
+		if (USoundWave* W = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_cuff.m1_arrest_cuff")))
+			UGameplayStatics::PlaySound2D(this, W, 1.15f);
+		SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), CuffLine, 5.2f);
 	}
 
 	// Broadcast to multiplayer chat if online
@@ -3039,22 +2755,16 @@ void APWRCharacter::TickArrestSequence(float Dt)
 			ArrestTimer = ArrestStageTotal;
 			bEscortTransferred = false;
 
-			static const TCHAR* EscortLines[3] = {
-				TEXT("Move it. We're booking you into SAF Holding Cell One and logging your gear into property."),
-				TEXT("Walk with me. We're taking you to SAF Detention to process your badge and personal gear."),
-				TEXT("Keep moving straight ahead — we're logging your equipment at the Booking Desk and holding you in Cell One."),
-			};
+			const FString EscortLine = TEXT("Move it. We're booking you into SAF Holding Cell One and logging your gear into property.");
 			if (APWRNPC* Guard = DetainingOfficer.Get())
 			{
-				Guard->SpeakDetentionVoicedVariant(TEXT("arrest_escort"), 3, EscortLines, this, 5.0f, true);
+				Guard->SpeakDetentionVoiced(TEXT("arrest_escort"), EscortLine, this, 4.8f, true);
 			}
 			else
 			{
-				const int32 Idx = FMath::RandHelper(3);
-				const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_escort_%d.m1_arrest_escort_%d"), Idx, Idx);
-				if (USoundWave* W = LoadObject<USoundWave>(nullptr, *Path))
-					UGameplayStatics::PlaySound2D(this, W, GetCharVoiceVol(this));
-				SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), EscortLines[Idx], 5.0f);
+				if (USoundWave* W = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_escort.m1_arrest_escort")))
+					UGameplayStatics::PlaySound2D(this, W, 1.15f);
+				SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), EscortLine, 4.8f);
 			}
 		}
 	}
@@ -3100,7 +2810,7 @@ void APWRCharacter::TickArrestSequence(float Dt)
 				}
 				if (Guard)
 				{
-					Guard->AssignDetentionGuard(this, GuardPos, 30.f, Cell->GetDeskWorkLocation(), Cell->GetDoorLockLocation());
+					Guard->AssignDetentionGuard(this, GuardPos, 28.f);
 				}
 			}
 		}
@@ -3110,44 +2820,25 @@ void APWRCharacter::TickArrestSequence(float Dt)
 			ArrestStage = EPWRArrestStage::InHoldingCell;
 			ArrestStageTotal = 22.0f;
 			ArrestTimer = ArrestStageTotal;
-			bGuardOrderedToUnlock = false;
 			if (GetCharacterMovement())
 			{
 				GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 				GetCharacterMovement()->MaxWalkSpeed = 175.f;
 			}
-			if (bSeizedContraband)
+			const FString LineId = bSeizedContraband ? TEXT("arrest_contraband") : TEXT("arrest_cell_in");
+			const FString CellLine = bSeizedContraband
+				? TEXT("Prohibited contraband has been confiscated and sealed into evidence. Stay behind those bars.")
+				: TEXT("Inside the cell. Hard hat, vest, and tools are logged at the desk. You're wearing detention orange until Security clears you.");
+			if (APWRNPC* Guard = DetainingOfficer.Get())
 			{
-				const FString CellLine = TEXT("Prohibited contraband has been confiscated and sealed into evidence. Stay behind those bars.");
-				if (APWRNPC* Guard = DetainingOfficer.Get())
-				{
-					Guard->SpeakDetentionVoiced(TEXT("arrest_contraband"), CellLine, this, 7.2f, false);
-				}
-				else
-				{
-					if (USoundWave* W = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_contraband.m1_arrest_contraband")))
-						UGameplayStatics::PlaySound2D(this, W, GetCharVoiceVol(this));
-					SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), CellLine, 7.2f);
-				}
+				Guard->SpeakDetentionVoiced(LineId, CellLine, this, 7.5f, false);
 			}
 			else
 			{
-				static const TCHAR* CellInLines[2] = {
-					TEXT("Inside the cell. Hard hat, vest, and tools are logged at the desk. Wait there while I run your badge at the terminal."),
-					TEXT("Step inside Cell One. I'll be at the booking computer processing your hold — hang tight until clearance comes back."),
-				};
-				if (APWRNPC* Guard = DetainingOfficer.Get())
-				{
-					Guard->SpeakDetentionVoicedVariant(TEXT("arrest_cell_in"), 2, CellInLines, this, 7.2f, false);
-				}
-				else
-				{
-					const int32 Idx = FMath::RandHelper(2);
-					const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_cell_in_%d.m1_arrest_cell_in_%d"), Idx, Idx);
-					if (USoundWave* W = LoadObject<USoundWave>(nullptr, *Path))
-						UGameplayStatics::PlaySound2D(this, W, GetCharVoiceVol(this));
-					SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), CellInLines[Idx], 7.2f);
-				}
+				const FString FallbackPath = FString::Printf(TEXT("/Game/PWRSite/Audio/Voices/m1_%s.m1_%s"), *LineId, *LineId);
+				if (USoundWave* W = LoadObject<USoundWave>(nullptr, *FallbackPath))
+					UGameplayStatics::PlaySound2D(this, W, 1.15f);
+				SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), CellLine, 7.5f);
 			}
 		}
 	}
@@ -3159,15 +2850,6 @@ void APWRCharacter::TickArrestSequence(float Dt)
 			if (Cell->IsCellLocked() && !Cell->IsPointInsideCell(GetActorLocation()))
 			{
 				SetActorLocation(Cell->GetCellInteriorSpawn(), false, nullptr, ETeleportType::TeleportPhysics);
-			}
-		}
-		// 3.2 seconds before release: officer finishes typing at Booking Computer, walks over to the cell door, and prepares to unlock it!
-		if (!bGuardOrderedToUnlock && ArrestTimer <= 3.2f)
-		{
-			bGuardOrderedToUnlock = true;
-			if (APWRNPC* Guard = DetainingOfficer.Get())
-			{
-				Guard->CommandGuardUnlockCell();
 			}
 		}
 		if (ArrestTimer <= 0.f)
@@ -3193,23 +2875,17 @@ void APWRCharacter::TickArrestSequence(float Dt)
 			{
 				Cell->SetCellLocked(false, true);
 			}
-			static const TCHAR* ReleaseLines[3] = {
-				TEXT("Hold timer is up. Cuffs are coming off, your uniform and shift gear are back, and Cell One is unlocked. Keep your nose clean on plant grounds."),
-				TEXT("Clearance just came through. Unlocking Cell One now — your badge and tools are back on you. Don't make me bring you back here."),
-				TEXT("You're cleared for release. Door's open, cuffs are off, and your shift equipment is returned. Follow site rules from here on out."),
-			};
+			const FString ReleaseLine = TEXT("Hold timer is up. Cuffs are coming off, your uniform and shift gear are back, and Cell One is unlocked. Keep your nose clean on plant grounds.");
 			if (APWRNPC* Guard = DetainingOfficer.Get())
 			{
-				Guard->SpeakDetentionVoicedVariant(TEXT("arrest_release"), 3, ReleaseLines, this, 8.2f, false);
+				Guard->SpeakDetentionVoiced(TEXT("arrest_release"), ReleaseLine, this, 8.5f, false);
 				Guard->ReleaseDetentionGuard();
 			}
 			else
 			{
-				const int32 Idx = FMath::RandHelper(3);
-				const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_release_%d.m1_arrest_release_%d"), Idx, Idx);
-				if (USoundWave* W = LoadObject<USoundWave>(nullptr, *Path))
-					UGameplayStatics::PlaySound2D(this, W, GetCharVoiceVol(this));
-				SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), ReleaseLines[Idx], 8.2f);
+				if (USoundWave* W = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Voices/m1_arrest_release.m1_arrest_release")))
+					UGameplayStatics::PlaySound2D(this, W, 1.15f);
+				SetOfficerSubtitle(TEXT("PLANT SECURITY OFFICER"), ReleaseLine, 8.5f);
 			}
 			DetainingOfficer.Reset();
 		}
@@ -3369,44 +3045,11 @@ void APWRCharacter::Tick(float Dt)
 		}
 	}
 
-	// Anti-fall-through safety net while World Partition streams distant ground collision after a teleport!
-	if (TeleportFloorSafetyTimer > 0.f && !bFlying && !bRagdoll && !IsPassengerInVehicle())
-	{
-		TeleportFloorSafetyTimer = FMath::Max(0.f, TeleportFloorSafetyTimer - Dt);
-		const FVector CurLoc = GetActorLocation();
-		FHitResult GroundHit;
-		FCollisionQueryParams Q(SCENE_QUERY_STAT(PWRTeleSafe), false, this);
-		if (GetWorld() && GetWorld()->LineTraceSingleByChannel(GroundHit, CurLoc + FVector(0.f, 0.f, 260.f), CurLoc - FVector(0.f, 0.f, 600.f), ECC_WorldStatic, Q))
-		{
-			TeleportSafeZ = FMath::Max(TeleportSafeZ, GroundHit.ImpactPoint.Z + 96.f);
-			if (CurLoc.Z < GroundHit.ImpactPoint.Z + 86.f)
-			{
-				SetActorLocation(FVector(CurLoc.X, CurLoc.Y, GroundHit.ImpactPoint.Z + 98.f), false, nullptr, ETeleportType::TeleportPhysics);
-				if (GetCharacterMovement()) GetCharacterMovement()->Velocity.Z = FMath::Max(0.f, GetCharacterMovement()->Velocity.Z);
-			}
-			// Solid ground exists directly underfoot — finish safety hold early once standing
-			if (GetCharacterMovement() && !GetCharacterMovement()->IsFalling())
-			{
-				TeleportFloorSafetyTimer = 0.f;
-			}
-		}
-		else if (CurLoc.Z < TeleportSafeZ - 12.f)
-		{
-			// Collision tile not yet streamed in — hold player gently at safe ground plane instead of falling into void!
-			SetActorLocation(FVector(CurLoc.X, CurLoc.Y, TeleportSafeZ), false, nullptr, ETeleportType::TeleportPhysics);
-			if (GetCharacterMovement())
-			{
-				GetCharacterMovement()->Velocity.Z = 0.f;
-			}
-		}
-	}
-
 	TickProceduralBodyMotion(Dt);
 	if (bLocal)
 	{
 		TickFirstPersonViewModel(Dt);
 		TickIndustrialAmbience(Dt);
-		TickRestrictedZones(Dt);
 		TickGeigerCounter(Dt);
 	}
 }
@@ -3557,73 +3200,17 @@ void APWRCharacter::TickIndustrialAmbience(float Dt)
 	}
 	if (!AmbienceAudio)
 	{
-		AmbienceAudio = UGameplayStatics::SpawnSound2D(this, AmbienceWave, 0.34f * GetCharAmbientVol(this), 1.f, 0.f, nullptr, false, false);
+		AmbienceAudio = UGameplayStatics::SpawnSound2D(this, AmbienceWave, 0.34f, 1.f, 0.f, nullptr, false, false);
 		if (AmbienceAudio) AmbienceAudio->Play();
 	}
 	if (!AmbienceAudio || !AmbienceWave) return;
 	if (!AmbienceAudio->IsPlaying()) AmbienceAudio->Play();
-	AmbienceAudio->SetVolumeMultiplier(0.34f * GetCharAmbientVol(this));
-
-	// Silence discrete World Partition Snd_I5_* ambient actors once so I-5 highway sound NEVER cuts off across tile borders!
-	if (!bSilencedWorldPartitionHighwaySounds)
-	{
-		bSilencedWorldPartitionHighwaySounds = true;
-		for (TActorIterator<AAmbientSound> It(GetWorld()); It; ++It)
-		{
-			FString AN = It->GetName();
-#if WITH_EDITOR
-			if (!It->GetActorLabel().IsEmpty()) AN += TEXT(" ") + It->GetActorLabel();
-#endif
-			UAudioComponent* AC = It->GetAudioComponent();
-			if (AC && AC->Sound) AN += TEXT(" ") + AC->Sound->GetName();
-			if (AN.Contains(TEXT("Snd_I5"), ESearchCase::IgnoreCase) ||
-			    AN.Contains(TEXT("traffic"), ESearchCase::IgnoreCase) ||
-			    AN.Contains(TEXT("highway"), ESearchCase::IgnoreCase))
-			{
-				if (AC)
-				{
-					AC->Stop();
-					AC->SetVolumeMultiplier(0.f);
-				}
-			}
-		}
-	}
 
 	// Listener location in Blender-frame metres
 	const FVector Loc = GetActorLocation();
 	const float Xm = Loc.X * 0.01f;
 	const float Ym = -Loc.Y * 0.01f;
 	const float Zm = Loc.Z * 0.01f;
-
-	// Smooth continuous I-5 San Diego Freeway traffic roar (Xm ≈ -290m, smooth distance rolloff + indoor damping!)
-	{
-		const float DistFromI5 = FMath::Abs(Xm - (-290.f));
-		const float RawI5 = FMath::Clamp(1.f - FMath::Max(0.f, DistFromI5 - 35.f) / 365.f, 0.f, 1.f);
-		const bool bInsideHeavyBldg = (ZoneMCR > 0.4f || ZoneContainment > 0.4f || ZoneTurbine > 0.55f);
-		const float TargetI5 = RawI5 * RawI5 * (bInsideHeavyBldg ? 0.14f : 0.72f) * GetCharAmbientVol(this);
-		HighwaySmoothVol = FMath::FInterpTo(HighwaySmoothVol, TargetI5, Dt, 2.2f);
-
-		if (HighwaySmoothVol > 0.008f)
-		{
-			if (!HighwayAudio)
-			{
-				if (USoundBase* TrafficLoop = LoadObject<USoundBase>(nullptr, TEXT("/Game/PWRSite/Audio/pwr_traffic.pwr_traffic")))
-				{
-					HighwayAudio = UGameplayStatics::SpawnSound2D(this, TrafficLoop, HighwaySmoothVol, 1.f, 0.f, nullptr, false, false);
-					if (HighwayAudio) HighwayAudio->Play();
-				}
-			}
-			if (HighwayAudio)
-			{
-				if (!HighwayAudio->IsPlaying()) HighwayAudio->Play();
-				HighwayAudio->SetVolumeMultiplier(HighwaySmoothVol);
-			}
-		}
-		else if (HighwayAudio && HighwayAudio->IsPlaying())
-		{
-			HighwayAudio->SetVolumeMultiplier(0.f);
-		}
-	}
 
 	// Compute target spatial zone weights
 	float WTurb = 0.f, WSw = 0.f, WMcr = 0.f, WCont = 0.f, WOcean = 0.f, WBreeze = 0.32f;
@@ -3745,170 +3332,14 @@ void APWRCharacter::TickIndustrialAmbience(float Dt)
 	AmbienceWave->QueueAudio(reinterpret_cast<const uint8*>(Pcm.GetData()), Pcm.Num() * sizeof(int16));
 }
 
-// ------------------------------------------------------------------ Role-Based Restricted Zones
-
-void APWRCharacter::TickRestrictedZones(float Dt)
-{
-	if (RestrictedZoneWarnCooldown > 0.f) RestrictedZoneWarnCooldown = FMath::Max(0.f, RestrictedZoneWarnCooldown - Dt);
-	if (bArrested || bFlying || IsHidden() || !GetWorld())
-	{
-		RestrictedZoneSeverity = 0;
-		RestrictedZoneWarning.Empty();
-		RestrictedZoneTimer = 0.f;
-		return;
-	}
-
-	const FVector Loc = GetActorLocation();
-	const float Xm = Loc.X * 0.01f;
-	const float Ym = -Loc.Y * 0.01f;
-	const float Zm = Loc.Z * 0.01f;
-
-	const bool bHasMcrKey = ((EquippedItemMask & EPWRItem::Keycard) != 0);
-	const bool bIsMcrAuth = (CurrentRole == EPWRPlayerRole::ReactorOperator || CurrentRole == EPWRPlayerRole::ShiftSupervisor || CurrentRole == EPWRPlayerRole::SecurityOfficer || bHasMcrKey);
-	const bool bIsRadAuth = (CurrentRole != EPWRPlayerRole::PlantVisitor);
-	const bool bIsSwitchyardAuth = (CurrentRole == EPWRPlayerRole::FieldOperator || CurrentRole == EPWRPlayerRole::MaintenanceTech || CurrentRole == EPWRPlayerRole::SecurityOfficer || CurrentRole == EPWRPlayerRole::ShiftSupervisor);
-
-	FString BreachZone;
-
-	// 1) Main Control Room (Vital Area — requires Reactor Operator, Shift Supervisor, Security, or MCR Keycard)
-	if (Xm > -47.5f && Xm < -7.5f && FMath::Abs(Ym) < 17.5f && Zm > 19.5f && Zm < 26.5f)
-	{
-		if (!bIsMcrAuth) BreachZone = TEXT("MAIN CONTROL ROOM — VITAL AREA (MCR KEYCARD REQUIRED)");
-	}
-	// 2) Unit 2 & Unit 3 Containment Buildings (RCA / Vital Area — no unescorted Visitors)
-	else if ((FVector2D(Xm + 20.f, Ym + 65.88f).Size() < 22.0f || FVector2D(Xm + 20.f, Ym - 65.88f).Size() < 22.0f) && Zm > 8.5f && Zm < 55.f)
-	{
-		if (!bIsRadAuth) BreachZone = TEXT("REACTOR CONTAINMENT — RESTRICTED RADIOLOGICAL AREA");
-	}
-	// 3) Unit 2 & Unit 3 Spent Fuel Pools (Vital Area — no Visitors)
-	else if (FMath::Abs(Xm - 27.f) < 20.f && (FMath::Abs(Ym + 109.88f) < 14.f || FMath::Abs(Ym - 109.88f) < 14.f) && Zm > 9.f && Zm < 36.f)
-	{
-		if (!bIsRadAuth) BreachZone = TEXT("SPENT FUEL POOL — VITAL AREA");
-	}
-	// 4) 230 kV Switchyard High-Voltage Yard
-	else if (Xm > -164.f && Xm < -98.f && FMath::Abs(Ym) < 148.f && Zm > 28.f && Zm < 45.f)
-	{
-		if (!bIsSwitchyardAuth) BreachZone = TEXT("230 kV SWITCHYARD — HIGH VOLTAGE RESTRICTED AREA");
-	}
-	// 5) Protected Area interior for Plant Visitors without Security escort
-	else if (CurrentRole == EPWRPlayerRole::PlantVisitor && Xm > -62.f && Xm < 98.f && FMath::Abs(Ym) < 138.f && Zm > 8.f && Zm < 45.f)
-	{
-		BreachZone = TEXT("PROTECTED AREA — UNESCORTED VISITOR RESTRICTED");
-	}
-
-	if (BreachZone.IsEmpty())
-	{
-		RestrictedZoneSeverity = 0;
-		RestrictedZoneWarning.Empty();
-		RestrictedZoneTimer = FMath::Max(0.f, RestrictedZoneTimer - Dt * 1.5f);
-		return;
-	}
-
-	RestrictedZoneTimer += Dt;
-	RestrictedZoneWarning = BreachZone;
-
-	// Escalating warning -> final warning -> site security breach alarm + dispatch!
-	if (RestrictedZoneTimer < 5.5f)
-	{
-		if (RestrictedZoneSeverity < 1)
-		{
-			RestrictedZoneSeverity = 1;
-			if (RestrictedZoneWarnCooldown <= 0.f)
-			{
-				RestrictedZoneWarnCooldown = 4.5f;
-				if (USoundBase* DenySfx = LoadObject<USoundBase>(nullptr, TEXT("/Game/PWRSite/Audio/SFX/sfx_badge_deny.sfx_badge_deny")))
-				{
-					UGameplayStatics::PlaySound2D(this, DenySfx, GetCharSfxVol(this) * 0.85f);
-				}
-				const int32 Idx = FMath::RandHelper(2);
-				static const TCHAR* WarnTexts[2] = {
-					TEXT("Hold it! You are entering a restricted vital area without clearance — turn back immediately."),
-					TEXT("Restricted access zone! Step back out of this area right now or Security will respond."),
-				};
-				const FString VPath = FString::Printf(TEXT("/Game/PWRSite/Audio/Voices/m3_zone_warn_%d.m3_zone_warn_%d"), Idx, Idx);
-				if (USoundWave* W = LoadObject<USoundWave>(nullptr, *VPath))
-					UGameplayStatics::PlaySound2D(this, W, GetCharVoiceVol(this));
-				SetOfficerSubtitle(TEXT("PLANT SECURITY PA"), WarnTexts[Idx], 4.6f);
-			}
-		}
-	}
-	else if (RestrictedZoneTimer < 11.0f)
-	{
-		if (RestrictedZoneSeverity < 2)
-		{
-			RestrictedZoneSeverity = 2;
-			if (USoundBase* DenySfx = LoadObject<USoundBase>(nullptr, TEXT("/Game/PWRSite/Audio/SFX/sfx_badge_deny.sfx_badge_deny")))
-			{
-				UGameplayStatics::PlaySound2D(this, DenySfx, GetCharSfxVol(this));
-			}
-			const int32 Idx = FMath::RandHelper(2);
-			static const TCHAR* FinalTexts[2] = {
-				TEXT("Final warning! Leave this restricted zone now — armed response is being dispatched to your badge."),
-				TEXT("Unauthorized entry detected! Exit immediately or you will be detained by Plant Security."),
-			};
-			const FString VPath = FString::Printf(TEXT("/Game/PWRSite/Audio/Voices/m3_zone_final_%d.m3_zone_final_%d"), Idx, Idx);
-			if (USoundWave* W = LoadObject<USoundWave>(nullptr, *VPath))
-				UGameplayStatics::PlaySound2D(this, W, GetCharVoiceVol(this));
-			SetOfficerSubtitle(TEXT("PLANT SECURITY PA"), FinalTexts[Idx], 5.0f);
-		}
-	}
-	else
-	{
-		if (RestrictedZoneSeverity < 3)
-		{
-			RestrictedZoneSeverity = 3;
-			if (USoundBase* AlarmSfx = LoadObject<USoundBase>(nullptr, TEXT("/Game/PWRSite/Audio/SFX/sfx_zone_alarm.sfx_zone_alarm")))
-			{
-				UGameplayStatics::PlaySound2D(this, AlarmSfx, GetCharSfxVol(this));
-			}
-			if (USoundWave* W = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/Voices/m3_zone_dispatch_0.m3_zone_dispatch_0")))
-			{
-				UGameplayStatics::PlaySound2D(this, W, GetCharVoiceVol(this));
-			}
-			SetOfficerSubtitle(TEXT("CENTRAL ALARM STATION"), TEXT("Security breach in restricted vital area! All nearby officers respond and detain suspect!"), 5.5f);
-			APWRNPC::AddSecurityAlert(1);
-			APWRNPC::BroadcastWorldEvent(GetWorld(), Loc, 9500.f, 2, this);
-		}
-	}
-}
-
-void APWRCharacter::SafeTeleportToWorld(const FVector& TargetWorldLoc, float TargetYaw, bool bSetYaw)
-{
-	if (bOnLadder) ExitLadder(false);
-	FVector Dest = TargetWorldLoc;
-
-	// If teleporting into a distant World Partition area while walking, probe downward from just above
-	// target pelvis height (45 cm — NEVER 350 cm, which hits roofs/upper stories on indoor teleports!).
-	if (GetWorld() && !bFlying)
-	{
-		FHitResult GroundHit;
-		FCollisionQueryParams Q(SCENE_QUERY_STAT(PWRTeleProbe), false, this);
-		if (GetWorld()->LineTraceSingleByChannel(GroundHit, Dest + FVector(0.f, 0.f, 45.f), Dest - FVector(0.f, 0.f, 400.f), ECC_WorldStatic, Q))
-		{
-			Dest.Z = GroundHit.ImpactPoint.Z + 98.f;
-		}
-	}
-	TeleportSafeZ = Dest.Z;
-	TeleportFloorSafetyTimer = 3.5f;
-
-	SetActorLocation(Dest, false, nullptr, ETeleportType::TeleportPhysics);
-	if (GetCharacterMovement())
-	{
-		GetCharacterMovement()->Velocity = FVector::ZeroVector;
-		if (!bFlying) GetCharacterMovement()->SetMovementMode(MOVE_Walking);
-	}
-	if (bSetYaw)
-	{
-		PWRLook(TargetYaw, 0.f);
-	}
-}
-
 // ------------------------------------------------------------------ console helpers
 
 void APWRCharacter::PWRTp(float X, float Y, float Z)
 {
 	DismissMenusForTeleport();
-	SafeTeleportToWorld(FVector(X * 100.f, -Y * 100.f, Z * 100.f + 100.f), GetActorRotation().Yaw, false);
+	if (bOnLadder) ExitLadder(false);
+	SetActorLocation(FVector(X * 100.f, -Y * 100.f, Z * 100.f + 100.f), false, nullptr, ETeleportType::TeleportPhysics);
+	GetCharacterMovement()->Velocity = FVector::ZeroVector;
 }
 
 void APWRCharacter::PWRTpv(float X, float Y, float Z, float Yaw, float Pitch)
@@ -3936,6 +3367,7 @@ void APWRCharacter::PWRGo(const FString& Place)
 		ServerTeleportToPlace(Place);
 		return;
 	}
+	if (bOnLadder) ExitLadder(false);
 	struct FP { const TCHAR* N; float X, Y, Z, Yaw; };
 	static const FP Places[] = {
 		// Blender-frame metres (+x toward the Pacific, +y toward Unit 3); Yaw is UE yaw (= -Blender yaw)
@@ -3943,12 +3375,11 @@ void APWRCharacter::PWRGo(const FString& Place)
 		{TEXT("saf"),        -10.f, -166.f, 10.1f, -90.f},
 		{TEXT("safin"),      -10.f, -148.f, 10.1f, -90.f},
 		{TEXT("yard"),        -3.5f, -131.f, 10.1f, -90.f},
-		// Fixed: clear open courtyard outside the Control Building cart bay (never inside wall!)
-		{TEXT("carts"),      -62.f,  -24.f, 10.1f, -35.f},
+		{TEXT("carts"),      -55.f,  -18.f, 10.1f, -35.f},
 		{TEXT("rca2"),       -58.f, -67.35f, 10.1f,   0.f},
 		{TEXT("rca3"),       -58.f,  64.41f, 10.1f,   0.f},
 		{TEXT("gsu"),         73.f,   -9.8f, 10.1f, -90.f},
-		{TEXT("control"),    -40.0f,   0.f, 21.1f,   0.f},
+		{TEXT("control"),    -44.8f,   0.f, 21.1f,   0.f},
 		{TEXT("ctrlobby"),   -43.0f, -22.5f, 10.1f, -90.f},
 		{TEXT("cont1"),      -37.f,   65.88f, 12.5f,  0.f},
 		{TEXT("cont2"),      -37.f,  -65.88f, 12.5f,  0.f},
@@ -3967,9 +3398,18 @@ void APWRCharacter::PWRGo(const FString& Place)
 	{
 		if (Place.Equals(P.N, ESearchCase::IgnoreCase))
 		{
-			SafeTeleportToWorld(FVector(P.X * 100.f, -P.Y * 100.f, P.Z * 100.f + 100.f), P.Yaw, true);
+			SetActorLocation(FVector(P.X * 100.f, -P.Y * 100.f, P.Z * 100.f + 100.f), false, nullptr, ETeleportType::TeleportPhysics);
+			PWRLook(P.Yaw, 0.f);
+			if (GEngine)
+			{
+				GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Green, FString::Printf(TEXT("Teleported to %s"), *Place));
+			}
 			return;
 		}
+	}
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, TEXT("Unknown place. Try: gate saf carts control ctrlobby cont1 cont2 turb1 turb2 fuel1 fuel2 aux1 switchyard beach aerial"));
 	}
 }
 

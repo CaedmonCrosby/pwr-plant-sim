@@ -5,7 +5,6 @@
 #include "PWRTraffic.h"
 #include "PWRHUD.h"
 #include "PWRWeather.h"
-#include "PWRMultiplayer.h"
 #include "ProceduralMeshComponent.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -14,8 +13,6 @@
 #include "Components/SpotLightComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/AudioComponent.h"
-#include "Components/SceneCaptureComponent2D.h"
-#include "Engine/TextureRenderTarget2D.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
@@ -46,18 +43,6 @@
 #include "Net/UnrealNetwork.h"
 
 static int32 GActiveDebrisCount = 0;
-
-static float GetVehSfxVol(const AActor* Ctx)
-{
-	if (Ctx && Ctx->GetWorld())
-	{
-		if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(Ctx->GetWorld()->GetGameInstance()))
-		{
-			return GI->GetEffectiveSfxVolume();
-		}
-	}
-	return 1.f;
-}
 
 // Pre-loaded & GC-rooted vehicle engine waves so parked cars play instantly with zero async stream-cache delay!
 static TMap<FString, TStrongObjectPtr<USoundWave>> GPreloadedEngineWaves;
@@ -432,31 +417,6 @@ APWRVehicle::APWRVehicle()
 	EngineAudio->bAutoActivate = false;
 	EngineAudio->bAllowSpatialization = true;
 
-	SirenAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("SirenAudio"));
-	SirenAudio->SetupAttachment(Body);
-	SirenAudio->bAutoActivate = false;
-	SirenAudio->bAllowSpatialization = true;
-
-	PoliceLightRed = CreateDefaultSubobject<UPointLightComponent>(TEXT("PoliceLightRed"));
-	PoliceLightRed->SetupAttachment(Body);
-	PoliceLightRed->SetRelativeLocation(FVector(15.f, -34.f, 166.f));
-	PoliceLightRed->SetIntensityUnits(ELightUnits::Candelas);
-	PoliceLightRed->SetIntensity(0.f);
-	PoliceLightRed->SetAttenuationRadius(1800.f);
-	PoliceLightRed->SetLightColor(FLinearColor(1.0f, 0.08f, 0.06f));
-	PoliceLightRed->SetCastShadows(false);
-	PoliceLightRed->SetVisibility(false);
-
-	PoliceLightBlue = CreateDefaultSubobject<UPointLightComponent>(TEXT("PoliceLightBlue"));
-	PoliceLightBlue->SetupAttachment(Body);
-	PoliceLightBlue->SetRelativeLocation(FVector(15.f, 34.f, 166.f));
-	PoliceLightBlue->SetIntensityUnits(ELightUnits::Candelas);
-	PoliceLightBlue->SetIntensity(0.f);
-	PoliceLightBlue->SetAttenuationRadius(1800.f);
-	PoliceLightBlue->SetLightColor(FLinearColor(0.08f, 0.36f, 1.0f));
-	PoliceLightBlue->SetCastShadows(false);
-	PoliceLightBlue->SetVisibility(false);
-
 	Boom = CreateDefaultSubobject<USpringArmComponent>(TEXT("Boom"));
 	Boom->SetupAttachment(Body);
 	Boom->TargetArmLength = 540.f;
@@ -718,13 +678,10 @@ void APWRVehicle::ApplyKindTuning()
 		NumCylinders = 4;
 	}
 
-	bIsPoliceCruiser = Kind.Equals(TEXT("police"), ESearchCase::IgnoreCase);
-
-	// Equilibrium spring stiffness (UE kg*cm/s^2) with crisp damping ratio (extra-planted 0.78 on EUCs so carts never rock!)
+	// Equilibrium spring stiffness (UE kg*cm/s^2) with crisp 0.56 critical damping ratio (planted, never bouncy!)
 	SpringK = (MassKg * 981.f) / (4.f * 0.25f);
 	const float RestL = bIsElectricCart ? 14.f : ((Kind == TEXT("suv") || Kind == TEXT("pickup")) ? 28.f : 22.f);
-	const float Zeta = bIsElectricCart ? 0.78f : 0.62f;
-	DamperC = 2.f * Zeta * FMath::Sqrt((SpringK / RestL) * (MassKg * 0.25f));
+	DamperC = 2.f * 0.56f * FMath::Sqrt((SpringK / RestL) * (MassKg * 0.25f));
 
 	if (DoorL)
 	{
@@ -810,9 +767,6 @@ void APWRVehicle::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	DOREPLIFETIME(APWRVehicle, bHeadlightsOn);
 	DOREPLIFETIME(APWRVehicle, bBraking);
 	DOREPLIFETIME(APWRVehicle, bHandbraking);
-	DOREPLIFETIME(APWRVehicle, EnergyLevel);
-	DOREPLIFETIME(APWRVehicle, bIsRecharging);
-	DOREPLIFETIME(APWRVehicle, bSirenActive);
 	DOREPLIFETIME(APWRVehicle, ActionState);
 	DOREPLIFETIME(APWRVehicle, DoorTargetDeg);
 	DOREPLIFETIME(APWRVehicle, Velocity);
@@ -957,21 +911,11 @@ void APWRVehicle::EnsureNPCDriver()
 	APWRNPC* N = W->SpawnActor<APWRNPC>(APWRNPC::StaticClass(), GetActorTransform().TransformPosition(GetDriverSeatLocalPos()), GetActorRotation(), SP);
 	if (N)
 	{
-		if (bIsPoliceCruiser || Kind.Equals(TEXT("police"), ESearchCase::IgnoreCase))
-		{
-			// Police Interceptors are ALWAYS driven by uniformed Plant Security / Police Officers — NEVER civilians!
-			static const TCHAR* OffNames[] = {TEXT("Officer Reyes"), TEXT("Officer Vance"), TEXT("Officer Morales"), TEXT("Officer Brooks"), TEXT("Officer Grant"), TEXT("Officer Hayes")};
-			N->PersonName = OffNames[FMath::RandHelper(6)];
-			N->JobRole = EPWRRole::SecurityOfficer;
-		}
-		else
-		{
-			static const TCHAR* Names[] = {TEXT("Carlos"), TEXT("Devon"), TEXT("Maya"), TEXT("Trevor"), TEXT("Sonia"), TEXT("Greg"), TEXT("Elena"), TEXT("Marcus")};
-			N->PersonName = Names[FMath::RandHelper(8)];
-			N->JobRole = bIsElectricCart
-				? ((FMath::RandHelper(2) == 0) ? EPWRRole::FieldOperator : EPWRRole::Maintenance)
-				: ((FMath::RandHelper(3) == 0) ? EPWRRole::FieldOperator : EPWRRole::Engineer);
-		}
+		static const TCHAR* Names[] = {TEXT("Carlos"), TEXT("Devon"), TEXT("Maya"), TEXT("Trevor"), TEXT("Sonia"), TEXT("Greg"), TEXT("Elena"), TEXT("Marcus")};
+		N->PersonName = Names[FMath::RandHelper(8)];
+		N->JobRole = bIsElectricCart
+			? ((FMath::RandHelper(2) == 0) ? EPWRRole::FieldOperator : EPWRRole::Maintenance)
+			: ((FMath::RandHelper(3) == 0) ? EPWRRole::FieldOperator : EPWRRole::Engineer);
 		N->SetSeatedInVehicle(this);
 		SeatedNPCDriver = N;
 		bHasNPCDriver = true;
@@ -1139,10 +1083,6 @@ void APWRVehicle::OnHornPressed()
 		ServerHonkHorn();
 		return;
 	}
-	if (bIsPoliceCruiser)
-	{
-		bSirenActive = !bSirenActive;
-	}
 	MulticastPlayHorn();
 	APWRNPC::BroadcastWorldEvent(GetWorld(), GetActorLocation(), 1400.f, 3, this);
 }
@@ -1158,9 +1098,9 @@ void APWRVehicle::OnLightsPressed()
 	OnRep_Headlights();
 }
 
-void APWRVehicle::ApplyCamMode(int32 NewMode)
+void APWRVehicle::OnCamPressed()
 {
-	CamMode = ((NewMode % 3) + 3) % 3;
+	CamMode = (CamMode + 1) % 3;
 	if (CamMode == 0)
 	{
 		Boom->bUsePawnControlRotation = true;
@@ -1187,7 +1127,7 @@ void APWRVehicle::ApplyCamMode(int32 NewMode)
 		if (Cam) Cam->SetRelativeRotation(FRotator::ZeroRotator);
 		if (DriverPawn) DriverPawn->SetActorHiddenInGame(false);
 	}
-	else // True 1st-person driver cabin interior view (dashboard, live rotating steering wheel, real mirrors, live GPS map!)
+	else // True 1st-person driver cabin interior view (dashboard, live rotating steering wheel, windshield & free-look!)
 	{
 		Boom->bUsePawnControlRotation = false;
 		Boom->bEnableCameraLag = false;
@@ -1201,13 +1141,7 @@ void APWRVehicle::ApplyCamMode(int32 NewMode)
 		CabinLookPitch = -7.f;
 		bCabinPreviewHold = false;
 		if (DriverPawn) DriverPawn->SetActorHiddenInGame(true);
-		EnsureMirrorsAndGpsSetup();
 	}
-}
-
-void APWRVehicle::OnCamPressed()
-{
-	ApplyCamMode((CamMode + 1) % 3);
 }
 
 void APWRVehicle::EnterCabinImmediate(APawn* Driver, float LookYawDeg, float LookPitchDeg, float PreviewRpm, float PreviewMph)
@@ -1460,20 +1394,10 @@ void APWRVehicle::Enter(APawn* Driver)
 	DriverPawn = Driver;
 	bAIDrive = false;
 	bTrafficPromoted = false;
-	bPolicePursuing = false;
 	ActionState = EPWRCarAction::Entering;
 	ActionTimer = 0.f;
 	bBrokeWindowThisAction = false;
 	bOpenedDoorThisAction = false;
-	bBrakeStopLatched = false;
-	if (APWRCharacter* Ch = Cast<APWRCharacter>(Driver))
-	{
-		bWantFirstPersonOnSeat = Ch->IsFirstPerson();
-	}
-	else
-	{
-		bWantFirstPersonOnSeat = false;
-	}
 
 	// Position camera at a dynamic driver-side 3/4 angle so you clearly WATCH the break-in & door open!
 	if (AController* C = Driver->GetController())
@@ -1511,22 +1435,12 @@ void APWRVehicle::Hijack(APawn* Hijacker)
 	bTrafficPromoted = false;
 
 	DriverPawn = Hijacker;
-	bPolicePursuing = false;
 	ActionState = EPWRCarAction::Hijacking;
 	ActionTimer = 0.f;
 	bBrokeWindowThisAction = false;
 	bOpenedDoorThisAction = false;
 	bPulledVictimThisAction = false;
 	bThrewVictimThisAction = false;
-	bBrakeStopLatched = false;
-	if (APWRCharacter* Ch = Cast<APWRCharacter>(Hijacker))
-	{
-		bWantFirstPersonOnSeat = Ch->IsFirstPerson();
-	}
-	else
-	{
-		bWantFirstPersonOnSeat = false;
-	}
 
 	// Cinematic GTA hijack camera angle framing the driver door!
 	if (AController* C = Hijacker->GetController())
@@ -1674,10 +1588,6 @@ void APWRVehicle::TickCarAction(float Dt)
 				if (UWorld* W = GetWorld()) LastPlayerDriveTime = W->GetTimeSeconds();
 				ActionState = EPWRCarAction::None;
 				CamIdleTimer = 1.6f;
-				if (bWantFirstPersonOnSeat)
-				{
-					ApplyCamMode(2);
-				}
 			}
 		}
 		return;
@@ -1828,10 +1738,6 @@ void APWRVehicle::TickCarAction(float Dt)
 			}
 			ActionState = EPWRCarAction::None;
 			CamIdleTimer = 1.6f;
-			if (bWantFirstPersonOnSeat)
-			{
-				ApplyCamMode(2);
-			}
 		}
 	}
 }
@@ -1951,12 +1857,6 @@ void APWRVehicle::ExitImmediate()
 		C->Possess(D);
 		C->SetControlRotation(FRotator(-8.f, ExitRot.Yaw, 0.f));
 	}
-	// Preserve player's 1st-person preference cleanly on exit!
-	if (APWRCharacter* PC = Cast<APWRCharacter>(D))
-	{
-		if (CamMode == 2) PC->SetFirstPerson(true);
-	}
-	bBrakeStopLatched = false;
 
 	// GTA high-speed bail-out! Roll onto the asphalt AT THE EXACT SPOT YOU JUMPED OUT!
 	if (ExitSpeed > 500.f)
@@ -2108,16 +2008,10 @@ void APWRVehicle::Tick(float Dt)
 
 	if (DriverPawn)
 	{
-		BrakeIn = 0.f; // Player uses ThrottleIn (+/-) with S-brake-to-stop-then-reverse latch
-	}
-	else if (bIsPoliceCruiser && !bWrecked && !bPoliceDismounted && APWRNPC::GetSecurityAlertLevel() > 0)
-	{
-		TickPoliceAI(Dt);
+		BrakeIn = 0.f; // Player uses ThrottleIn (+/-) with stop-to-reverse hysteresis
 	}
 	else if (bAIDrive && !bWrecked)
 	{
-		bPolicePursuing = false;
-		if (bIsPoliceCruiser) bSirenActive = false;
 		TickAI(Dt);
 	}
 	else if (bTrafficPromoted && !bWrecked)
@@ -2165,7 +2059,7 @@ void APWRVehicle::Tick(float Dt)
 	}
 
 	const bool bParkedAtRest = (!DriverPawn && ActionState == EPWRCarAction::None && !bOnFire
-		&& !bAIDrive && !bTrafficPromoted && !bPolicePursuing && !bIsRecharging
+		&& !bAIDrive && !bTrafficPromoted
 		&& Velocity.SizeSquared() < 25.f && AngularVel.SizeSquared() < 0.05f
 		&& FMath::Abs(DoorAngleDeg - DoorTargetDeg) < 0.5f && DoorAutoCloseTimer <= 0.f);
 
@@ -2177,13 +2071,11 @@ void APWRVehicle::Tick(float Dt)
 		{
 			SetActorTickInterval(DesiredTick);
 		}
-		TickFuelAndBattery(Dt);
-		TickPoliceSirenAndLights(Dt);
 		TickVFXAndFire(Dt);
 		return; // Sleeping parked car: skip physics substeps until moved or entered!
 	}
 
-	const bool bFarAI = (!DriverPawn && ActionState == EPWRCarAction::None && !bOnFire && !bPolicePursuing
+	const bool bFarAI = (!DriverPawn && ActionState == EPWRCarAction::None && !bOnFire
 		&& (bAIDrive || bTrafficPromoted) && NearestPlayerDistSq > 12000.f * 12000.f);
 	const float ActiveTickInterval = bFarAI ? 0.05f : 0.f;
 	if (!FMath::IsNearlyEqual(GetActorTickInterval(), ActiveTickInterval, 0.005f))
@@ -2197,27 +2089,40 @@ void APWRVehicle::Tick(float Dt)
 	const float ThrotRate = (FMath::Abs(ThrottleIn) > 0.05f) ? 9.5f : 14.0f;
 	SmoothedThrottle = FMath::FInterpTo(SmoothedThrottle, ThrottleIn, Dt, ThrotRate);
 
-	// Even frame-subdivided physics substeps (120 Hz active, 60 Hz far AI):
-	// Every rendered frame integrates EXACTLY Dt with ZERO accumulator-remainder jitter!
-	const float TargetSubDt = bFarAI ? (1.f / 60.f) : (1.f / 120.f);
-	const int32 NumSubsteps = FMath::Clamp(FMath::CeilToInt(Dt / TargetSubDt), 1, bFarAI ? 3 : 5);
-	const float SubDt = Dt / float(NumSubsteps);
-	for (int32 s = 0; s < NumSubsteps; ++s)
+	// Deterministic fixed-timestep physics accumulator (120 Hz for active cars, 60 Hz for far AI)
+	// Keeps suspension damping, rolling resistance, and brake impulses 100% framerate-independent!
+	const float FixedSubDt = bFarAI ? (1.f / 60.f) : (1.f / 120.f);
+	const int32 MaxSubsteps = bFarAI ? 3 : 6;
+	PhysicsAccum = FMath::Min(PhysicsAccum + Dt, FixedSubDt * float(MaxSubsteps));
+	int32 StepsRun = 0;
+	while (PhysicsAccum >= FixedSubDt && StepsRun < MaxSubsteps)
 	{
-		SimulateSubstep(SubDt);
-		ResolveWorldCollisions(SubDt);
-		ResolveVehicleCollisions(SubDt);
-		ResolvePedestrianHits(SubDt);
+		PhysicsAccum -= FixedSubDt;
+		++StepsRun;
+		SimulateSubstep(FixedSubDt);
+		ResolveWorldCollisions(FixedSubDt);
+		ResolveVehicleCollisions(FixedSubDt);
+		ResolvePedestrianHits(FixedSubDt);
+	}
+	if (StepsRun == 0 && Dt > KINDA_SMALL_NUMBER)
+	{
+		// Ultra-high FPS (>120 Hz): step cleanly with actual Dt so motion stays silky smooth every frame
+		const float StepDt = PhysicsAccum;
+		PhysicsAccum = 0.f;
+		if (StepDt > 0.0005f)
+		{
+			SimulateSubstep(StepDt);
+			ResolveWorldCollisions(StepDt);
+			ResolveVehicleCollisions(StepDt);
+			ResolvePedestrianHits(StepDt);
+		}
 	}
 
-	TickFuelAndBattery(Dt);
-	TickPoliceSirenAndLights(Dt);
 	TickGearboxAndAudio(Dt);
 	TickVFXAndFire(Dt);
 	TickCockpitVisuals(Dt);
 	if (DriverPawn && IsLocallyControlled())
 	{
-		TickMirrorsAndGps(Dt);
 		TickCamera(Dt);
 	}
 }
@@ -2660,82 +2565,69 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 	const float Speed2D = Velocity.Size2D();
 	const bool bCanDrive = (!bWrecked && ActionState == EPWRCarAction::None);
 
-	// Clean S-key Brake-to-Stop-Then-Reverse Latch (press S while moving forward -> stops at 0 and STAYS stopped until S is released and pressed again!)
+	// Clean GTA/Forza stop-to-reverse hysteresis + dedicated AI BrakeIn (eliminates forward/reverse oscillation!)
 	float Gas = 0.f;
 	float ServiceBrake = bCanDrive ? FMath::Clamp(BrakeIn, 0.f, 1.f) : 0.f;
 	const float ThrotUse = DriverPawn ? SmoothedThrottle : ThrottleIn;
 	if (bCanDrive && ServiceBrake < 0.05f)
 	{
-		if (DriverPawn)
+		if (ThrotUse > 0.05f)
 		{
-			// Release latch the instant player lets go of S
-			if (ThrottleIn > -0.05f)
+			if (FwdSpeed < -35.f)
 			{
-				bBrakeStopLatched = false;
+				ServiceBrake = ThrotUse;
+				ReverseHoldTimer = 0.f;
 			}
-			if (ThrotUse > 0.05f)
+			else if (bInReverseDrive && FwdSpeed < 10.f)
 			{
-				bBrakeStopLatched = false;
-				if (FwdSpeed < -30.f)
-				{
-					ServiceBrake = ThrotUse;
-				}
-				else
+				ReverseHoldTimer += SubDt;
+				if (ReverseHoldTimer >= 0.14f)
 				{
 					bInReverseDrive = false;
+					ReverseHoldTimer = 0.f;
 					Gas = ThrotUse;
 				}
-			}
-			else if (ThrottleIn < -0.05f)
-			{
-				if (FwdSpeed > 28.f)
-				{
-					// Moving forward: brake smoothly to 0 and latch so releasing S is required before reversing!
-					ServiceBrake = FMath::Max(0.45f, -ThrotUse);
-					bBrakeStopLatched = true;
-					bInReverseDrive = false;
-				}
-				else if (bBrakeStopLatched)
-				{
-					// Already came to a stop while still holding S -> hold firmly stopped at 0!
-					ServiceBrake = 1.0f;
-					bInReverseDrive = false;
-				}
 				else
 				{
-					// Fresh press of S from a dead stop -> smoothly engage Reverse!
-					bInReverseDrive = true;
-					Gas = ThrotUse * 0.56f;
+					ServiceBrake = 0.85f;
 				}
 			}
 			else
 			{
-				if (FMath::Abs(FwdSpeed) < 20.f) bInReverseDrive = false;
+				bInReverseDrive = false;
+				ReverseHoldTimer = 0.f;
+				Gas = ThrotUse;
+			}
+		}
+		else if (ThrotUse < -0.05f)
+		{
+			if (FwdSpeed > 35.f)
+			{
+				ServiceBrake = -ThrotUse;
+				ReverseHoldTimer = 0.f;
+				bInReverseDrive = false;
+			}
+			else if (!bInReverseDrive)
+			{
+				// Brief 0.18s dead-stop hold before shifting into reverse so braking to a stop NEVER lurches backward!
+				ServiceBrake = 0.90f;
+				ReverseHoldTimer += SubDt;
+				if (ReverseHoldTimer >= 0.18f || (!DriverPawn && AIReverseTimer > 0.f))
+				{
+					bInReverseDrive = true;
+					ReverseHoldTimer = 0.f;
+				}
+			}
+			else
+			{
+				Gas = ThrotUse * 0.56f; // Smooth controlled reverse
 			}
 		}
 		else
 		{
-			// AI driving path
-			if (ThrotUse > 0.05f)
-			{
-				if (FwdSpeed < -35.f) ServiceBrake = ThrotUse;
-				else { bInReverseDrive = false; Gas = ThrotUse; }
-			}
-			else if (ThrotUse < -0.05f)
-			{
-				if (FwdSpeed > 35.f) { ServiceBrake = -ThrotUse; bInReverseDrive = false; }
-				else { bInReverseDrive = true; Gas = ThrotUse * 0.56f; }
-			}
-			else if (FMath::Abs(FwdSpeed) < 20.f)
-			{
-				bInReverseDrive = false;
-			}
+			ReverseHoldTimer = 0.f;
+			if (FMath::Abs(FwdSpeed) < 20.f) bInReverseDrive = false;
 		}
-	}
-	// Out of fuel (gas car) or depleted battery (EUC) -> no engine propulsion!
-	if (EnergyLevel <= 0.001f && DriverPawn)
-	{
-		Gas = 0.f;
 	}
 	bBraking = (ServiceBrake > 0.1f) || (HandbrakeIn > 0.1f);
 	bHandbraking = (HandbrakeIn > 0.1f) && bCanDrive;
@@ -2872,13 +2764,10 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 			{
 				if (W.bDriven && FMath::Abs(Gas) > 0.02f)
 				{
-					// Smooth proportional speed-limiter taper (ZERO bang-bang pulsing/shaking at top speed on EUCs & cars!)
 					const float SpeedCap = (Gas > 0.f) ? MaxSpeedCms : (MaxSpeedCms * 0.34f);
-					const float TaperBand = FMath::Max(180.f, SpeedCap * 0.15f);
-					const float CapFade = FMath::Clamp((SpeedCap - FMath::Abs(FwdSpeed)) / TaperBand, 0.f, 1.f);
-					if (CapFade > 0.001f)
+					if (FMath::Abs(FwdSpeed) < SpeedCap)
 					{
-						LongForce += Gas * CapFade * (EngineForceN * 100.f * 0.26f) * GMult * RpmBand * PowerScale;
+						LongForce += Gas * (EngineForceN * 100.f * 0.26f) * GMult * RpmBand * PowerScale;
 					}
 				}
 				const float BrakeAmt = ServiceBrake + (bRear ? (bHandbraking ? 1.45f : 0.f) : 0.f);
@@ -3172,12 +3061,6 @@ void APWRVehicle::ResolveWorldCollisions(float SubDt)
 		if (N.IsNearlyZero()) N = Hit.ImpactNormal.GetSafeNormal();
 		const float Closing = -FVector::DotProduct(Velocity, N);
 		const bool bUpright = (GetActorUpVector().Z > 0.45f);
-
-		// Physics-driven breakable weak props (poles, signs, bollards, cones, lamps): smash cleanly through & send them flying!
-		if (TryBreakWeakProp(Hit, Closing))
-		{
-			return;
-		}
 
 		// Ignore drivable road slopes / low curbs / road seams so cars NEVER ping-pong on asphalt!
 		if (bUpright && N.Z > 0.55f && Closing < 750.f)
@@ -3834,14 +3717,12 @@ void APWRVehicle::TriggerExplosion()
 	}
 
 	const FVector Loc = GetActorLocation() + FVector(0, 0, 95.f);
-	SpawnDebrisChunks(Loc, FVector::UpVector, 22, false);
-	SpawnSparks(Loc, FVector::UpVector, 34);
-	// Multi-layered realistic explosion fireball + dense billowing black smoke plume!
-	for (int32 i = 0; i < 16; ++i)
+	SpawnDebrisChunks(Loc, FVector::UpVector, 16, false);
+	SpawnSparks(Loc, FVector::UpVector, 24);
+	for (int32 i = 0; i < 9; ++i)
 	{
-		const FVector Off(FMath::FRandRange(-145.f, 145.f), FMath::FRandRange(-105.f, 105.f), FMath::FRandRange(10.f, 125.f));
-		const int32 PType = (i < 7) ? 2 : ((i < 13) ? 1 : 0);
-		SpawnVolumetricPuff(Loc + Off, PType, (i < 7) ? FMath::FRandRange(2.1f, 3.1f) : FMath::FRandRange(2.4f, 3.8f));
+		SpawnVolumetricPuff(Loc + FVector(FMath::FRandRange(-110.f, 110.f), FMath::FRandRange(-85.f, 85.f), FMath::FRandRange(0.f, 75.f)),
+			(i < 5) ? 2 : 1, 2.2f);
 	}
 
 	if (DriverPawn)
@@ -4088,31 +3969,24 @@ void APWRVehicle::TickGearboxAndAudio(float Dt)
 		if (CurrentGear < 1) CurrentGear = 1;
 		const float Lo = (CurrentGear > 1) ? GearTops[CurrentGear - 1] * 0.70f : 0.f;
 		const float Hi = GearTops[FMath::Clamp(CurrentGear, 1, 6)];
-		const float WheelRpm = FMath::Lerp(1350.f, 6750.f, FMath::Clamp((FwdSpd - Lo) / FMath::Max(450.f, Hi - Lo), 0.f, 1.f));
-		const bool bOnGas = (ThrottleIn > 0.08f) && (EnergyLevel > 0.001f);
-		// Realistic automatic transmission torque-converter coupling:
-		// Under throttle, RPM climbs crisply with load; lifting off throttle drops RPM toward smooth coasting/idle!
-		const float CoastRpm = FMath::Lerp(860.f, WheelRpm * 0.52f, FMath::Clamp(FwdSpd / 2800.f, 0.f, 1.f));
-		const float TargetRPM = bOnGas
-			? (WheelRpm + ThrottleIn * 560.f)
-			: FMath::Max(820.f, CoastRpm);
-		EngineRPM = FMath::FInterpTo(EngineRPM, FMath::Clamp(TargetRPM, 780.f, 7250.f), Dt, bOnGas ? 9.5f : 5.2f);
+		const float TargetRPM = FMath::Lerp(1400.f, 6800.f, FMath::Clamp((FwdSpd - Lo) / FMath::Max(450.f, Hi - Lo), 0.f, 1.f))
+			+ FMath::Abs(ThrottleIn) * 520.f;
+		EngineRPM = FMath::FInterpTo(EngineRPM, FMath::Clamp(TargetRPM, 820.f, 7200.f), Dt, 9.f);
 		if (ShiftCooldown <= 0.f)
 		{
-			const float UpshiftRpm = bOnGas ? 6350.f : 3100.f;
-			if (EngineRPM > UpshiftRpm && CurrentGear < 6 && FwdSpd > GearTops[CurrentGear] * (bOnGas ? 0.85f : 0.62f))
+			if (EngineRPM > 6450.f && CurrentGear < 6)
 			{
 				++CurrentGear;
-				EngineRPM = FMath::Max(1100.f, EngineRPM - 1650.f);
+				EngineRPM -= 1750.f;
 				ShiftCooldown = 0.34f;
-				if (bOnGas) ExhaustPopTimer = 0.11f;
-				CamShakeMag = FMath::Max(CamShakeMag, bOnGas ? 0.36f : 0.08f);
+				ExhaustPopTimer = 0.11f; // Crisp upshift exhaust pop!
+				CamShakeMag = FMath::Max(CamShakeMag, 0.38f);
 			}
-			else if ((WheelRpm < 2150.f || (bOnGas && ThrottleIn > 0.85f && WheelRpm < 3000.f)) && CurrentGear > 1)
+			else if (EngineRPM < 2200.f && CurrentGear > 1)
 			{
 				--CurrentGear;
-				EngineRPM = FMath::Min(6200.f, EngineRPM + 1150.f);
-				ShiftCooldown = 0.36f;
+				EngineRPM += 1200.f;
+				ShiftCooldown = 0.34f;
 			}
 		}
 	}
@@ -4152,11 +4026,9 @@ void APWRVehicle::TickGearboxAndAudio(float Dt)
 
 		// Realistic dynamic range: audible warm idle immediately on startup, throaty roar under WOT
 		const float RpmFrac = FMath::Clamp((EffRpm - 800.f) / 6000.f, 0.f, 1.f);
-		const float EnergyScale = (EnergyLevel <= 0.001f) ? 0.0f : 1.0f;
-		const float MasterVol = (bIsElectricCart
+		const float MasterVol = bIsElectricCart
 			? FMath::Lerp(0.18f, 0.72f, FMath::Clamp(SpeedFrac * 0.8f + Load * 0.4f, 0.f, 1.f))
-			: FMath::Lerp(0.54f, 1.15f, Load * 0.65f + RpmFrac * 0.35f) * ShiftDip * StarterFade)
-			* GetVehSfxVol(this) * EnergyScale;
+			: FMath::Lerp(0.54f, 1.15f, Load * 0.65f + RpmFrac * 0.35f) * ShiftDip * StarterFade;
 
 		// Dynamic Low-Pass Filter: clear warm idle & insulated 1st-person cabin, wide-open intake/exhaust roar under load!
 		const float BaseLpf = bIsElectricCart
@@ -4339,32 +4211,6 @@ void APWRVehicle::TickGearboxAndAudio(float Dt)
 
 void APWRVehicle::PlayProceduralOneShot(int32 SoundType, float Intensity)
 {
-	// Prefer studio 44.1 kHz WAV assets in /Game/PWRSite/Audio/SFX/!
-	const float Vol = FMath::Clamp(Intensity, 0.25f, 1.35f) * GetVehSfxVol(this);
-	FString AssetName;
-	switch (SoundType)
-	{
-	case 0: AssetName = FString::Printf(TEXT("sfx_car_crash_%d"), FMath::RandHelper(2)); break;
-	case 1: AssetName = TEXT("sfx_car_horn"); break;
-	case 2: AssetName = TEXT("sfx_glass_shatter"); break;
-	case 3: AssetName = TEXT("sfx_car_explosion"); break;
-	case 4: AssetName = TEXT("sfx_door_slam"); break;
-	case 5: AssetName = TEXT("sfx_door_open"); break;
-	case 6: AssetName = TEXT("sfx_punch_thud_0"); break;
-	case 7: AssetName = TEXT("sfx_punch_thud_1"); break;
-	case 8: AssetName = TEXT("sfx_pole_snap"); break;
-	default: break;
-	}
-	if (!AssetName.IsEmpty())
-	{
-		const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/SFX/%s.%s"), *AssetName, *AssetName);
-		if (USoundBase* StudioWav = LoadObject<USoundBase>(nullptr, *Path))
-		{
-			UGameplayStatics::PlaySoundAtLocation(this, StudioWav, GetActorLocation(), Vol, FMath::FRandRange(0.95f, 1.05f));
-			return;
-		}
-	}
-
 	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
 	constexpr int32 SR = 22050;
 	Wave->SetSampleRate(SR);
@@ -4626,530 +4472,5 @@ void APWRVehicle::TickCamera(float Dt)
 		}
 		Cam->SetRelativeLocation(Offset);
 		CamShakeMag = FMath::FInterpTo(CamShakeMag, 0.f, Dt, 8.5f);
-	}
-}
-
-// ============================================================================
-// Fuel Levels (Cars) & Battery Power + Automatic Charging Stalls (EUCs)
-// ============================================================================
-
-void APWRVehicle::TickFuelAndBattery(float Dt)
-{
-	if (bWrecked)
-	{
-		bIsRecharging = false;
-		return;
-	}
-
-	if (bIsElectricCart)
-	{
-		// Check if parked/stopped near any plant EUC charging stall / cart bay!
-		const FVector Loc = GetActorLocation();
-		const float Xm = Loc.X * 0.01f;
-		const float Ym = -Loc.Y * 0.01f;
-		const bool bNearBay =
-			(Xm > -72.f && Xm < -44.f && Ym > -34.f && Ym < -8.f)          // Control Bldg EUC Charging Bay
-			|| (Xm > -24.f && Xm < 8.f && Ym > -172.f && Ym < -140.f)      // SAF Plaza Cart Charging Pad
-			|| (Xm > 26.f && Xm < 62.f && FMath::Abs(Ym) > 12.f && FMath::Abs(Ym) < 38.f) // Turbine / Yard Charging Stalls
-			|| (Xm > -68.f && Xm < -46.f && FMath::Abs(Ym) > 54.f && FMath::Abs(Ym) < 78.f); // RCA Entry Cart Stalls
-
-		if (bNearBay && Velocity.Size2D() < 85.f && EnergyLevel < 0.999f)
-		{
-			bIsRecharging = true;
-			EnergyLevel = FMath::Min(1.f, EnergyLevel + Dt * 0.14f); // Full recharge in ~7 seconds!
-		}
-		else
-		{
-			bIsRecharging = false;
-			if (DriverPawn && FMath::Abs(ThrottleIn) > 0.05f)
-			{
-				// Realistic battery drain while driving an EUC
-				EnergyLevel = FMath::Max(0.f, EnergyLevel - Dt * (0.0005f + 0.0022f * FMath::Abs(ThrottleIn)));
-			}
-		}
-	}
-	else
-	{
-		bIsRecharging = false;
-		if (DriverPawn)
-		{
-			// Realistic fuel consumption (idling sips fuel, full throttle burns faster!)
-			const float Load = FMath::Clamp(FMath::Abs(ThrottleIn), 0.f, 1.f);
-			EnergyLevel = FMath::Max(0.f, EnergyLevel - Dt * (0.00014f + 0.00155f * Load));
-		}
-	}
-}
-
-// ============================================================================
-// Police Interceptor Lightbar, Sirens & Full Pursuit / PIT / Dismount Arrest AI
-// ============================================================================
-
-void APWRVehicle::TickPoliceSirenAndLights(float Dt)
-{
-	const bool bActive = bIsPoliceCruiser && !bWrecked && (bSirenActive || bPolicePursuing);
-	if (PoliceLightRed && PoliceLightBlue)
-	{
-		PoliceLightRed->SetVisibility(bActive);
-		PoliceLightBlue->SetVisibility(bActive);
-		if (bActive)
-		{
-			const float T = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
-			const float Phase = FMath::Fmod(T * 5.2f, 2.f);
-			const bool bRedOn = (Phase < 1.f);
-			const float DoubleFlash = (FMath::Fmod(Phase, 0.5f) < 0.28f) ? 1.f : 0.15f;
-			PoliceLightRed->SetIntensity(bRedOn ? (18500.f * DoubleFlash) : 600.f);
-			PoliceLightBlue->SetIntensity(!bRedOn ? (18500.f * DoubleFlash) : 600.f);
-		}
-		else
-		{
-			PoliceLightRed->SetIntensity(0.f);
-			PoliceLightBlue->SetIntensity(0.f);
-		}
-	}
-
-	if (SirenAudio)
-	{
-		if (bActive)
-		{
-			if (!SirenAudio->GetSound())
-			{
-				if (USoundBase* Wail = LoadObject<USoundBase>(nullptr, TEXT("/Game/PWRSite/Audio/SFX/sfx_police_siren_wail.sfx_police_siren_wail")))
-				{
-					SirenAudio->SetSound(Wail);
-				}
-			}
-			SirenAudio->SetVolumeMultiplier(0.72f * GetVehSfxVol(this));
-			if (SirenAudio->GetSound() && !SirenAudio->IsPlaying())
-			{
-				SirenAudio->Play();
-			}
-		}
-		else if (SirenAudio->IsPlaying())
-		{
-			SirenAudio->Stop();
-		}
-	}
-}
-
-void APWRVehicle::TickPoliceAI(float Dt)
-{
-	UWorld* W = GetWorld();
-	if (!W) return;
-
-	// Locate the wanted player (either on foot or inside a fleeing vehicle!)
-	APawn* TargetPawn = nullptr;
-	APWRCharacter* TargetChar = nullptr;
-	APWRVehicle* TargetVeh = nullptr;
-	if (APlayerController* PC = W->GetFirstPlayerController())
-	{
-		TargetPawn = PC->GetPawn();
-		TargetChar = Cast<APWRCharacter>(TargetPawn);
-		TargetVeh = Cast<APWRVehicle>(TargetPawn);
-	}
-	if (!TargetPawn || (TargetChar && TargetChar->IsArrested()))
-	{
-		bPolicePursuing = false;
-		bSirenActive = false;
-		ThrottleIn = 0.f;
-		BrakeIn = 0.8f;
-		return;
-	}
-
-	EnsureNPCDriver();
-	bPolicePursuing = true;
-	bSirenActive = true;
-	bHeadlightsOn = true;
-	OnRep_Headlights();
-	PoliceCalloutTimer = FMath::Max(0.f, PoliceCalloutTimer - Dt);
-	PolicePitTimer = FMath::Max(0.f, PolicePitTimer - Dt);
-
-	const FVector MyLoc = GetActorLocation();
-	const FVector TgtLoc = TargetPawn->GetActorLocation();
-	const FVector ToTgt = TgtLoc - MyLoc;
-	const float Dist = ToTgt.Size2D();
-	const FVector Fwd = GetActorForwardVector().GetSafeNormal2D();
-	const FVector Right = GetActorRightVector().GetSafeNormal2D();
-
-	// Periodic coordinated Police PA / radio callouts!
-	if (PoliceCalloutTimer <= 0.f && SeatedNPCDriver && Dist < 12000.f)
-	{
-		PoliceCalloutTimer = FMath::FRandRange(8.5f, 13.5f);
-		if (TargetVeh)
-		{
-			static const TCHAR* ChaseLines[3] = {
-				TEXT("Plant Security! Pull that vehicle over right now!"),
-				TEXT("Stop the car immediately — you are under pursuit by Site Security!"),
-				TEXT("Unit Four in active pursuit! Suspect refusing to yield — moving to intercept!"),
-			};
-			const int32 Idx = FMath::RandHelper(3);
-			SeatedNPCDriver->SpeakPriorityLine(FString::Printf(TEXT("police_chase_%d"), Idx), ChaseLines[Idx], FColor(115, 195, 255), 4.8f);
-		}
-		else
-		{
-			static const TCHAR* StopLines[2] = {
-				TEXT("Freeze! Hands up — stop running right now!"),
-				TEXT("Plant Security! Get on the ground — do not move!"),
-			};
-			const int32 Idx = FMath::RandHelper(2);
-			SeatedNPCDriver->SpeakPriorityLine(FString::Printf(TEXT("police_stop_%d"), Idx), StopLines[Idx], FColor(115, 195, 255), 4.5f);
-		}
-	}
-
-	// If suspect is on foot within 18m OR in a stopped/wrecked car within 14m: brake hard & DISMOUNT to arrest!
-	const bool bSuspectStopped = (TargetChar != nullptr)
-		|| (TargetVeh && (TargetVeh->bWrecked || TargetVeh->SpeedCms() < 260.f));
-	if (bSuspectStopped && Dist < (TargetChar ? 1850.f : 1400.f))
-	{
-		ThrottleIn = 0.f;
-		BrakeIn = 1.0f;
-		HandbrakeIn = 1.0f;
-		SteerIn = 0.f;
-
-		if (Velocity.Size2D() < 240.f && SeatedNPCDriver)
-		{
-			bPoliceDismounted = true;
-			bAIDrive = false;
-			bTrafficPromoted = false;
-			bHasNPCDriver = false;
-			if (!bDoorDetached)
-			{
-				DoorTargetDeg = 68.f;
-				PlayProceduralOneShot(5, 0.9f);
-			}
-
-			APWRNPC* Off = SeatedNPCDriver;
-			SeatedNPCDriver = nullptr;
-			FVector ExitLoc;
-			FRotator ExitRot;
-			ComputeCleanExitTransform(ExitLoc, ExitRot);
-			Off->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
-			Off->SetActorLocationAndRotation(ExitLoc, ExitRot, false, nullptr, ETeleportType::TeleportPhysics);
-			Off->SetActorEnableCollision(true);
-			SetCharacterSeatedVisuals(Off, false);
-			if (Off->GetCapsuleComponent()) Off->GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-			if (Off->GetCharacterMovement()) Off->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
-
-			static const TCHAR* DismountLines[2] = {
-				TEXT("Suspect boxed in! Stepping out to make the arrest!"),
-				TEXT("I'm out of the cruiser — stop right there and put your hands up!"),
-			};
-			const int32 Idx = FMath::RandHelper(2);
-			Off->SpeakPriorityLine(FString::Printf(TEXT("police_dismount_%d"), Idx), DismountLines[Idx], FColor(115, 200, 255), 4.8f);
-			// Notify officer of suspect so they immediately sprint & arrest!
-			Off->OnWorldEvent(TgtLoc, 2, TargetPawn);
-			return;
-		}
-		return;
-	}
-
-	// High-speed pursuit intercept + PIT maneuver targeting!
-	FVector AimPoint = TgtLoc;
-	if (TargetVeh)
-	{
-		const FVector TgtVel = TargetVeh->GetVelocityVec();
-		const float LeadTime = FMath::Clamp(Dist / FMath::Max(1600.f, Velocity.Size2D() + 600.f), 0.15f, 1.4f);
-		AimPoint = TgtLoc + TgtVel * LeadTime;
-
-		// Close behind a fleeing vehicle -> aim slightly for rear quarter panel to execute a realistic PIT spin-out!
-		if (Dist < 1200.f && TargetVeh->SpeedCms() > 450.f)
-		{
-			const FVector TgtRight = TargetVeh->GetActorRightVector().GetSafeNormal2D();
-			const float SideSign = (FVector::DotProduct(MyLoc - TgtLoc, TgtRight) >= 0.f) ? 1.f : -1.f;
-			AimPoint = TgtLoc - TargetVeh->GetActorForwardVector().GetSafeNormal2D() * 175.f + TgtRight * (SideSign * 140.f);
-			if (PolicePitTimer <= 0.f && Dist < 720.f && SeatedNPCDriver)
-			{
-				PolicePitTimer = 11.f;
-				static const TCHAR* PitLines[2] = {
-					TEXT("Executing PIT maneuver — clear the lane!"),
-					TEXT("Closing in on rear quarter — taking the vehicle down!"),
-				};
-				const int32 Idx = FMath::RandHelper(2);
-				SeatedNPCDriver->SpeakPriorityLine(FString::Printf(TEXT("police_pit_%d"), Idx), PitLines[Idx], FColor(120, 205, 255), 4.5f);
-			}
-		}
-	}
-
-	// Reverse recovery if stuck against a wall/obstacle during chase
-	if (Velocity.Size2D() < 120.f && FMath::Abs(ThrottleIn) > 0.3f)
-	{
-		AIStuckTimer += Dt;
-		if (AIStuckTimer > 1.3f)
-		{
-			AIReverseTimer = 1.15f;
-			AIStuckTimer = 0.f;
-		}
-	}
-	else
-	{
-		AIStuckTimer = FMath::Max(0.f, AIStuckTimer - Dt * 2.f);
-	}
-
-	if (AIReverseTimer > 0.f)
-	{
-		AIReverseTimer -= Dt;
-		ThrottleIn = -0.75f;
-		BrakeIn = 0.f;
-		HandbrakeIn = 0.f;
-		SteerIn = -FMath::Sign(FVector::DotProduct((AimPoint - MyLoc).GetSafeNormal2D(), Right));
-		return;
-	}
-
-	const FVector DesiredDir = (AimPoint - MyLoc).GetSafeNormal2D();
-	const float FwdDot = FVector::DotProduct(Fwd, DesiredDir);
-	const float RightDot = FVector::DotProduct(Right, DesiredDir);
-	SteerIn = FMath::Clamp(RightDot * 2.1f, -1.f, 1.f);
-	HandbrakeIn = 0.f;
-
-	if (FwdDot < -0.25f && Dist < 2400.f)
-	{
-		// Sharp turnaround needed
-		BrakeIn = (Velocity.Size2D() > 350.f) ? 0.8f : 0.f;
-		ThrottleIn = (Velocity.Size2D() <= 350.f) ? -0.65f : 0.f;
-		SteerIn = -FMath::Sign(RightDot != 0.f ? RightDot : 1.f);
-	}
-	else
-	{
-		BrakeIn = (FwdDot < 0.45f && Velocity.Size2D() > 1400.f) ? 0.55f : 0.f;
-		ThrottleIn = (BrakeIn > 0.1f) ? 0.f : 1.0f;
-	}
-}
-
-// ============================================================================
-// Physics-Driven Breakable Weak Props (Light Poles, Sign Posts, Bollards)
-// ============================================================================
-
-bool APWRVehicle::TryBreakWeakProp(const FHitResult& Hit, float ClosingCms)
-{
-	if (ClosingCms < 360.f || !GetWorld()) return false;
-	UPrimitiveComponent* Comp = Hit.GetComponent();
-	if (!Comp) return false;
-
-	FString NameStr = Comp->GetName();
-	if (AActor* HitAct = Hit.GetActor()) NameStr += TEXT(" ") + HitAct->GetName();
-	UStaticMesh* Mesh = nullptr;
-	if (UStaticMeshComponent* SMC = Cast<UStaticMeshComponent>(Comp))
-	{
-		Mesh = SMC->GetStaticMesh();
-		if (Mesh) NameStr += TEXT(" ") + Mesh->GetName();
-	}
-
-	// Exclude massive industrial/structural objects (transmission towers, buildings, containment, walls, bridges)
-	if (NameStr.Contains(TEXT("tower"), ESearchCase::IgnoreCase)
-		|| NameStr.Contains(TEXT("wall"), ESearchCase::IgnoreCase)
-		|| NameStr.Contains(TEXT("bldg"), ESearchCase::IgnoreCase)
-		|| NameStr.Contains(TEXT("terrain"), ESearchCase::IgnoreCase)
-		|| NameStr.Contains(TEXT("road"), ESearchCase::IgnoreCase)
-		|| NameStr.Contains(TEXT("transformer"), ESearchCase::IgnoreCase)
-		|| NameStr.Contains(TEXT("substation"), ESearchCase::IgnoreCase))
-	{
-		return false;
-	}
-
-	const bool bIsWeakProp =
-		NameStr.Contains(TEXT("bollard"), ESearchCase::IgnoreCase)
-		|| NameStr.Contains(TEXT("sign"), ESearchCase::IgnoreCase)
-		|| NameStr.Contains(TEXT("lamp"), ESearchCase::IgnoreCase)
-		|| NameStr.Contains(TEXT("lightpole"), ESearchCase::IgnoreCase)
-		|| NameStr.Contains(TEXT("street_light"), ESearchCase::IgnoreCase)
-		|| NameStr.Contains(TEXT("cone"), ESearchCase::IgnoreCase)
-		|| NameStr.Contains(TEXT("hydrant"), ESearchCase::IgnoreCase)
-		|| NameStr.Contains(TEXT("mailbox"), ESearchCase::IgnoreCase)
-		|| NameStr.Contains(TEXT("trash"), ESearchCase::IgnoreCase)
-		|| NameStr.Contains(TEXT("pole"), ESearchCase::IgnoreCase);
-
-	if (!bIsWeakProp) return false;
-
-	// Only knock over reasonably sized props (max extent < 8.5m, never giant site-wide merged meshes!)
-	const FBoxSphereBounds Bounds = Comp->CalcBounds(Comp->GetComponentTransform());
-	const bool bIsHISM = Cast<UHierarchicalInstancedStaticMeshComponent>(Comp) != nullptr;
-	if (!bIsHISM && Bounds.BoxExtent.GetMax() > 850.f) return false;
-
-	FTransform PropXF = Comp->GetComponentTransform();
-	UMaterialInterface* PropMat = Comp->GetMaterial(0);
-
-	if (UHierarchicalInstancedStaticMeshComponent* HISM = Cast<UHierarchicalInstancedStaticMeshComponent>(Comp))
-	{
-		if (Hit.Item == INDEX_NONE) return false;
-		if (!HISM->GetInstanceTransform(Hit.Item, PropXF, true)) return false;
-		HISM->RemoveInstance(Hit.Item);
-	}
-	else
-	{
-		Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Comp->SetVisibility(false, true);
-	}
-
-	// Spawn a flying, toppling physics-driven copy of the knocked-over pole/sign/bollard!
-	if (Mesh && GActiveDebrisCount < 85)
-	{
-		FActorSpawnParameters SP;
-		SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		if (APWRCarDebris* Flying = GetWorld()->SpawnActor<APWRCarDebris>(APWRCarDebris::StaticClass(), PropXF.GetLocation(), PropXF.Rotator(), SP))
-		{
-			const FVector LaunchDir = (Velocity.GetSafeNormal2D() + FVector(0.f, 0.f, 0.32f)).GetSafeNormal();
-			const FVector LaunchVel = LaunchDir * FMath::Clamp(ClosingCms * 0.85f, 380.f, 1650.f);
-			const FVector Spin(FMath::FRandRange(-280.f, 280.f), FMath::FRandRange(220.f, 440.f), FMath::FRandRange(-180.f, 180.f));
-			Flying->InitChunk(Mesh, PropMat, PropXF.GetScale3D(), LaunchVel, Spin, 9.5f, true);
-		}
-	}
-
-	// Realistic slight speed scrub + metallic snap audio + sparks!
-	Velocity *= 0.90f;
-	PlayProceduralOneShot(8, FMath::Clamp(ClosingCms / 1100.f, 0.45f, 1.15f));
-	SpawnSparks(Hit.ImpactPoint, -Velocity.GetSafeNormal2D(), 8);
-	CamShakeMag = FMath::Max(CamShakeMag, FMath::Clamp(ClosingCms / 950.f, 0.5f, 2.2f));
-	return true;
-}
-
-// ============================================================================
-// Real Reflective Rearview & Side Mirrors + Live Moving GPS Map (SceneCapture2D)
-// Bound directly onto exact UV-mapped car_mirror_rear / car_mirror_left /
-// car_mirror_right / car_infotainment slots — ZERO floating planes!
-// ============================================================================
-
-void APWRVehicle::EnsureMirrorsAndGpsSetup()
-{
-	if (bMirrorsInit || !Body || !GetWorld()) return;
-	bMirrorsInit = true;
-
-	UMaterialInterface* BaseDisp = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PWRSite/Materials/M_CarDisplay.M_CarDisplay"));
-	if (!BaseDisp) return;
-
-	auto MakeCaptureAndMID = [&](const TCHAR* Name, int32 ResX, int32 ResY,
-		const FVector& CapLoc, const FRotator& CapRot, float FovDeg, bool bOrtho, float OrthoW, bool bHideSelf,
-		TObjectPtr<UTextureRenderTarget2D>& OutRT,
-		TObjectPtr<USceneCaptureComponent2D>& OutCap,
-		TObjectPtr<UMaterialInstanceDynamic>& OutMID)
-	{
-		OutRT = NewObject<UTextureRenderTarget2D>(this);
-		OutRT->RenderTargetFormat = RTF_RGBA8;
-		OutRT->InitAutoFormat(ResX, ResY);
-		OutRT->UpdateResourceImmediate(true);
-
-		OutCap = NewObject<USceneCaptureComponent2D>(this, FName(*FString::Printf(TEXT("Cap_%s"), Name)));
-		OutCap->SetupAttachment(Body);
-		OutCap->SetRelativeLocation(CapLoc);
-		OutCap->SetRelativeRotation(CapRot);
-		OutCap->TextureTarget = OutRT;
-		OutCap->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
-		OutCap->bCaptureEveryFrame = false;
-		OutCap->bCaptureOnMovement = false;
-		if (bOrtho)
-		{
-			OutCap->ProjectionType = ECameraProjectionMode::Orthographic;
-			OutCap->OrthoWidth = OrthoW;
-		}
-		else
-		{
-			OutCap->FOVAngle = FovDeg;
-		}
-		OutCap->ShowFlags.SetAtmosphere(true);
-		OutCap->ShowFlags.SetFog(false);
-		OutCap->ShowFlags.SetMotionBlur(false);
-		OutCap->ShowFlags.SetBloom(false);
-		if (bHideSelf)
-		{
-			OutCap->HiddenActors.Add(this);
-		}
-		OutCap->RegisterComponent();
-
-		OutMID = UMaterialInstanceDynamic::Create(BaseDisp, this);
-		if (OutMID)
-		{
-			OutMID->SetTextureParameterValue(TEXT("ScreenTex"), OutRT);
-			// Balanced LDR emissive multiplier so mirrors & overhead GPS map stay crisp in midday sun
-			OutMID->SetScalarParameterValue(TEXT("BacklightBoost"), bOrtho ? 0.56f : 0.48f);
-			OutMID->SetScalarParameterValue(TEXT("Rough"), bOrtho ? 0.10f : 0.03f);
-		}
-	};
-
-	const float EyeX = DriverEyeRelPos.X;
-	const float EyeZ = DriverEyeRelPos.Z;
-
-	// 1) Center Cabin Rearview Mirror (looking straight back -X)
-	MakeCaptureAndMID(TEXT("RearMirror"), 256, 96,
-		FVector(-HullHalfExtents.X * 0.45f, 0.f, EyeZ + 18.f), FRotator(-2.f, 180.f, 0.f), 58.f, false, 0.f, true,
-		RearMirrorRT, RearMirrorCapture, RearMirrorMID);
-
-	// 2) Left Side Mirror (driver door outside mirror looking rear-left)
-	MakeCaptureAndMID(TEXT("SideMirrorL"), 192, 112,
-		FVector(EyeX + 46.f, -HullHalfExtents.Y - 18.f, EyeZ - 14.f), FRotator(-2.f, -166.f, 0.f), 54.f, false, 0.f, true,
-		SideMirrorLRT, SideMirrorLCapture, SideMirrorLMID);
-
-	// 3) Right Side Mirror (passenger side outside mirror looking rear-right)
-	MakeCaptureAndMID(TEXT("SideMirrorR"), 192, 112,
-		FVector(EyeX + 46.f, HullHalfExtents.Y + 18.f, EyeZ - 14.f), FRotator(-2.f, 166.f, 0.f), 54.f, false, 0.f, true,
-		SideMirrorRRT, SideMirrorRCapture, SideMirrorRMID);
-
-	// 4) Live Moving GPS / Site Navigation Map on center infotainment slot (cars only — carts use EV LCD dash)
-	if (!bIsElectricCart)
-	{
-		MakeCaptureAndMID(TEXT("GpsMap"), 320, 180,
-			FVector(0.f, 0.f, 14500.f), FRotator(-90.f, 0.f, 0.f), 90.f, true, 16000.f, false,
-			GpsMapRT, GpsMapCapture, GpsMapMID);
-	}
-}
-
-void APWRVehicle::TickMirrorsAndGps(float Dt)
-{
-	const bool bShow = (CamMode == 2 && DriverPawn != nullptr && IsLocallyControlled());
-
-	auto ApplySlotMat = [](UStaticMeshComponent* Comp, const FName SlotName, UMaterialInterface* Mat)
-	{
-		if (!Comp || !Mat) return;
-		const int32 Idx = Comp->GetMaterialIndex(SlotName);
-		if (Idx != INDEX_NONE)
-		{
-			Comp->SetMaterial(Idx, Mat);
-		}
-	};
-
-	if (!bShow)
-	{
-		if (bMirrorsBound)
-		{
-			bMirrorsBound = false;
-			ApplySlotMat(Body, TEXT("car_mirror_rear"), LoadCarMI(TEXT("MI_car_mirror_rear")));
-			ApplySlotMat(Body, TEXT("car_mirror_right"), LoadCarMI(TEXT("MI_car_mirror_right")));
-			ApplySlotMat(Body, TEXT("car_mirror_left"), LoadCarMI(TEXT("MI_car_mirror_left")));
-			ApplySlotMat(DoorL, TEXT("car_mirror_left"), LoadCarMI(TEXT("MI_car_mirror_left")));
-			if (!bIsElectricCart)
-			{
-				ApplySlotMat(Body, TEXT("car_infotainment"), LoadCarMI(TEXT("MI_car_infotainment")));
-			}
-		}
-		return;
-	}
-
-	if (!bMirrorsInit) EnsureMirrorsAndGpsSetup();
-
-	if (!bMirrorsBound && bMirrorsInit)
-	{
-		bMirrorsBound = true;
-		ApplySlotMat(Body, TEXT("car_mirror_rear"), RearMirrorMID);
-		ApplySlotMat(Body, TEXT("car_mirror_right"), SideMirrorRMID);
-		ApplySlotMat(Body, TEXT("car_mirror_left"), SideMirrorLMID);
-		ApplySlotMat(DoorL, TEXT("car_mirror_left"), SideMirrorLMID);
-		if (!bIsElectricCart)
-		{
-			ApplySlotMat(Body, TEXT("car_infotainment"), GpsMapMID);
-		}
-		MirrorCaptureAccum = 1.f; // capture immediately on entering 1st person!
-	}
-
-	// Capture at smooth 20 Hz while in 1st-person cabin view (crisp live mirrors & moving GPS with tiny GPU cost!)
-	MirrorCaptureAccum += Dt;
-	if (MirrorCaptureAccum < 0.05f) return;
-	MirrorCaptureAccum = 0.f;
-
-	if (RearMirrorCapture)  RearMirrorCapture->CaptureScene();
-	if (SideMirrorLCapture) SideMirrorLCapture->CaptureScene();
-	if (SideMirrorRCapture) SideMirrorRCapture->CaptureScene();
-	if (GpsMapCapture)
-	{
-		// Keep GPS orthographic camera straight overhead looking down, heading-up with the vehicle!
-		GpsMapCapture->SetWorldLocation(GetActorLocation() + FVector(0.f, 0.f, 14500.f));
-		GpsMapCapture->SetWorldRotation(FRotator(-90.f, GetActorRotation().Yaw, 0.f));
-		GpsMapCapture->CaptureScene();
 	}
 }

@@ -218,20 +218,13 @@ def plan_corridors():
         P = d['P']
         z = smooth(hz(P), 8 if d['w'] > 9 else 6)
         small = d['hw'] in ('path', 'track', 'cycleway')
-        # Stamp terrain 0.16 m BELOW smoothed road profile across a wider flat bench so 6 m DEM triangles
-        # NEVER poke up through the asphalt surface on hills or curves!
-        z_sub = z - (0.10 if small else 0.16)
-        hf.add_corridor(P, z_sub, d['w'] / 2 + (1.2 if small else 2.8), flat=4.6, blend=9.0 if small else 15.0)
+        hf.add_corridor(P, z, d['w'] / 2 + (1.0 if small else 2.4), flat=4.0, blend=8.0 if small else 14.0)
         d['zprof'] = z
         n += 1
-    # North graded access road connecting Old Pacific Highway into the plant (smooth Catmull spline + depressed wide corridor)
-    ac_ctrl = [(-186.0, -252.0), (-162.0, -250.0), (-124.0, -238.0), (-102.0, -214.0), (-88.0, -189.0), (-84.0, -168.0)]
+    # the graded access road into the plant (smooth Catmull spline + wide corridor so zero hillside pokes through asphalt!)
+    ac_ctrl = [(-162.0, -250.0), (-124.0, -238.0), (-102.0, -214.0), (-88.0, -189.0), (-84.0, -168.0)]
     ac = dens([(p[0], p[1]) for p in catmull(ac_ctrl, 6)], 3.0)
-    hf.add_corridor(ac, smooth(hz(ac), 5) - 0.22, 8.2, flat=5.8, blend=16.0)
-    # South graded plant exit road up the bluff directly onto Old Pacific Highway
-    sx_ctrl = [(-189.0, 206.0), (-164.0, 200.0), (-132.0, 194.0), (-102.0, 180.0), (-82.0, 166.0), (-64.0, 159.0)]
-    sx = dens([(p[0], p[1]) for p in catmull(sx_ctrl, 6)], 3.0)
-    hf.add_corridor(sx, smooth(hz(sx), 5) - 0.22, 8.0, flat=5.8, blend=16.0)
+    hf.add_corridor(ac, smooth(hz(ac), 5), 7.4, flat=4.8, blend=14.0)
     for i, r in enumerate(W['rails']):
         d = _rail_prep(i, r)
         if d is None or d['bridge']:
@@ -259,24 +252,24 @@ def build_roads(rng):
             z = np.maximum(z, zt)
             z = z + 0.08
         else:
-            # Smooth graded corridor profile guaranteed cleanly ABOVE stamped terrain (zero dirt poking over asphalt!)
-            # with deep sloped shoulder embankments seated solidly into terrain (zero floating edges or holes!).
+            # Use the smooth graded corridor profile blended gently with terrain so roads ride silky smooth
+            # without washboard bumps or floating 18 cm above the earth!
             z_smooth = smooth(zt, 6 if w > 9 else 4)
             if 'zprof' in d and len(d['zprof']) == len(P):
                 z_base = 0.55 * d['zprof'] + 0.45 * z_smooth
             else:
                 z_base = z_smooth
-            z = np.maximum(z_base, zt) + (0.14 if paved else 0.10)
+            z = np.maximum(z_base, zt - 0.04) + 0.075
         P3 = [(P[i][0], P[i][1], float(z[i])) for i in range(len(P))]
         # Embedded sloped shoulder skirts seat every road solidly into terrain with ZERO floating edges!
         if bridge:
             emit('GRoad', P3, w, mat, skirt=0.0)
         elif paved:
             sk_mat = 'asphalt' if hw == 'motorway' else 'gravel_white'
-            sk_w = 1.35 if hw == 'motorway' else 0.95
-            emit('GRoad', P3, w, mat, skirt=0.95, skirt_w=sk_w, skirt_mat=sk_mat, ground_fn=_ground_many)
+            sk_w = 1.15 if hw == 'motorway' else 0.75
+            emit('GRoad', P3, w, mat, skirt=0.55, skirt_w=sk_w, skirt_mat=sk_mat, ground_fn=_ground_many)
         else:
-            emit('GRoad', P3, w, mat, skirt=0.55, skirt_w=0.65, skirt_mat='dirt', ground_fn=_ground_many)
+            emit('GRoad', P3, w, mat, skirt=0.30, skirt_w=0.50, skirt_mat='dirt', ground_fn=_ground_many)
         OCC.line(P, w / 2 + 2.5)
         nroad += 1
         zm = 0.024

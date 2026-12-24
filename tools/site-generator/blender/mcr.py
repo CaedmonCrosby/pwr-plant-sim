@@ -79,43 +79,42 @@ def _console_bay(mb, cx, cy, z0, yaw_deg, width=2.55, label="RCS CONTROL", rng=N
     box(loc, 0.085, 0.0, 1.62, 0.018, W - 0.06, 0.024, 'mcr_trim_alum')
 
     # Populate Upper Vertical Face (z: 1.68..2.04) with analog dial gauges, edgewise vertical meters & digital LED readouts
-    # Clean 1.8 cm+ layer separation between panel (0.08), bezel (0.105), dial face (0.125), and pointer/bar (0.142) -> ZERO Z-fighting!
     n_inst = max(4, int(W / 0.36))
     for k in range(n_inst):
         yy = -W * 0.42 + (k + 0.5) * (W * 0.84 / n_inst)
         if k % 3 == 0:
             # Square recessed black bezel + glowing white circular dial gauge + pointer needle
-            box(loc, 0.095, yy, 1.72, 0.030, 0.22, 0.24, 'mcr_bench_dark')       # front at 0.110
-            box(loc, 0.119, yy, 1.75, 0.016, 0.17, 0.18, 'mcr_dial_face')        # 0.111..0.127
-            box(loc, 0.135, yy, 1.83, 0.012, 0.014, 0.075, 'paint_red', rot=0.0) # 0.129..0.141
+            box(loc, 0.09, yy, 1.72, 0.035, 0.22, 0.24, 'mcr_bench_dark')
+            box(loc, 0.105, yy, 1.75, 0.015, 0.17, 0.18, 'mcr_dial_face')
+            box(loc, 0.114, yy, 1.83, 0.008, 0.014, 0.075, 'paint_red', rot=0.0)
         elif k % 3 == 1:
             # Dual vertical edgewise bar-graph meters with luminous green/amber bars
             for dy_m in (-0.06, 0.06):
-                box(loc, 0.095, yy + dy_m, 1.70, 0.030, 0.09, 0.28, 'mcr_bench_dark')
-                box(loc, 0.119, yy + dy_m, 1.72, 0.016, 0.055, 0.23, 'mcr_dial_face')
+                box(loc, 0.09, yy + dy_m, 1.70, 0.032, 0.09, 0.28, 'mcr_bench_dark')
+                box(loc, 0.104, yy + dy_m, 1.72, 0.012, 0.055, 0.23, 'mcr_dial_face')
                 bar_h = rng.uniform(0.08, 0.19)
-                box(loc, 0.135, yy + dy_m, 1.73, 0.012, 0.022, bar_h, 'mcr_led_green' if bar_h < 0.16 else 'mcr_led_amber')
+                box(loc, 0.110, yy + dy_m, 1.73, 0.008, 0.022, bar_h, 'mcr_led_green' if bar_h < 0.16 else 'mcr_led_amber')
         else:
             # Digital Process Indicator readout box
-            box(loc, 0.095, yy, 1.74, 0.030, 0.24, 0.18, 'mcr_bench_dark')
-            box(loc, 0.120, yy, 1.78, 0.016, 0.18, 0.09, rng.choice(['mcr_crt_green', 'mcr_crt_cyan', 'mcr_led_amber']))
+            box(loc, 0.09, yy, 1.74, 0.035, 0.24, 0.18, 'mcr_bench_dark')
+            box(loc, 0.108, yy, 1.78, 0.010, 0.18, 0.09, rng.choice(['mcr_crt_green', 'mcr_crt_cyan', 'mcr_led_amber']))
 
     # Populate Lower Vertical Face (z: 1.18..1.58) with CRT/SCADA Plant Process Monitor + Dual-Pen Strip Chart Recorders!
     # Left: glowing Plant Process Computer CRT/LCD monitor
-    box(loc, 0.100, -W * 0.23, 1.22, 0.040, 0.56, 0.36, 'mcr_bench_dark')         # front at 0.120
-    box(loc, 0.131, -W * 0.23, 1.25, 0.016, 0.48, 0.29, rng.choice(['mcr_crt_cyan', 'mcr_crt_green'])) # 0.123..0.139
+    box(loc, 0.095, -W * 0.23, 1.22, 0.05, 0.56, 0.36, 'mcr_bench_dark')
+    box(loc, 0.120, -W * 0.23, 1.25, 0.012, 0.48, 0.29, rng.choice(['mcr_crt_cyan', 'mcr_crt_green']))
     # Right: two nuclear paper strip-chart recorders with illuminated paper windows!
     for yc in (W * 0.12, W * 0.34):
-        box(loc, 0.100, yc, 1.22, 0.040, 0.32, 0.34, 'mcr_bench_dark')            # front at 0.120
-        box(loc, 0.131, yc, 1.25, 0.016, 0.25, 0.27, 'mcr_paper_chart')           # 0.123..0.139
-        # Trace ink lines cleanly proud of chart paper (0.141..0.151)
-        box(loc, 0.146, yc - 0.04, 1.26, 0.010, 0.008, 0.24, 'paint_red')
-        box(loc, 0.146, yc + 0.04, 1.26, 0.010, 0.008, 0.24, 'paint_blue')
+        box(loc, 0.095, yc, 1.22, 0.05, 0.32, 0.34, 'mcr_bench_dark')
+        box(loc, 0.118, yc, 1.25, 0.012, 0.25, 0.27, 'mcr_paper_chart')
+        # Trace ink lines across chart paper
+        box(loc, 0.125, yc - 0.04, 1.26, 0.006, 0.008, 0.24, 'paint_red')
+        box(loc, 0.125, yc + 0.04, 1.26, 0.006, 0.008, 0.24, 'paint_blue')
 
-    # ---- 4) Upper Canted Backlit Annunciator Alarm Lightbox Hood (z: 2.12..2.68, overhangs forward +0.28 m!)
+    # ---- 4) Upper Canted Backlit Annunciator Alarm Lightbox Hood (z: 2.12..2.68, overhangs forward +0.26 m!)
     box2(loc, -0.95, -W * 0.5, 0.28, W * 0.5, 2.12, 2.68, 'mcr_bench_dark')
-    box2(loc, 0.282, -W * 0.5, 0.325, W * 0.5, 2.64, 2.70, 'mcr_trim_alum')
-    # 3 rows x 8 columns of backlit annunciator alarm windows cleanly proud of hood face (0.284..0.312 -> ZERO Z-fighting!)
+    box2(loc, 0.26, -W * 0.5, 0.31, W * 0.5, 2.64, 2.70, 'mcr_trim_alum')
+    # 3 rows x 8 columns of backlit annunciator alarm windows!
     a_cols = max(6, int(W / 0.28))
     a_rows = 3
     tw = (W - 0.18) / a_cols
@@ -135,10 +134,10 @@ def _console_bay(mb, cx, cy, z0, yaw_deg, width=2.55, label="RCS CONTROL", rng=N
                 tm = 'mcr_tile_green'
             else:
                 tm = 'mcr_tile_red'
-            box(loc, 0.298, yy, zz, 0.026, tw - 0.022, th - 0.014, tm)
+            box(loc, 0.288, yy, zz, 0.018, tw - 0.022, th - 0.014, tm)
 
     # Bold high-contrast bay header placard mounted atop annunciator hood
-    sign(loc, label, 0.32, 0.0, 2.86, W - 0.12, 0.28, 0.0, bg='paint_black', fg='paint_yellow', border='mcr_trim_alum')
+    sign(loc, label, 0.30, 0.0, 2.86, W - 0.12, 0.28, 0.0, bg='paint_black', fg='paint_yellow', border='mcr_trim_alum')
     mb.merge(loc, cx, cy, z0, math.radians(yaw_deg))
 
 
@@ -253,14 +252,14 @@ def _horseshoe_unit(mb, unit_num, cy_center, zc, rng):
     for (bx, by, yaw, w, lbl) in bays:
         _console_bay(mb, bx, by, zc + 0.04, yaw, width=w, label=lbl, rng=rng)
 
-    # Rear vertical back-panel safety / relay boards behind the horseshoe (at x = -26.8, facing East toward SRO; clean 2 cm+ step separation!)
+    # Rear vertical back-panel safety / relay boards behind the horseshoe (at x = -26.8, facing East toward SRO)
     for dy_b, lbl_b in ((-2.4, "%s ENGINEERED SAFETY FEATURES" % u_tag), (2.4, "%s RADIATION & CONTAINMENT MON" % u_tag)):
-        box2(mb, -27.20, cy_center + dy_b - 1.9, -26.30, cy_center + dy_b + 1.9, zc + 0.04, zc + 2.48, 'mcr_panel_sage')
-        box2(mb, -26.29, cy_center + dy_b - 1.85, -26.24, cy_center + dy_b + 1.85, zc + 1.35, zc + 2.15, 'mcr_bench_dark')
+        box2(mb, -27.2, cy_center + dy_b - 1.9, -26.3, cy_center + dy_b + 1.9, zc + 0.04, zc + 2.48, 'mcr_panel_sage')
+        box2(mb, -26.3, cy_center + dy_b - 1.85, -26.25, cy_center + dy_b + 1.85, zc + 1.35, zc + 2.15, 'mcr_bench_dark')
         for ic in range(5):
             yy = cy_center + dy_b - 1.45 + ic * 0.72
-            box(mb, -26.21, yy, zc + 1.50, 0.024, 0.48, 0.52, 'mcr_crt_green' if ic % 2 == 0 else 'mcr_dial_face')
-        sign(mb, lbl_b, -26.20, cy_center + dy_b, zc + 2.66, 3.6, 0.28, 0.0, bg='paint_black', fg='paint_yellow', border='mcr_trim_alum')
+            box(mb, -26.22, yy, zc + 1.50, 0.02, 0.48, 0.52, 'mcr_crt_green' if ic % 2 == 0 else 'mcr_dial_face')
+        sign(mb, lbl_b, -26.22, cy_center + dy_b, zc + 2.66, 3.6, 0.28, 0.0, bg='paint_black', fg='paint_yellow', border='mcr_trim_alum')
 
     # Reactor Operator swivel chairs tucked neatly in front of the bays (clear of NPC walking waypoints!)
     _operator_chair(mb, -30.5, cy_center + 1.6, zc + 0.04, yaw_deg=15.0)
@@ -291,31 +290,32 @@ def _horseshoe_unit(mb, unit_num, cy_center, zc, rng):
 
 
 def _plant_overview_mimic_wall(mb, x_wall, cym, zc):
-    """Full-height 16 m backlit Plant Overview Status & Mimic Wall along the East wall (facing West, zero Z-fighting!)."""
+    """Full-height 16 m backlit Plant Overview Status & Mimic Wall along the East wall (facing West!)."""
     w = 16.0
-    # Dark obsidian housing (x_wall-0.34..x_wall) + clean 4-piece aluminum border frame + proud black glass backplane (x_wall-0.385..-0.355)
-    box2(mb, x_wall - 0.34, cym - w * 0.5, x_wall, cym + w * 0.5, zc + 0.55, zc + 3.65, 'mcr_bench_dark')
-    box2(mb, x_wall - 0.385, cym - w * 0.5 - 0.06, x_wall - 0.345, cym - w * 0.49, zc + 0.55, zc + 3.65, 'mcr_trim_alum')
-    box2(mb, x_wall - 0.385, cym + w * 0.49, x_wall - 0.345, cym + w * 0.5 + 0.06, zc + 0.55, zc + 3.65, 'mcr_trim_alum')
-    box2(mb, x_wall - 0.385, cym - w * 0.5 - 0.06, x_wall - 0.345, cym + w * 0.5 + 0.06, zc + 0.55, zc + 0.63, 'mcr_trim_alum')
-    box2(mb, x_wall - 0.385, cym - w * 0.5 - 0.06, x_wall - 0.345, cym + w * 0.5 + 0.06, zc + 3.57, zc + 3.65, 'mcr_trim_alum')
-    # Black glass display backplane cleanly proud of housing at x_wall - 0.375 .. x_wall - 0.345
-    box2(mb, x_wall - 0.375, cym - w * 0.48, x_wall - 0.345, cym + w * 0.48, zc + 0.70, zc + 3.30, 'paint_black')
-    # Illuminated Unit 2 (South) & Unit 3 (North) stylized PWR NSSS -> Turbine -> 230 kV Grid mimic schematics cleanly at x_wall - 0.405!
+    # Dark brushed-aluminum & obsidian frame housing
+    box2(mb, x_wall - 0.35, cym - w * 0.5, x_wall, cym + w * 0.5, zc + 0.55, zc + 3.65, 'mcr_bench_dark')
+    box2(mb, x_wall - 0.38, cym - w * 0.5 - 0.06, x_wall - 0.32, cym + w * 0.5 + 0.06, zc + 0.55, zc + 3.65, 'mcr_trim_alum')
+    # Black glass display backplane
+    box2(mb, x_wall - 0.37, cym - w * 0.48, x_wall - 0.34, cym + w * 0.48, zc + 0.70, zc + 3.30, 'paint_black')
+    # Illuminated Unit 2 (South) & Unit 3 (North) stylized PWR NSSS -> Turbine -> 230 kV Grid mimic schematics!
     for sgn, u_lbl in ((-1.0, "UNIT 2  —  1,127 MWe  100.0% POWER"), (1.0, "UNIT 3  —  1,127 MWe  100.0% POWER")):
         yc = cym + sgn * 3.8
-        box(mb, x_wall - 0.405, yc - 2.2, zc + 1.45, 0.026, 0.85, 1.20, 'mcr_led_blue')
-        box(mb, x_wall - 0.405, yc - 1.2, zc + 2.25, 0.026, 1.25, 0.07, 'mcr_led_amber')
-        box(mb, x_wall - 0.405, yc - 1.2, zc + 1.65, 0.026, 1.25, 0.07, 'mcr_led_blue')
-        box(mb, x_wall - 0.405, yc - 0.3, zc + 1.40, 0.026, 0.65, 1.35, 'mcr_crt_cyan')
-        box(mb, x_wall - 0.405, yc + 0.65, zc + 2.45, 0.026, 1.35, 0.07, 'mcr_tile_white')
-        box(mb, x_wall - 0.405, yc + 1.55, zc + 1.95, 0.026, 1.10, 0.72, 'mcr_crt_green')
-        box(mb, x_wall - 0.405, yc + 2.55, zc + 2.25, 0.026, 0.95, 0.07, 'mcr_led_green')
-        box(mb, x_wall - 0.405, yc + 3.05, zc + 1.55, 0.026, 0.32, 1.30, 'mcr_led_green')
-        sign(mb, u_lbl, x_wall - 0.425, yc, zc + 3.02, 6.8, 0.34, 180.0, bg='paint_black', fg='mcr_led_green', border='mcr_trim_alum')
+        # Glowing Reactor Vessel silhouette (blue primary core glow)
+        box(mb, x_wall - 0.39, yc - 2.2, zc + 1.45, 0.03, 0.85, 1.20, 'mcr_led_blue')
+        # Hot-leg / Cold-leg primary loop pipes (amber/blue) -> twin Steam Generators (cyan)
+        box(mb, x_wall - 0.39, yc - 1.2, zc + 2.25, 0.025, 1.25, 0.07, 'mcr_led_amber')
+        box(mb, x_wall - 0.39, yc - 1.2, zc + 1.65, 0.025, 1.25, 0.07, 'mcr_led_blue')
+        box(mb, x_wall - 0.39, yc - 0.3, zc + 1.40, 0.03, 0.65, 1.35, 'mcr_crt_cyan')
+        # Main Steam header -> Turbine-Generator -> 230 kV Switchyard Bus (glowing green!)
+        box(mb, x_wall - 0.39, yc + 0.65, zc + 2.45, 0.025, 1.35, 0.07, 'mcr_tile_white')
+        box(mb, x_wall - 0.39, yc + 1.55, zc + 1.95, 0.03, 1.10, 0.72, 'mcr_crt_green')
+        box(mb, x_wall - 0.39, yc + 2.55, zc + 2.25, 0.025, 0.95, 0.07, 'mcr_led_green')
+        box(mb, x_wall - 0.39, yc + 3.05, zc + 1.55, 0.03, 0.32, 1.30, 'mcr_led_green')
+        # Digital status header & alarm bar
+        sign(mb, u_lbl, x_wall - 0.40, yc, zc + 3.02, 6.8, 0.34, 180.0, bg='paint_black', fg='mcr_led_green', border='mcr_trim_alum')
     # Central Plant Grid / Seismic / Meteorological digital status strip
-    box(mb, x_wall - 0.405, cym, zc + 1.10, 0.026, 1.45, 1.85, 'mcr_crt_cyan')
-    sign(mb, "SONGS UNITS 2 & 3  —  INTEGRATED PLANT OVERVIEW", x_wall - 0.425, cym, zc + 3.52, 11.5, 0.38, 180.0,
+    box(mb, x_wall - 0.39, cym, zc + 1.10, 0.03, 1.45, 1.85, 'mcr_crt_cyan')
+    sign(mb, "SONGS UNITS 2 & 3  —  INTEGRATED PLANT OVERVIEW", x_wall - 0.40, cym, zc + 3.52, 11.5, 0.38, 180.0,
          bg='paint_black', fg='paint_yellow', border='mcr_trim_alum')
 
 
@@ -434,18 +434,18 @@ def build_mcr(mb, cx=-35.0, cy=0.0, z0=10.0, rng=None):
     _plant_overview_mimic_wall(mb, crx1 - 0.10, cym, zc)
 
     # ================================================================ 6) PERIMETER AUXILIARY CABINETS, SHIFT MANAGER OFFICE & PROCEDURE LIBRARY
-    # North & South perimeter auxiliary instrumentation / protection relay racks (x = -24..-12, clean 2 cm+ layer offsets!)
+    # North & South perimeter auxiliary instrumentation / protection relay racks (x = -24..-12)
     for sgn, p_lbl in ((-1.0, "UNIT 2 PLANT PROTECTION SYSTEM (PPS)"), (1.0, "UNIT 3 PLANT PROTECTION SYSTEM (PPS)")):
         yw = cry0 + 0.85 if sgn < 0 else cry1 - 0.85
         yaw_p = 90.0 if sgn < 0 else -90.0
         for kx in range(5):
             rx = -23.5 + kx * 2.4
             box(mb, rx, yw, zc + 0.05, 2.25, 0.95, 2.25, 'mcr_panel_sage')
-            box(mb, rx, yw - sgn * 0.495, zc + 1.35, 1.85, 0.032, 0.65, 'mcr_bench_dark')
+            box(mb, rx, yw - sgn * 0.49, zc + 1.35, 1.85, 0.03, 0.65, 'mcr_bench_dark')
             for il in range(6):
-                box(mb, rx - 0.75 + il * 0.30, yw - sgn * 0.525, zc + 1.65, 0.08, 0.020, 0.06,
+                box(mb, rx - 0.75 + il * 0.30, yw - sgn * 0.51, zc + 1.65, 0.08, 0.015, 0.06,
                     'mcr_led_green' if il != 3 else 'mcr_led_amber')
-        sign(mb, p_lbl, -18.7, yw - sgn * 0.54, zc + 2.52, 7.6, 0.32, yaw_p, bg='paint_black', fg='paint_white', border='mcr_trim_alum')
+        sign(mb, p_lbl, -18.7, yw - sgn * 0.52, zc + 2.52, 7.6, 0.32, yaw_p, bg='paint_black', fg='paint_white', border='mcr_trim_alum')
 
     # NW Corner: Glass-walled Shift Manager Office (x = -46.6..-39.5, y = +9.2..+16.6)
     box2(mb, -39.6, 9.2, -39.4, 16.8, zc + 0.04, zc + 1.05, 'mcr_wall_acoustic')
@@ -463,8 +463,8 @@ def build_mcr(mb, cx=-35.0, cy=0.0, z0=10.0, rng=None):
     _scada_workstation(mb, -43.3, 14.1, zc + 0.78, yaw_deg=0.0, triple=False)
     _desk_phone_and_binders(mb, -43.3, 13.3, zc + 0.78, yaw_deg=0.0)
     _operator_chair(mb, -44.6, 14.1, zc + 0.04, yaw_deg=0.0)
-    box(mb, -43.2, 16.74, zc + 1.25, 2.8, 0.04, 1.25, 'mcr_trim_alum')
-    box(mb, -43.2, 16.69, zc + 1.29, 2.68, 0.025, 1.13, 'paint_white')
+    box(mb, -43.2, 16.74, zc + 1.25, 2.8, 0.05, 1.25, 'mcr_trim_alum')
+    box(mb, -43.2, 16.70, zc + 1.29, 2.68, 0.02, 1.13, 'paint_white')
     sign(mb, "SHIFT MANAGER OFFICE", -39.35, 13.0, zc + 2.82, 4.4, 0.30, 0.0, bg='paint_black', fg='paint_white', border='mcr_trim_alum')
 
     # SW Corner: Technical Reference Library, EOP Shelving, Coffee Credenza & Shift Turnover Table (x = -46.5..-39.5, y = -16.6..-9.2)
@@ -489,24 +489,23 @@ def build_mcr(mb, cx=-35.0, cy=0.0, z0=10.0, rng=None):
     sign(mb, "TECHNICAL SPECIFICATIONS & EOP LIBRARY", -42.6, cry0 + 0.86, zc + 2.48, 6.8, 0.32, 90.0, bg='paint_black', fg='paint_yellow', border='mcr_trim_alum')
 
     # ================================================================ 7) DROPPED 3D ACOUSTIC GRID CEILING & EVEN LIGHTING
-    # Clean non-overlapping vertical offsets: ceiling slab zc+ceil_h..+0.12, T-bars strictly below at zc+ceil_h-0.045..-0.005, troffers below T-bars!
     box2(mb, crx0, cry0, crx1, cry1, zc + ceil_h, zc + ceil_h + 0.12, 'mcr_ceil_tile', bottom=True)
     gx = crx0 + 1.5
     while gx < crx1 - 0.4:
-        box(mb, gx, cym, zc + ceil_h - 0.042, 0.045, cry1 - cry0 - 0.2, 0.036, 'mcr_trim_alum')
+        box(mb, gx, cym, zc + ceil_h - 0.04, 0.045, cry1 - cry0 - 0.2, 0.045, 'mcr_trim_alum')
         gx += 2.6
     gy = cry0 + 1.5
     while gy < cry1 - 0.4:
-        box(mb, (crx0 + crx1) * 0.5, gy, zc + ceil_h - 0.042, crx1 - crx0 - 0.2, 0.045, 0.036, 'mcr_trim_alum')
+        box(mb, (crx0 + crx1) * 0.5, gy, zc + ceil_h - 0.04, crx1 - crx0 - 0.2, 0.045, 0.045, 'mcr_trim_alum')
         gy += 2.6
 
-    # Recessed LED ceiling troffer housings + calibrated soft-white MCR lighting (no glare, zero Z-fighting!)
+    # Recessed LED ceiling troffer housings + calibrated soft-white MCR lighting (no glare, rich contrast on glowing panels!)
     for ix in range(5):
         lx = crx0 + 4.5 + ix * 7.5
         for iy in range(4):
             ly = cry0 + 4.5 + iy * 8.3
-            box(mb, lx, ly, zc + ceil_h - 0.075, 1.80, 0.65, 0.030, 'mcr_bench_dark')
-            box(mb, lx, ly, zc + ceil_h - 0.100, 1.66, 0.52, 0.020, 'lamp')
+            box(mb, lx, ly, zc + ceil_h - 0.055, 1.80, 0.65, 0.045, 'mcr_bench_dark')
+            box(mb, lx, ly, zc + ceil_h - 0.070, 1.66, 0.52, 0.02, 'lamp')
     for lx in (-42.0, -30.0, -18.5, -11.5):
         for ly in (-10.0, 0.0, 10.0):
             if lx == -30.0 and abs(ly) > 5.0:

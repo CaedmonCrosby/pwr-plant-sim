@@ -22,11 +22,8 @@ PAD2 = dict(x0=-168.0, x1=-95.0, y0=-143.0, y1=153.0, z=30.6 + OFFSET, blend=12.
 # ISFSI (dry cask storage) bench near sea level, z = median natural height of the rectangle
 PAD3 = dict(x0=-62.0, x1=58.0, y0=-338.0, y1=-290.0, z=None, blend=14.0)
 PADS = [PAD2, PAD3]
-# graded access roads connecting Old Pacific Highway / mesa service road down to the plant north gate AND out the south exit!
-CUTS = [
-    dict(pts=[(-186.0, -252.0), (-162.0, -250.0), (-120.0, -238.0), (-100.0, -215.0), (-88.0, -190.0), (-84.0, -168.0), (-55.0, -168.0)], w=10.2, blend=16.0, ze=PLANT_GRADE_REAL + OFFSET),
-    dict(pts=[(-189.0,  206.0), (-164.0,  200.0), (-132.0,  194.0), (-102.0,  180.0), (-82.0,  166.0), (-64.0,  159.0), (-45.0,  159.0)], w=10.0, blend=16.0, ze=PLANT_GRADE_REAL + OFFSET),
-]
+# graded access road from the mesa service road down to the plant north gate (aligned cleanly with road y=-168!)
+CUTS = [dict(pts=[(-162.0, -250.0), (-120.0, -238.0), (-100.0, -215.0), (-88.0, -190.0), (-84.0, -168.0), (-55.0, -168.0)], w=9.6, blend=15.0, ze=PLANT_GRADE_REAL + OFFSET)]
 # extent of the generated terrain mesh
 GX0, GX1, GY0, GY1, STEP = -2200.0, 900.0, -2400.0, 2400.0, 6.0
 

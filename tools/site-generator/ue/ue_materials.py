@@ -306,7 +306,7 @@ def build_master_foliage(macro_tex, def_diff):
     m.set_editor_property("two_sided", True)
     m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
     m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
-    m.set_editor_property("opacity_mask_clip_value", 0.35)
+    m.set_editor_property("opacity_mask_clip_value", 0.4)
     g = G(m)
     tc = g.n(unreal.MaterialExpressionTextureCoordinate, -1200, 0)
     base = g.tex("Base", def_diff, -900, 0, tc)

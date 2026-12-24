@@ -4,8 +4,6 @@
 #include "PWRHUD.h"
 #include "PWRMultiplayer.h"
 #include "PWRVehicle.h"
-#include "PWRElevator.h"
-#include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 
@@ -20,53 +18,6 @@ void APWRGameMode::InitGame(const FString& MapName, const FString& Options, FStr
 {
 	Super::InitGame(MapName, Options, ErrorMessage);
 	NextSpawnSlot = 0;
-}
-
-void APWRGameMode::StartPlay()
-{
-	Super::StartPlay();
-
-	UWorld* W = GetWorld();
-	if (!W) return;
-
-	// 1) Spawn the real-life working 3-stop Control Room Elevator (L0 Lobby <-> L1 Relay <-> L2 Main Control Room)
-	APWRElevator::GetOrSpawnControlElevator(W);
-
-	// 2) Ensure at least 2 active Plant Security Police Interceptors patrol site roads (uniformed Security Officer drivers!)
-	int32 PoliceCount = 0;
-	for (TActorIterator<APWRVehicle> It(W); It; ++It)
-	{
-		if (It->Kind.Equals(TEXT("police"), ESearchCase::IgnoreCase))
-		{
-			++PoliceCount;
-		}
-	}
-	if (PoliceCount < 2)
-	{
-		// Outer site perimeter patrol loop in UE cm (X_ue = Xm*100, Y_ue = -Ym*100, Z_ue = 1015 cm)
-		TArray<FVector> PatrolLoop = {
-			FVector(-7400.f,  17200.f, 1015.f), // Gate / SAF West Blvd
-			FVector(-7400.f,   4500.f, 1015.f), // West Blvd North
-			FVector(-7400.f,  -8500.f, 1015.f), // West Blvd South
-			FVector(-7400.f, -15000.f, 1015.f), // South Access Turn
-			FVector( 1500.f, -15000.f, 1015.f), // South Plant Road
-			FVector( 1500.f,  15500.f, 1015.f), // East Spine back to SAF
-		};
-		const FTransform Spawns[2] = {
-			FTransform(FRotator(0.f, -90.f, 0.f), FVector(-7400.f, 15200.f, 1020.f)),
-			FTransform(FRotator(0.f,  90.f, 0.f), FVector(-7400.f, -4200.f, 1020.f)),
-		};
-		for (int32 i = PoliceCount; i < 2; ++i)
-		{
-			if (APWRVehicle* Cruiser = APWRVehicle::SpawnDrivableCar(W, Spawns[i], TEXT("car_black"), TEXT("police")))
-			{
-				Cruiser->AIPath = PatrolLoop;
-				Cruiser->AISpeed = 1100.f;
-				Cruiser->bAIDrive = true;
-				Cruiser->bHasNPCDriver = true;
-			}
-		}
-	}
 }
 
 AActor* APWRGameMode::ChoosePlayerStart_Implementation(AController* Player)

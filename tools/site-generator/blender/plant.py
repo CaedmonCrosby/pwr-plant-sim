@@ -8,7 +8,7 @@ Z = 10.0
 
 
 def _entry_canopy(mb, x, y, z, w, depth, yaw_deg, label=None):
-    """Architectural steel-and-glass exterior building entrance canopy + properly jamb-hinged open steel double doors."""
+    """Architectural steel-and-glass exterior building entrance canopy + propped-open steel double doors."""
     loc = MB('ecan')
     # Local +X = outward from building wall
     box(loc, depth * 0.5, 0.0, 3.35, depth, w + 1.0, 0.22, 'steel_dark')
@@ -18,13 +18,13 @@ def _entry_canopy(mb, x, y, z, w, depth, yaw_deg, label=None):
         box(loc, depth - 0.25, sy, 0.0, 0.34, 0.34, 0.18, 'concrete')
     # Concrete threshold landing pad
     box(loc, depth * 0.55, 0.0, 0.0, depth + 0.8, w + 1.4, 0.04, 'concrete_new')
-    # Heavy steel door jambs + open double industrial doors anchored directly at the jamb hinges (opened 90 deg outward)
-    box(loc, 0.05, -w * 0.5, 0.0, 0.28, 0.14, 3.15, 'steel_dark')
-    box(loc, 0.05,  w * 0.5, 0.0, 0.28, 0.14, 3.15, 'steel_dark')
+    # Heavy steel door jambs + propped-open double industrial doors (completely unobstructed walkthrough!)
+    box(loc, 0.05, -w * 0.5, 0.0, 0.28, 0.12, 3.15, 'steel_dark')
+    box(loc, 0.05,  w * 0.5, 0.0, 0.28, 0.12, 3.15, 'steel_dark')
     box(loc, 0.05,  0.0,    3.08, 0.28, w + 0.18, 0.14, 'steel_dark')
-    dw = min(1.15, w * 0.42)
-    box(loc, 0.10 + dw * 0.5, -w * 0.5 + 0.07, 0.04, dw, 0.07, 2.95, 'steel', rot=math.radians(6.0))
-    box(loc, 0.10 + dw * 0.5,  w * 0.5 - 0.07, 0.04, dw, 0.07, 2.95, 'steel', rot=math.radians(-6.0))
+    dw = min(1.25, w * 0.44)
+    box(loc, dw * 0.45, -w * 0.5 + 0.18, 0.04, dw, 0.07, 2.95, 'steel', rot=math.radians(-78.0))
+    box(loc, dw * 0.45,  w * 0.5 - 0.18, 0.04, dw, 0.07, 2.95, 'steel', rot=math.radians(78.0))
     # Under-canopy LED downlight bar
     box(loc, depth * 0.5, 0.0, 3.31, 0.30, w * 0.75, 0.04, 'lamp')
     if label:
@@ -381,16 +381,12 @@ def build_control(mb, cx, cy, rng):
         ops.append(O('N', -22 + k * 7.5, 1.8, 1.3, sill=11.5, glass=True, mull=1))
 
     # Clean switchback stairwell shaft (x0 + 3.0 .. x0 + 11.2, y = cy - 2.35 .. cy + 2.35)
-    # + REAL Control Room Elevator Hoistway Shaft (x0 + 12.0 .. x0 + 14.8, y = cy + 5.85 .. cy + 8.75 -> center (-49.6, +7.25)!)
     # Leaves a huge 4.8 m open landing at x0 + 11.2 .. x0 + 16.0 straight into Level 2 MCR double doors!
     st_x0 = x0 + 3.0
     st_len = 8.2
     st_w = 1.95
     st_hole = (st_x0 - cx - 0.10, -(st_w + 0.22), st_x0 + st_len - cx + 0.10, (st_w + 0.22))
-    el_x0, el_x1 = x0 + 12.0, x0 + 14.8
-    el_y0, el_y1 = cy + 5.85, cy + 8.75
-    el_hole = (el_x0 - cx, el_y0 - cy, el_x1 - cx, el_y1 - cy)
-    holes = [(5.5, [st_hole, el_hole]), (11.0, [st_hole, el_hole])]
+    holes = [(5.5, st_hole), (11.0, st_hole)]
 
     shell(mb, cx, cy, sx, sy, z0, H, 0.7, 'concrete', 0.0, ops=ops, floors=holes, parapet=1.0)
 
@@ -409,77 +405,44 @@ def build_control(mb, cx, cy, rng):
         hx0, hy0, hx1, hy1 = switchback_stairs(mb, st_x0, cy, z0 + zr, z0 + zr + 5.5, shaft_len=st_len, lane_w=st_w)
         rail_line(mb, [(hx0, hy0), (hx1, hy0), (hx1, hy1), (hx0, hy1)], z0 + zr + 5.5, mat='paint_yellow', h=1.05)
 
-    # Real 3-storey Elevator Hoistway Enclosure (West, East, South solid shaft walls; North face open at each floor landing for APWRElevator!)
-    box2(mb, el_x0 - 0.22, el_y0 - 0.10, el_x0,        el_y1 + 0.22, z0, z0 + H - 0.4, 'plaster_white')
-    box2(mb, el_x1,        el_y0 - 0.10, el_x1 + 0.22, el_y1 + 0.22, z0, z0 + H - 0.4, 'plaster_white')
-    box2(mb, el_x0 - 0.22, el_y1,        el_x1 + 0.22, el_y1 + 0.22, z0, z0 + H - 0.4, 'plaster_white')
-
-    # Room-appropriate painted interior walls, tile floors, cove baseboards, chair rails & suspended acoustic ceilings
-    # across ALL 3 levels of the Control Building Lobby & MCR Approach Corridor (eliminates raw concrete & floating walls!)
+    # Level 0 Lobby architectural finishes (tile floor, acoustic ceiling WITH exact stairwell shaft cut-out!)
     st_cut = (st_x0 - 0.12, cy - (st_w + 0.24), st_x0 + st_len + 0.12, cy + (st_w + 0.24))
-    for lv_i, zr_e in enumerate((0.0, 5.5, 11.0)):
-        ze = z0 + zr_e
-        fh_lv = 5.15 if lv_i < 2 else 4.35
-        # Tile floor across lobby / vestibule with exact stairwell cut-out on L1 & L2
-        if lv_i == 0:
-            box2(mb, x0 + 0.72, cy - 6.0, x0 + 16.0, cy + 6.0, ze, ze + 0.04, 'tile_floor')
-        else:
-            slab(mb, x0 + 0.72, cy - 6.0, x0 + 16.0, cy + 6.0, ze + 0.04, 0.04, 'tile_floor', hole=st_cut)
-        # Suspended acoustic tile ceiling with exact stairwell cut-out + clean recessed LED troffers
-        slab(mb, x0 + 0.72, cy - 6.0, x0 + 16.0, cy + 6.0, ze + fh_lv - 0.12, 0.12, 'mcr_ceil_tile', hole=st_cut)
-        for lx in (x0 + 2.2, x0 + 12.6, x0 + 15.0):
-            box(mb, lx, cy, ze + fh_lv - 0.27, 1.5, 0.55, 0.03, 'mcr_bench_dark')
-            box(mb, lx, cy, ze + fh_lv - 0.30, 1.38, 0.44, 0.02, 'lamp')
-        # Painted interior lobby walls along South (y = cy + 5.85, with elevator landing doorway opening!) & North (y = cy - 5.95, with corridor doorway!)
-        # South vestibule wall: west of elevator (x0+0.72 .. el_x0) + elevator header above 2.50 m + east of elevator (el_x1 .. x0+16.0)
-        box2(mb, x0 + 0.72, cy + 5.82, el_x0,        cy + 6.02, ze + 0.04, ze + fh_lv - 0.12, 'plaster_white')
-        box2(mb, el_x0,     cy + 5.82, el_x1,        cy + 6.02, ze + 2.52, ze + fh_lv - 0.12, 'plaster_white')
-        box2(mb, el_x1,     cy + 5.82, x0 + 16.0,    cy + 6.02, ze + 0.04, ze + fh_lv - 0.12, 'plaster_white')
-        # Dark stainless elevator landing surround portal framing APWRElevator doors cleanly!
-        box(mb, el_x0 + 0.18, cy + 5.84, ze + 0.04, 0.34, 0.26, 2.50, 'mcr_bench_dark')
-        box(mb, el_x1 - 0.18, cy + 5.84, ze + 0.04, 0.34, 0.26, 2.50, 'mcr_bench_dark')
-        box(mb, 0.5 * (el_x0 + el_x1), cy + 5.84, ze + 2.48, (el_x1 - el_x0), 0.26, 0.16, 'mcr_bench_dark')
-        # North vestibule wall with wide 2.8 m open passage into North corridor/equipment rooms
-        partition(mb, x0 + 0.72, cy - 5.95, x0 + 16.0, cy - 5.95, ze + 0.04, fh_lv - 0.16, 0.20, 'plaster_white',
-                  doors=[(12.8, 2.8, 2.6)])
-        # West interior painted plaster wall lining (flush inside concrete shell at x0+0.70, skipping main entrance & windows on L0)
-        if lv_i > 0:
-            box2(mb, x0 + 0.70, cy - 5.90, x0 + 0.80, cy + 5.85, ze + 0.04, ze + fh_lv - 0.12, 'plaster_white')
-            box(mb, x0 + 0.82, cy, ze + 0.04, 0.03, 11.6, 0.16, 'mcr_bench_dark')
-            box(mb, x0 + 0.82, cy, ze + 1.08, 0.025, 11.6, 0.06, 'mcr_trim_alum')
-            fire_cabinet(mb, x0 + 0.80, cy - 3.6, ze + 1.05, yaw_deg=0.0)
-        else:
-            fire_cabinet(mb, x0 + 0.70, cy - 2.6, ze + 1.05, yaw_deg=0.0)
-        # Baseboards & brushed-aluminum chair rails along North & South vestibule walls
-        box(mb, x0 + 6.4, cy + 5.80, ze + 0.04, 11.0, 0.04, 0.16, 'mcr_bench_dark')
-        box(mb, x0 + 6.4, cy + 5.80, ze + 1.08, 11.0, 0.03, 0.06, 'mcr_trim_alum')
-        box(mb, x0 + 6.4, cy - 5.83, ze + 0.04, 11.0, 0.04, 0.16, 'mcr_bench_dark')
-        box(mb, x0 + 6.4, cy - 5.83, ze + 1.08, 11.0, 0.03, 0.06, 'mcr_trim_alum')
-        # Elevator floor placard mounted directly on painted South hoistway header wall!
-        sign(mb, "ELEVATOR  |  LEVEL %d" % lv_i + (" — MAIN CONTROL ROOM" if lv_i == 2 else ""),
-             0.5 * (el_x0 + el_x1), cy + 5.79, ze + 3.05, 4.4, 0.36, -90.0, bg='paint_black', fg='paint_yellow', border='paint_white')
+    box2(mb, x0 + 0.8, cy - 6.0, x0 + 16.5, cy + 6.0, z0, z0 + 0.04, 'tile_floor')
+    slab(mb, x0 + 0.8, cy - 6.0, x0 + 16.5, cy + 6.0, z0 + 4.98, 0.13, 'mcr_ceil_tile', hole=st_cut)
+    for lx in (x0 + 2.2, x0 + 12.6, x0 + 15.0):
+        box(mb, lx, cy, z0 + 4.80, 1.5, 0.55, 0.04, 'mcr_bench_dark')
+        box(mb, lx, cy, z0 + 4.78, 1.38, 0.44, 0.02, 'lamp')
+    light(x0 + 2.2,  cy,       z0 + 4.2, 1600.0, 1000.0, (1.0, 0.97, 0.92))
+    light(x0 + 13.5, cy - 1.5, z0 + 4.2, 1600.0, 1000.0, (1.0, 0.97, 0.92))
+    light(x0 + 13.5, cy + 1.5, z0 + 4.2, 1600.0, 1000.0, (1.0, 0.97, 0.92))
 
-    light(x0 + 2.2,  cy,       z0 + 4.2, 1450.0, 1000.0, (1.0, 0.97, 0.92))
-    light(x0 + 13.5, cy - 1.5, z0 + 4.2, 1450.0, 1000.0, (1.0, 0.97, 0.92))
-    light(x0 + 13.5, cy + 1.5, z0 + 4.2, 1450.0, 1000.0, (1.0, 0.97, 0.92))
-
-    # Level 0 Lobby Security Check-in Counter positioned cleanly against painted South wall (y = cy + 4.8, zero obstruction!)
+    # Level 0 Lobby Security Check-in Counter positioned cleanly to the south side (y = cy + 4.8, zero obstruction!)
     box(mb, x0 + 6.5, cy + 4.8, z0 + 0.04, 3.6, 1.1, 0.96, 'mcr_bench_dark')
     box(mb, x0 + 6.5, cy + 4.8, z0 + 1.00, 3.7, 1.2, 0.06, 'mcr_desk_walnut')
     box(mb, x0 + 5.9, cy + 4.8, z0 + 1.06, 0.52, 0.05, 0.34, 'paint_black')
-    box(mb, x0 + 5.9, cy + 4.76, z0 + 1.06, 0.46, 0.020, 0.28, 'mcr_crt_cyan')
-    # Wall-mounted Plant Status LCD TV flush against painted South wall (y = cy + 5.78) + lobby visitor seating along North wall
-    box(mb, x0 + 6.5, cy + 5.76, z0 + 1.65, 1.85, 0.08, 1.05, 'paint_black')
-    box(mb, x0 + 6.5, cy + 5.70, z0 + 1.71, 1.72, 0.024, 0.93, 'mcr_crt_cyan')
+    box(mb, x0 + 5.9, cy + 4.77, z0 + 1.06, 0.46, 0.015, 0.28, 'mcr_crt_cyan')
+    # Wall-mounted Plant Status LCD TV behind check-in counter + lobby visitor seating along north wall
+    box(mb, x0 + 6.5, cy + 5.82, z0 + 1.65, 1.85, 0.08, 1.05, 'paint_black')
+    box(mb, x0 + 6.5, cy + 5.77, z0 + 1.71, 1.72, 0.02, 0.93, 'mcr_crt_cyan')
     for vx_c in (x0 + 4.4, x0 + 6.4):
         box(mb, vx_c, cy - 5.1, z0 + 0.04, 0.72, 0.68, 0.42, 'mcr_chair_fabric')
         box(mb, vx_c, cy - 5.4, z0 + 0.44, 0.72, 0.12, 0.46, 'mcr_chair_fabric')
     box(mb, x0 + 5.4, cy - 5.05, z0 + 0.04, 0.70, 0.65, 0.44, 'mcr_desk_walnut')
 
-    # Directional wayfinding signs mounted flush on painted North vestibule wall (y = cy - 5.82) — ZERO floating signs!
-    sign(mb, "STAIRS & ELEVATOR TO MAIN CONTROL ROOM (LEVEL 2) ->", x0 + 6.2, cy - 5.80, z0 + 2.75, 8.2, 0.50, 90.0, bg='paint_black', fg='paint_yellow', border='paint_white')
-    sign(mb, "L0: SWITCHGEAR & BATTERY  |  L1: RELAY  |  L2: MAIN CONTROL ROOM", x0 + 6.2, cy - 5.80, z0 + 2.18, 8.2, 0.34, 90.0, bg='paint_black', fg='paint_white')
-    sign(mb, "LEVEL 1  —  UPSTAIRS OR ELEVATOR TO MAIN CONTROL ROOM ->", x0 + 6.2, cy - 5.80, z0 + 8.1, 8.2, 0.46, 90.0, bg='paint_black', fg='paint_yellow')
+    # Stainless Elevator Doors (Level 0, 1, 2) on South side of stairwell vestibule (y = cy + 5.8)
+    for lv_i, zr_e in enumerate((0.0, 5.5, 11.0)):
+        ze = z0 + zr_e
+        box(mb, x0 + 13.4, cy + 5.8, ze + 0.04, 2.2, 0.16, 2.45, 'mcr_bench_dark')
+        box(mb, x0 + 12.88, cy + 5.76, ze + 0.04, 0.96, 0.08, 2.30, 'steel_galv')
+        box(mb, x0 + 13.92, cy + 5.76, ze + 0.04, 0.96, 0.08, 2.30, 'steel_galv')
+        box(mb, x0 + 13.4, cy + 5.74, ze + 2.55, 0.72, 0.06, 0.22, 'paint_black')
+        box(mb, x0 + 13.4, cy + 5.71, ze + 2.58, 0.18, 0.02, 0.12, 'mcr_led_green')
+        sign(mb, "LEVEL %d" % lv_i + (" — MAIN CONTROL ROOM" if lv_i == 2 else ""), x0 + 13.4, cy + 5.68, ze + 3.05, 4.4, 0.36, 90.0, bg='paint_black', fg='paint_yellow', border='paint_white')
+        fire_cabinet(mb, x0 + 0.85, cy - 3.2, ze + 1.05, yaw_deg=0.0)
+
+    sign(mb, "STAIRS TO MAIN CONTROL ROOM (LEVEL 2) ->", x0 + 7.2, cy - 4.2, z0 + 2.7, 7.6, 0.52, -90.0, bg='paint_black', fg='paint_yellow', border='paint_white')
+    sign(mb, "L0: SWITCHGEAR & BATTERY  |  L1: RELAY  |  L2: MAIN CONTROL ROOM", x0 + 7.2, cy - 4.2, z0 + 2.12, 7.6, 0.34, -90.0, bg='paint_black', fg='paint_white')
+    sign(mb, "LEVEL 1  —  UPSTAIRS TO MAIN CONTROL ROOM ->", x0 + 12.2, cy - 4.2, z0 + 8.1, 7.6, 0.46, -90.0, bg='paint_black', fg='paint_yellow')
 
     # Level 0 & Level 1 equipment rooms (cleanly clear of lobby & north/south doors)
     fill_room(mb, 'elec',    x0 + 1.0,  y0 + 1.0, cx - 12.0, cy - 6.2, z0, 5.5, rng)
@@ -496,10 +459,11 @@ def build_control(mb, cx, cy, rng):
     for k in range(10):
         cable_tray(mb, x0 + 18.0 + k * 3.6, y0 + 1.0, x0 + 18.0 + k * 3.6, y1 - 1.0, z0 + 10.3, 0.6)
 
-    # Level 2 & Level 1 stairwell vestibule lighting
+    # Level 2 stairwell vestibule (opens straight into PlantMCR double doors at x0 + 16.0 — exact stairwell shaft cut-out!)
     zc = z0 + 11.0
-    light(x0 + 13.5, cy, zc + 3.5, 1450.0, 1000.0, (1.0, 0.97, 0.92))
-    light(x0 + 13.5, cy, z0 + 5.5 + 3.6, 1350.0, 950.0, (1.0, 0.97, 0.92))
+    slab(mb, x0 + 0.8, cy - 6.0, x0 + 16.0, cy + 6.0, zc + 0.04, 0.04, 'tile_floor', hole=st_cut)
+    light(x0 + 13.5, cy, zc + 3.6, 1500.0, 1000.0, (1.0, 0.97, 0.92))
+    light(x0 + 13.5, cy, z0 + 5.5 + 3.6, 1400.0, 950.0, (1.0, 0.97, 0.92))
     return (x0, y0, x1, y1)
 
 
@@ -628,20 +592,6 @@ def build_turbine(mb, cx, cy, rng, mirror=1, steam=True):
         ops.append(O('N', -50 + k * 10, 4.4, 1.8, sill=22.5, glass=True, mull=3))
 
     shell(mb, cx, cy, sx, sy, Z, H, 0.55, 'concrete', 0.0, ops=ops, roof=False, floor_mat='concrete_worn', split=(12.0, 'corrugated'))
-
-    # Realistic Architectural Entrances & Signage for Turbine Hall (West, South & North personnel entries + East heavy bay frame)
-    uname_t = "UNIT 3" if mirror > 0 else "UNIT 2"
-    _entry_canopy(mb, x0,        cy, Z, 4.0, 2.4, 180.0, "TURBINE HALL — %s MAIN ENTRY" % uname_t)
-    _entry_canopy(mb, cx - 50.0, y0, Z, 3.4, 2.2, -90.0, "TURBINE HALL — %s ENTRY" % uname_t)
-    _entry_canopy(mb, cx + 30.0, y0, Z, 3.4, 2.2, -90.0, "TURBINE HALL — GENERATOR BAY")
-    _entry_canopy(mb, cx - 50.0, y1, Z, 3.4, 2.2,  90.0, "TURBINE HALL — %s ENTRY" % uname_t)
-    _entry_canopy(mb, cx + 30.0, y1, Z, 3.4, 2.2,  90.0, "TURBINE HALL — ACCESS")
-    # Heavy industrial roll-up bay door header + yellow safety jambs on East 9m equipment bay
-    box(mb, x1 + 0.06, cy, Z + 8.35, 0.35, 9.4, 0.55, 'steel_dark')
-    for sy_b in (-4.6, 4.6):
-        box(mb, x1 + 0.06, cy + sy_b, Z, 0.35, 0.28, 8.6, 'paint_yellow')
-    sign(mb, "TURBINE BUILDING — %s" % uname_t, x0 - 0.08, cy, Z + 6.8, 16.0, 1.10, 180.0, bg='steel_dark', fg='paint_white', border='paint_yellow')
-    sign(mb, "TURBINE HALL — %s  (1,127 MWe)" % uname_t, cx, y0 - 0.08, Z + 7.2, 22.0, 1.15, -90.0, bg='steel_dark', fg='paint_white', border='paint_yellow')
 
     # ---- REAL DOUBLE-SIDED STRUCTURAL PITCHED INDUSTRIAL ROOF (solid from BOTH inside and outside!)
     rise = 5.2

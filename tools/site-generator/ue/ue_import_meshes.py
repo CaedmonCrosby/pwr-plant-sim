@@ -74,11 +74,9 @@ try:
                     sm[i].material_interface = mi
             # Assign ALL material slots in ONE shot (1 distance-field build instead of 40x synchronous rebuilds!)
             mesh.set_editor_property("static_materials", sm)
-            # collision: complex-as-simple on world geometry AND solid site props (power poles, transformers, switchyard gear, trees, rocks, bollards!)
+            # collision
             bs = mesh.get_editor_property("body_setup")
-            mname = mesh.get_name().lower()
-            is_solid_prop = (fn == "pwr_props" and not mname.startswith(("tuft", "shrub", "grass", "car_", "carb_", "cardoor_", "wheel_", "steerwheel_", "gauge_needle", "hardhat_", "hair_", "boots_", "cap_", "vest_", "gear_", "prop_")))
-            if (f["collision"] == "complex" or is_solid_prop) and bs:
+            if f["collision"] == "complex" and bs:
                 bs.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
             elif bs:
                 bs.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_DEFAULT)

@@ -97,31 +97,6 @@ private:
 	float GetFovSliderValue() const;
 	float GetResScaleSliderValue() const;
 	void PlayClick(bool bConfirm = false) const;
-	void PlayHover() const;
-	void PlaySound(uint8 SoundType) const;
-	EPWRPlayerRole ResolveDeployRole() const;
-
-	// Settings tab builders
-	TSharedRef<SWidget> BuildSettingsDrawer();
-	TSharedRef<SWidget> BuildVideoSettingsTab();
-	TSharedRef<SWidget> BuildAudioSettingsTab();
-	TSharedRef<SWidget> BuildGameplaySettingsTab();
-
-	// Settings callbacks
-	void OnMasterVolChanged(float V);
-	void OnVoiceVolChanged(float V);
-	void OnSfxVolChanged(float V);
-	void OnAmbientVolChanged(float V);
-	void OnMouseSensChanged(float V);
-	FReply OnSelectPlayerVoiceClicked(FString ProfileCode);
-	FReply OnSelectRandomRoleClicked();
-	FReply OnSelectFpsCapClicked(int32 Cap);
-	FReply OnToggleVSyncClicked();
-	FReply OnToggleMotionBlurClicked();
-	FReply OnToggleInvertYClicked();
-	FReply OnToggleSubtitlesClicked();
-	FReply OnToggleAutoPauseClicked();
-	FReply OnToggleDefaultFirstPersonClicked();
 
 	TWeakObjectPtr<APWRHUD> OwnerHUD;
 	TSharedPtr<SBox> RootHost;
@@ -133,11 +108,9 @@ private:
 	TSharedPtr<SVerticalBox> CrewRosterBox;
 
 	bool bIsMainMenu = true;
-	int32 ActiveDrawer = 0; // 0=Closed, 1=Roles, 2=Travel, 3=Time&Weather, 4=Settings, 5=Controls, 6=Multiplayer
-	int32 ActiveSettingsTab = 0; // 0=Video, 1=Audio, 2=Gameplay
+	int32 ActiveDrawer = 0; // 0=Closed, 1=Roles, 2=Travel, 3=Time&Weather, 4=Graphics, 5=Controls, 6=Multiplayer
 	float MpRefreshAccum = 0.f;
 	bool bCopiedAddressFlash = false;
-	bool bUseRandomRole = true;
 	EPWRPlayerRole SelectedRole = EPWRPlayerRole::FieldOperator;
 	int32 ActiveGraphicsPreset = 1; // 0=Low, 1=Balanced (Default), 2=High, 3=Ultra
 	int32 ActiveUpscalerMode = 1;   // 0=Native(100%), 1=Quality(67%), 2=Balanced(58%), 3=Perf(50%), 4=UltraPerf(38%)
