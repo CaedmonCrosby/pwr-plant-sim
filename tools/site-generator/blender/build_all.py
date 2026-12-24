@@ -212,11 +212,23 @@ def proad(pts, w=9.0, kind='plant', flat=Z, sidewalk=False):
     world.road(ASP, MRK, pts, w, kind, 6.0, 0.04, flat=flat, sidewalk=sidewalk)
 
 
-# graded access road from the mesa service road down to the plant (smooth Catmull spline matching hf.CUTS corridor,
+# graded access road from Old Pacific Highway down to the plant (smooth Catmull spline matching hf.CUTS corridor,
 # smoothly blended into exact Z + 0.04 at (-84, -168) with ZERO cliff step!)
-_ac_ctrl = [(-162.0, -250.0), (-124.0, -238.0), (-102.0, -214.0), (-88.0, -189.0), (-84.0, -168.0)]
-world.road(ASP, MRK, [(p[0], p[1]) for p in catmull(_ac_ctrl, 6)], 8.2, 'plant', 3.0, 0.075, flat=None, sidewalk=False, swin=5, end_z=Z + 0.04)
+_ac_ctrl = [(-186.0, -252.0), (-162.0, -250.0), (-124.0, -238.0), (-102.0, -214.0), (-88.0, -189.0), (-84.0, -168.0)]
+world.road(ASP, MRK, [(p[0], p[1]) for p in catmull(_ac_ctrl, 6)], 8.2, 'plant', 3.0, 0.22, flat=None, sidewalk=False, swin=5, end_z=Z + 0.04)
 proad([(-84.0, -168.0), (-60.0, -168.0), (-40.0, -168.0), (40.0, -168.0), (104.0, -168.0)], 9.6)
+# Paved South Plant Exit Road connecting the South Strip (-64, +159) up the coastal bluff directly onto Old Pacific Highway!
+_sx_ctrl = [(-189.0, 206.0), (-164.0, 200.0), (-132.0, 194.0), (-102.0, 180.0), (-82.0, 166.0), (-64.0, 159.0)]
+world.road(ASP, MRK, [(p[0], p[1]) for p in catmull(_sx_ctrl, 6)], 8.0, 'plant', 3.0, 0.22, flat=None, sidewalk=False, swin=5, end_z=Z + 0.04)
+# Highway-style green directional plant entrance & south exit signs!
+for (sgn_txt, sx_s, sy_s, syaw) in (
+    ("NORTH GATE / MAIN ENTRANCE ->", -92.0, -175.5, 180.0),
+    ("<- I-5 NORTH & MESA EXIT",      -86.0, -161.5,   0.0),
+    ("<- PLANT SOUTH EXIT / I-5",     -74.0,  166.0,   0.0),
+):
+    sz_s = hf.h1(sx_s, sy_s)
+    cyl(SB, sx_s, sy_s, sz_s - 0.3, 0.09, 3.6, 8, 'steel_galv', cap_top=True)
+    sign(SB, sgn_txt, sx_s, sy_s, sz_s + 2.85, 3.6, 0.56, syaw, bg='paint_green', fg='paint_white', border='paint_white')
 # Pedestrian crosswalk across main access road right into SAF North entrance plaza!
 yard._crosswalk(MRK, -10.0, -168.0, w=3.6, span=8.8, rot=math.pi / 2, z=Z + 0.064)
 # Wide smooth turn-around bulbs (R=11.5 m, AI turn radius 8.2 m, seated slightly below proad top -> ZERO Z-fighting!)
@@ -446,7 +458,7 @@ geo_files = []
 for key, lst in groups.items():
     fn = "pwr_geo_" + key.lower()
     export_fbx(lst, fn)
-    geo_files.append(dict(file=fn, meshes=[o.name for o in lst], collision='complex' if key in ('GRoad', 'GBld', 'GBridge', 'GFence', 'GRail', 'GTank') else 'none', nanite=False))
+    geo_files.append(dict(file=fn, meshes=[o.name for o in lst], collision='complex' if key in ('GRoad', 'GBld', 'GBridge', 'GFence', 'GRail', 'GTank', 'GPower') else 'none', nanite=False))
     log("geo file", fn, len(lst))
 if water:
     export_fbx(water, "pwr_water")

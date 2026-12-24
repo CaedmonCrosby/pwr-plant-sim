@@ -75,7 +75,7 @@ def switchback_stairs(mb, x0, cy, z0, z1, shaft_len=8.4, lane_w=2.0, mat='concre
     y_f2 = cy + (lane_w * 0.5 + gap)
     if flip_dir:
         y_f1, y_f2 = y_f2, y_f1
-    # Flight 1: x0 -> x0 + run_avail, z0 -> zm (solid stepped concrete underside)
+    # Flight 1: x0 -> x0 + run_avail, z0 -> zm (solid stepped concrete underside, zero bottom block obstruction!)
     for i in range(n):
         sx = x0 + (i + 0.5) * step_run
         zt = z0 + (i + 1) * step_rise
@@ -83,8 +83,6 @@ def switchback_stairs(mb, x0, cy, z0, z1, shaft_len=8.4, lane_w=2.0, mat='concre
         box(mb, sx, y_f1, zb, step_run + 0.01, lane_w, zt - zb, mat)
         # Yellow safety nosing strip on each tread edge
         box(mb, sx - step_run * 0.44, y_f1, zt + 0.002, 0.04, lane_w - 0.08, 0.006, 'paint_yellow')
-    # Solid support under first 4 steps
-    box(mb, x0 + 0.5 * min(1.2, run_avail), y_f1, z0, min(1.2, run_avail), lane_w, min(0.75, dz), mat)
     # Intermediate concrete landing spanning both lanes at zm
     lx0, lx1 = x0 + run_avail, x0 + shaft_len
     ly0, ly1 = cy - (lane_w + gap + 0.08), cy + (lane_w + gap + 0.08)
@@ -124,22 +122,29 @@ def switchback_stairs(mb, x0, cy, z0, z1, shaft_len=8.4, lane_w=2.0, mat='concre
 
 
 def fire_cabinet(mb, x, y, z, yaw_deg=0.0):
-    """Detailed 3D wall-mounted industrial fire extinguisher cabinet (recessed steel frame, glass, red cylinder + brass valve)."""
+    """Detailed 3D wall-mounted industrial fire extinguisher cabinet (clean recessed steel enclosure, red door frame, glass, red cylinder + brass valve, zero Z-fighting)."""
     loc = MB('fcab')
-    # Outer white/grey enameled steel cabinet box (local +X = outward from wall)
-    box(loc, 0.08, 0.0, 0.0, 0.18, 0.42, 0.78, 'steel')
-    box(loc, 0.14, 0.0, 0.05, 0.08, 0.34, 0.68, 'paint_black')   # recessed interior cavity
-    # Red steel extinguisher cylinder + brass valve + hose inside
-    cyl(loc, 0.12, 0.0, 0.08, 0.085, 0.44, 12, 'paint_red', cap_top=True)
-    cyl(loc, 0.12, 0.0, 0.52, 0.03, 0.09, 8, 'paint_yellow', cap_top=True)
-    box(loc, 0.12, 0.06, 0.58, 0.04, 0.14, 0.03, 'steel_dark')    # squeeze lever
-    tube(loc, [(0.14, -0.05, 0.55), (0.16, -0.10, 0.38), (0.15, -0.08, 0.16)], 0.015, 6, 'rubber')
-    # Red aluminum door frame border + clear glass pane
-    box(loc, 0.175, 0.0, 0.02, 0.02, 0.40, 0.04, 'paint_red')
-    box(loc, 0.175, 0.0, 0.72, 0.02, 0.40, 0.04, 'paint_red')
-    box(loc, 0.175, -0.18, 0.02, 0.02, 0.04, 0.74, 'paint_red')
-    box(loc, 0.175,  0.18, 0.02, 0.02, 0.04, 0.74, 'paint_red')
-    box(loc, 0.170, 0.0, 0.06, 0.01, 0.32, 0.66, 'glass')
+    # Outer white/enamel steel backplate & side/top/bottom enclosure walls (local +X = outward from wall, flush at x=0)
+    box(loc, 0.02, 0.0, 0.0, 0.04, 0.42, 0.78, 'paint_white')        # back panel
+    box(loc, 0.09, -0.19, 0.0, 0.16, 0.04, 0.78, 'paint_white')      # left side wall
+    box(loc, 0.09,  0.19, 0.0, 0.16, 0.04, 0.78, 'paint_white')      # right side wall
+    box(loc, 0.09,  0.0,  0.0, 0.16, 0.34, 0.04, 'paint_white')      # bottom shelf
+    box(loc, 0.09,  0.0,  0.74, 0.16, 0.34, 0.04, 'paint_white')     # top lid
+    # Recessed dark backing cleanly inside cavity (x=0.045, zero overlap with sides/glass!)
+    box(loc, 0.048, 0.0, 0.04, 0.015, 0.34, 0.70, 'steel_dark')
+    # Red steel extinguisher cylinder + brass valve + hose seated inside cavity
+    cyl(loc, 0.105, 0.0, 0.05, 0.068, 0.44, 14, 'paint_red', cap_top=True)
+    cyl(loc, 0.105, 0.0, 0.49, 0.026, 0.09, 10, 'paint_yellow', cap_top=True)
+    box(loc, 0.105, 0.05, 0.56, 0.032, 0.13, 0.026, 'steel_dark')    # squeeze lever
+    tube(loc, [(0.115, -0.04, 0.53), (0.135, -0.09, 0.36), (0.125, -0.07, 0.16)], 0.013, 6, 'rubber')
+    # Clear recessed glass pane cleanly behind door frame (x=0.166)
+    box(loc, 0.166, 0.0, 0.05, 0.008, 0.32, 0.68, 'glass')
+    # Red aluminum outer door frame border + chrome pull handle cleanly in front (x=0.180)
+    box(loc, 0.180,  0.0,  0.0,  0.018, 0.42, 0.045, 'paint_red')
+    box(loc, 0.180,  0.0,  0.735, 0.018, 0.42, 0.045, 'paint_red')
+    box(loc, 0.180, -0.19, 0.045, 0.018, 0.045, 0.69, 'paint_red')
+    box(loc, 0.180,  0.19, 0.045, 0.018, 0.045, 0.69, 'paint_red')
+    box(loc, 0.194,  0.16, 0.35, 0.012, 0.022, 0.11, 'steel_galv')   # vertical chrome pull handle
     mb.merge(loc, x, y, z, math.radians(yaw_deg))
 
 

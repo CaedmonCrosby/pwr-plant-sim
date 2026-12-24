@@ -95,6 +95,8 @@ public:
 
 	FVector GetCellInteriorSpawn() const;
 	FVector GetGuardPostLocation() const;
+	FVector GetDeskWorkLocation() const;
+	FVector GetDoorLockLocation() const;
 	FVector GetReleaseExitLocation() const;
 	bool IsPointInsideCell(const FVector& WorldPos) const;
 

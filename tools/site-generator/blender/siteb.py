@@ -722,15 +722,31 @@ def switchyard(mb, cx, cy, sx, sy, rng):
     sign(mb, "SWITCHYARD CONTROL", cx - sx / 2 + 10, cy + sy / 2 - 8 - 3.55, Z + 2.6, 8.0, 0.55, -90.0, bg='steel_dark', fg='paint_white')
     cabinet_row(mb, cx - sx / 2 + 4.5, cy + sy / 2 - 8, Z, 8, 0.0, 0.9, 0.8, 2.1, 'steel_paint_green', screens=True)
     ceiling_lights(mb, cx - sx / 2 + 4, cy + sy / 2 - 10, cx - sx / 2 + 16, cy + sy / 2 - 6, Z + 3.5, 3, 1, i=1800.0, r=700.0, every=1)
-    # 4 Main 500 kV GSU Step-Up Transformers + 3-phase HV takeoff conductors up to the switchyard bus!
+    # 4 Main 230 kV GSU Step-Up Transformers with concrete oil-containment pads & reinforced fire/blast walls!
     for k in range(4):
         tx = cx - sx / 2 + 12 + k * 20
         ty = cy - sy / 2 + 6.0
-        place('transformer', tx, ty, Z, 90.0)
+        # Reinforced concrete oil-catchment foundation pad
+        box(mb, tx, ty, Z + 0.06, 11.5, 9.5, 0.28, 'concrete_new')
+        place('transformer', tx, ty, Z + 0.28, 90.0)
+        # Concrete blast / fire separation wall between adjacent transformers
+        if k < 3:
+            box(mb, tx + 10.0, ty, Z + 0.08, 0.55, 10.5, 9.2, 'concrete')
         for ph in (-2.0, 0.0, 2.0):
-            p_a = (tx, ty + ph, Z + 10.1)
+            p_a = (tx, ty + ph, Z + 10.35)
             p_b = (tx, cy - 11.8 - (ph + 2.0) * 1.1, Z + 6.45)
             mid = ((p_a[0] + p_b[0]) * 0.5, (p_a[1] + p_b[1]) * 0.5, max(p_a[2], p_b[2]) + 1.4)
             tube(mb, [p_a, mid, p_b], 0.055, 5, 'cable', caps=False)
-    # perimeter fence
+    # Concrete equipment foundation pads beneath circuit breakers & disconnect switches
+    for i in range(bays):
+        x = cx - sx / 2 + 8 + i * 14.0
+        box(mb, x - 3.5, cy - 8.0, Z + 0.06, 5.4, 3.8, 0.16, 'concrete_new')
+        box(mb, x - 3.5, cy + 8.0, Z + 0.06, 5.4, 3.8, 0.16, 'concrete_new')
+        box(mb, x + 3.5, cy, Z + 0.06, 3.2, 6.8, 0.16, 'concrete_new')
+    # Perimeter fence with clean vehicle gate opening + high-voltage 230 kV warning signage
     fence_poly(mb, [(cx - sx / 2 - 2, cy - sy / 2 - 2), (cx + sx / 2 + 2, cy - sy / 2 - 2), (cx + sx / 2 + 2, cy + sy / 2 + 2), (cx - sx / 2 - 2, cy + sy / 2 + 2)], lambda x, y: Z, 2.6, razor=True)
+    for gy_s in (cy - 60.0, cy, cy + 60.0):
+        sign(mb, "DANGER - 230 kV SWITCHYARD - AUTHORIZED ONLY", cx + sx / 2 + 2.18, gy_s, Z + 1.75, 4.4, 0.52, 0.0,
+             bg='paint_yellow', fg='paint_black', border='paint_red')
+    sign(mb, "SONGS 230 kV SWITCHYARD - HIGH VOLTAGE", cx - sx / 2 - 2.18, cy, Z + 1.75, 5.2, 0.56, 180.0,
+         bg='paint_yellow', fg='paint_black', border='paint_red')

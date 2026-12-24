@@ -272,6 +272,19 @@ def _uv_quad(mb, pBL, pBR, pTR, pTL, mat, smooth=False):
     mb.face([pBL, pBR, pTR, pTL], mat, smooth=smooth, uvs=[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)])
 
 
+def _mirror_quad(mb, x_face, cy, cz, w_y, h_z, mat):
+    """Exact 0..1 horizontally-mirrored optical reflective mirror quad facing -X (toward driver).
+    U=1 on driver's left (+Y_blender) and U=0 on driver's right (-Y_blender) so a rearward -X SceneCapture2D
+    renders with authentic real-world left-right mirror reflection and upright V!"""
+    hy = w_y * 0.5
+    hz = h_z * 0.5
+    pBL = (x_face, cy + hy, cz - hz)
+    pBR = (x_face, cy - hy, cz - hz)
+    pTR = (x_face, cy - hy, cz + hz)
+    pTL = (x_face, cy + hy, cz + hz)
+    mb.face([pBL, pBR, pTR, pTL], mat, smooth=False, uvs=[(1.0, 0.0), (0.0, 0.0), (0.0, 1.0), (1.0, 1.0)])
+
+
 def _cyl_x(mb, x0, cy, cz, r0, len_x, seg, mat, r1=None, cap_neg=True, cap_pos=False, smooth=True, uvs=1.0):
     """Cylinder aligned along X axis from x0 (rear/-X toward driver) to x0 + len_x (front/+X)."""
     r1 = r0 if r1 is None else r1
@@ -963,8 +976,8 @@ def _add_interior(mb, K, kind='sedan', include_wheel=False):
     _rbox(mb, x_wind_top + 0.03, 0.0, z_wind_top - 0.032, 0.075, 0.085, 0.058, 'car_rubber', bevel=0.010)
     strut(mb, (x_wind_top + 0.00, 0.0, z_wind_top - 0.042), (x_wind_top - 0.040, 0.0, z_wind_top - 0.112), 0.009, 'car_rubber')
     _rbox(mb, x_wind_top - 0.048, 0.0, z_wind_top - 0.120, 0.022, 0.215, 0.056, 'car_rubber', bevel=0.006)
-    # Tinted auto-dimming mirror glass face (facing -X toward driver!)
-    box(mb, x_wind_top - 0.060, 0.0, z_wind_top - 0.144, 0.004, 0.204, 0.048, 'car_mirror_glass')
+    # Optically UV-mapped live reflective rearview mirror glass face (facing -X toward driver!)
+    _mirror_quad(mb, x_wind_top - 0.061, 0.0, z_wind_top - 0.120, 0.204, 0.048, 'car_mirror_rear')
     box(mb, x_wind_top - 0.062, 0.0, z_wind_top - 0.145, 0.002, 0.005, 0.003, 'mcr_led_green')
 
     # =========================================================================
@@ -1319,13 +1332,13 @@ def cart_body(color='car_white', include_wheel=False):
     # Interior rearview mirror under canopy header
     strut(mb, (0.52, 0.0, 1.81), (0.48, 0.0, 1.72), 0.010, 'car_rubber')
     _rbox(mb, 0.47, 0.0, 1.71, 0.024, 0.22, 0.062, 'car_carbon', bevel=0.006)
-    box(mb, 0.456, 0.0, 1.685, 0.005, 0.205, 0.050, 'car_mirror_glass')
+    _mirror_quad(mb, 0.455, 0.0, 1.71, 0.205, 0.050, 'car_mirror_rear')
     # Roof amber safety strobe beacon + reflective side mirrors
     cyl(mb, 0.14, 0.0, 1.90, 0.055, 0.04, 14, 'steel_dark', cap_top=True)
     cyl(mb, 0.14, 0.0, 1.94, 0.062, 0.11, 14, 'car_amber', cap_top=True)
     for sy in (-0.64, 0.64):
         _rbox(mb, 0.58, sy, 1.48, 0.055, 0.145, 0.11, 'car_carbon', bevel=0.012)
-        box(mb, 0.550, sy, 1.435, 0.006, 0.125, 0.090, 'car_mirror_glass')
+        _mirror_quad(mb, 0.549, sy, 1.48, 0.125, 0.090, 'car_mirror_left' if sy > 0 else 'car_mirror_right')
     # Windshield surround frame
     box(mb, 0.61, 0.0, 1.04, 0.03, 1.12, 0.03, 'steel_dark')
     box(mb, 0.56, 0.0, 1.78, 0.03, 1.12, 0.03, 'steel_dark')
@@ -1501,7 +1514,7 @@ def car_door_left(color, kind):
     strut(mb, (mx + 0.025, sec_m['hw'] * 0.90 - hy, mz - 0.055), (mx + 0.005, my - 0.045, mz - 0.005), 0.024, 'car_carbon')
     _rbox(mb, mx + 0.008, my, mz - 0.005, 0.115, 0.195, 0.108, color, bevel=0.026)
     _rbox(mb, mx - 0.045, my, mz - 0.005, 0.018, 0.180, 0.094, 'car_carbon', bevel=0.008)
-    box(mb, mx - 0.055, my + 0.004, mz - 0.045, 0.005, 0.166, 0.080, 'car_mirror_glass')
+    _mirror_quad(mb, mx - 0.056, my + 0.004, mz - 0.005, 0.166, 0.080, 'car_mirror_left')
     return mb
 
 
@@ -1785,7 +1798,7 @@ def car_body(color, kind, detail=True, open_driver_door=True):
               (mx_m + 0.005, y - sd * 0.045, zb - 0.005), 0.024, 'car_carbon')
         _rbox(mb, mx_m + 0.008, y, zb - 0.005, 0.115, 0.195, 0.108, color, bevel=0.026)
         _rbox(mb, mx_m - 0.045, y, zb - 0.005, 0.018, 0.180, 0.094, 'car_carbon', bevel=0.008)
-        box(mb, mx_m - 0.055, y + sd * 0.004, zb - 0.045, 0.005, 0.166, 0.080, 'car_mirror_glass')
+        _mirror_quad(mb, mx_m - 0.056, y + sd * 0.004, zb - 0.005, 0.166, 0.080, 'car_mirror_left' if sd > 0 else 'car_mirror_right')
 
     # Articulated Windshield Wipers + Recessed Black Cowl Grille + Shark-Fin Roof Antenna
     wx = cab1 - 0.05 - L / 2.0

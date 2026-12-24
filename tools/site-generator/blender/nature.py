@@ -17,88 +17,133 @@ def card(mb, c, ux, vx, w, h, mat, flip=False, tilt=0.0):
 
 
 def broadleaf(name, seed, h=9.0, mat='leaf_oak'):
+    """Lush, volumetric Southern California Coast Live Oak / Sycamore with flared roots, forked limbs,
+    and dense multi-angled 3D foliage clusters (no sparse flat X-cards)."""
     r = random.Random(seed)
     mb = MB(name)
-    # trunk
-    pts = [(0, 0, 0), (r.uniform(-0.3, 0.3), r.uniform(-0.3, 0.3), h * 0.3), (r.uniform(-0.5, 0.5), r.uniform(-0.5, 0.5), h * 0.55)]
-    tube(mb, catmull(pts, 3), 0.28, 7, 'bark', caps=False)
-    tube(mb, [(0, 0, -0.3), (0, 0, 0.5)], 0.42, 7, 'bark', caps=False)
-    # branches + leaf clusters
-    for k in range(7):
-        a = r.uniform(0, 2 * math.pi)
-        zb = h * r.uniform(0.45, 0.75)
-        d = r.uniform(1.8, 3.2)
-        bx, by = pts[-1][0] + math.cos(a) * d, pts[-1][1] + math.sin(a) * d
-        tube(mb, [(pts[-1][0], pts[-1][1], h * 0.5), (bx * 0.6, by * 0.6, zb + 0.4), (bx, by, zb + 0.9)], 0.1, 5, 'bark', caps=False)
-        cz = zb + 1.6
-        for q in range(4):
-            aa = r.uniform(0, math.pi)
-            ux = (math.cos(aa), math.sin(aa), 0.0)
-            card(mb, (bx + r.uniform(-0.6, 0.6), by + r.uniform(-0.6, 0.6), cz + r.uniform(-0.4, 0.8)), ux, (0, 0, 1), r.uniform(3.4, 4.6), r.uniform(2.6, 3.6), mat)
+    # Flared trunk & root buttresses grounded deep below grade (-0.5 m)
+    pts = [
+        (0, 0, -0.5),
+        (0, 0, 0.4),
+        (r.uniform(-0.28, 0.28), r.uniform(-0.28, 0.28), h * 0.30),
+        (r.uniform(-0.45, 0.45), r.uniform(-0.45, 0.45), h * 0.56),
+    ]
+    tube(mb, catmull(pts, 4), 0.30, 8, 'bark', caps=False)
+    cyl(mb, 0, 0, -0.55, 0.54, 1.15, 8, 'bark', r_top=0.33, cap_top=False)
+    for k in range(4):
+        ra = k * math.pi * 0.5 + r.uniform(-0.3, 0.3)
+        tube(mb, [(0, 0, 0.45), (math.cos(ra) * 0.58, math.sin(ra) * 0.58, -0.35)], 0.14, 5, 'bark', caps=False)
+    top_t = pts[-1]
+    # Primary & secondary spreading limbs + dense spherical multi-angle foliage clusters
+    for k in range(9):
+        a = k * (2.0 * math.pi / 9.0) + r.uniform(-0.25, 0.25)
+        zb = h * r.uniform(0.46, 0.78)
+        d = r.uniform(2.0, 3.6)
+        bx, by = top_t[0] + math.cos(a) * d, top_t[1] + math.sin(a) * d
+        mid = (top_t[0] + math.cos(a) * d * 0.55, top_t[1] + math.sin(a) * d * 0.55, zb + 0.35)
+        tube(mb, [(top_t[0], top_t[1], h * 0.48), mid, (bx, by, zb + 0.95)], 0.11, 6, 'bark', caps=False)
+        # Secondary twig fork
+        fa = a + r.choice((-0.55, 0.55))
+        fx, fy = mid[0] + math.cos(fa) * 1.4, mid[1] + math.sin(fa) * 1.4
+        tube(mb, [mid, (fx, fy, zb + 1.35)], 0.065, 5, 'bark', caps=False)
+        cz = zb + 1.45
+        # 5 tilted & crossed foliage cards per bough cluster for rich 3D volume from all viewing angles
+        for q in range(5):
+            aa = q * (math.pi / 5.0) + r.uniform(-0.2, 0.2)
+            ca, sa = math.cos(aa), math.sin(aa)
+            tilt = r.uniform(-0.48, 0.48)
+            ux = (ca, sa, 0.0)
+            vx = (-sa * tilt, ca * tilt, math.sqrt(max(0.1, 1.0 - tilt * tilt)))
+            cx_c = bx + r.uniform(-0.75, 0.75)
+            cy_c = by + r.uniform(-0.75, 0.75)
+            cz_c = cz + r.uniform(-0.45, 0.85)
+            card(mb, (cx_c, cy_c, cz_c), ux, vx, r.uniform(3.2, 4.5), r.uniform(2.6, 3.8), mat)
+        # Horizontal shaded canopy cap cards
         for q in range(2):
-            ux = (math.cos(q), math.sin(q), 0.0)
-            vx = (-math.sin(q) * 0.0, 0.0, 0.0)
-            card(mb, (bx, by, cz + 0.2), ux, (-math.sin(q), math.cos(q), 0.0), 4.2, 4.2, mat)
-    # crown top
-    for q in range(5):
-        aa = q * 1.26
-        card(mb, (pts[-1][0], pts[-1][1], h * 0.9), (math.cos(aa), math.sin(aa), 0.0), (0, 0, 1), 4.5, 3.4, mat)
-    card(mb, (pts[-1][0], pts[-1][1], h * 0.95), (1, 0, 0), (0, 1, 0), 4.6, 4.6, mat)
+            aa = r.uniform(0, math.pi)
+            card(mb, (bx, by, cz + 0.35 + q * 0.45), (math.cos(aa), math.sin(aa), 0.15), (-math.sin(aa), math.cos(aa), -0.15), 4.0, 4.0, mat)
+    # Full rounded dome crown top
+    for q in range(6):
+        aa = q * (math.pi / 3.0) + r.uniform(-0.15, 0.15)
+        ca, sa = math.cos(aa), math.sin(aa)
+        card(mb, (top_t[0] + ca * 0.6, top_t[1] + sa * 0.6, h * 0.90), (ca, sa, 0.0), (-sa * 0.35, ca * 0.35, 0.94), 4.6, 3.5, mat)
+    card(mb, (top_t[0], top_t[1], h * 0.97), (1, 0, 0), (0, 1, 0), 4.8, 4.8, mat)
+    card(mb, (top_t[0], top_t[1], h * 0.82), (0.707, 0.707, 0), (-0.707, 0.707, 0), 5.2, 5.2, mat)
     return mb
 
 
 def conifer(name, seed, h=14.0):
+    """Full Torrey/Monterey coastal pine with tapered trunk, 13 dense bough whorls, and crossed needle sprays."""
     r = random.Random(seed)
     mb = MB(name)
-    tube(mb, [(0, 0, -0.2), (0.0, 0.0, h * 0.9)], 0.3, 7, 'bark', caps=False)
-    layers = 11
+    cyl(mb, 0, 0, -0.5, 0.36, h * 0.94 + 0.5, 8, 'bark', r_top=0.07, cap_top=True)
+    layers = 13
     for L in range(layers):
         t = L / (layers - 1)
-        z = 1.5 + t * (h - 2.0)
-        rad = (1 - t) * 4.2 + 0.6
-        n = 6 if L < layers - 3 else 4
+        z = 1.6 + t * (h - 2.1)
+        rad = ((1.0 - t) ** 0.82) * 4.4 + 0.55
+        n = 7 if L < layers - 4 else (5 if L < layers - 1 else 4)
         for k in range(n):
-            a = k * 2 * math.pi / n + r.uniform(0, 1)
-            ux = (math.cos(a), math.sin(a), 0.0)
-            c = (math.cos(a) * rad * 0.5, math.sin(a) * rad * 0.5, z)
-            # drooping card: horizontal direction ux, "up" tilted
-            up = (-math.cos(a) * 0.0, -math.sin(a) * 0.0, 1.0)
-            # card plane spanned by radial axis and vertical tilt
-            rad_dir = (math.cos(a), math.sin(a), -0.45)
+            a = k * 2.0 * math.pi / n + L * 0.55 + r.uniform(-0.2, 0.2)
+            ca, sa = math.cos(a), math.sin(a)
+            c = (ca * rad * 0.52, sa * rad * 0.52, z)
+            rad_dir = (ca, sa, -0.38)
             ln = math.sqrt(sum(x * x for x in rad_dir))
             rad_dir = tuple(x / ln for x in rad_dir)
-            side = (-math.sin(a), math.cos(a), 0.0)
-            card(mb, c, side, rad_dir, rad * 1.1 + 0.8, rad * 1.3 + 0.6, 'leaf_pine') if False else None
-            # two crossed cards per branch
-            card(mb, c, rad_dir, side, rad * 1.5 + 0.8, rad * 1.1 + 0.8, 'leaf_pine')
+            side = (-sa, ca, 0.0)
+            up_tilt = (-ca * 0.28, -sa * 0.28, 0.96)
+            # Horizontal drooping bough + vertical cross-spray so conifer looks rich from side AND above
+            card(mb, c, rad_dir, side, rad * 1.45 + 0.9, rad * 1.10 + 0.85, 'leaf_pine')
+            card(mb, c, rad_dir, up_tilt, rad * 1.25 + 0.7, rad * 0.65 + 0.65, 'leaf_pine')
+    # Conical leader crown tip
+    for k in range(3):
+        a = k * math.pi / 3.0
+        card(mb, (0, 0, h - 0.55), (math.cos(a), math.sin(a), 0), (0, 0, 1), 1.6, 2.2, 'leaf_pine')
     return mb
 
 
 def palm(name, seed, h=11.0):
+    """Iconic Southern California coastal palm with curved tapered trunk, crownshaft, and 18 3-segment arching fronds."""
     r = random.Random(seed)
     mb = MB(name)
-    lean = (r.uniform(-1.0, 1.0), r.uniform(-1.0, 1.0))
-    pts = [(0, 0, 0), (lean[0] * 0.4, lean[1] * 0.4, h * 0.35), (lean[0], lean[1], h * 0.7), (lean[0] * 1.2, lean[1] * 1.2, h)]
-    path = catmull(pts, 4)
-    tube(mb, path, 0.24, 8, 'palm_trunk', caps=True)
+    lean = (r.uniform(-1.1, 1.1), r.uniform(-1.1, 1.1))
+    pts = [(0, 0, -0.4), (lean[0] * 0.35, lean[1] * 0.35, h * 0.33), (lean[0] * 0.85, lean[1] * 0.85, h * 0.68), (lean[0] * 1.15, lean[1] * 1.15, h)]
+    path = catmull(pts, 5)
+    # Tapered ringed trunk + bulbous crownshaft
+    for i in range(len(path) - 1):
+        t0 = i / max(1, len(path) - 1)
+        rad_i = 0.32 * (1.0 - 0.34 * t0)
+        tube(mb, [path[i], path[i + 1]], rad_i, 8, 'palm_trunk', caps=(i == len(path) - 2))
     top = path[-1]
-    for k in range(14):
-        a = k * 2 * math.pi / 14 + r.uniform(-0.2, 0.2)
-        L = r.uniform(3.6, 4.8)
-        droop = r.uniform(0.2, 1.4)
-        dirx, diry = math.cos(a), math.sin(a)
-        # frond as two bent quads
-        p0 = (top[0], top[1], top[2])
-        p1 = (top[0] + dirx * L * 0.5, top[1] + diry * L * 0.5, top[2] + L * 0.28)
-        p2 = (top[0] + dirx * L, top[1] + diry * L, top[2] - droop + L * 0.05)
-        side = (-diry, dirx, 0.0)
-        w = 1.5
-        for (qa, qb, u0, u1) in ((p0, p1, 0.0, 0.5), (p1, p2, 0.5, 1.0)):
-            f = [(qa[0] - side[0] * w * (0.2 + u0), qa[1] - side[1] * w * (0.2 + u0), qa[2]),
-                 (qb[0] - side[0] * w * (0.2 + u1), qb[1] - side[1] * w * (0.2 + u1), qb[2]),
-                 (qb[0] + side[0] * w * (0.2 + u1), qb[1] + side[1] * w * (0.2 + u1), qb[2]),
-                 (qa[0] + side[0] * w * (0.2 + u0), qa[1] + side[1] * w * (0.2 + u0), qa[2])]
-            mb.face(f, 'leaf_palm', smooth=True, uvs=[(u0, 0), (u1, 0), (u1, 1), (u0, 1)])
+    cyl(mb, top[0], top[1], top[2] - 0.55, 0.24, 0.75, 8, 'palm_trunk', r_top=0.30, cap_top=True)
+    # 18 arched 3-segment feathered fronds across upper crown, middle fan, and lower drooping skirt
+    for tier, (count, lift_f, droop_f, len_mul) in enumerate((
+        (5, 0.42, -0.10, 0.80),   # upper upright crown fronds
+        (7, 0.28,  0.55, 1.00),   # main arching horizontal ring
+        (6, 0.14,  1.45, 0.96),   # lower drooping skirt fronds
+    )):
+        for k in range(count):
+            a = k * 2.0 * math.pi / count + tier * 0.45 + r.uniform(-0.18, 0.18)
+            L = r.uniform(3.8, 4.9) * len_mul
+            dirx, diry = math.cos(a), math.sin(a)
+            side = (-diry, dirx, 0.0)
+            p0 = (top[0], top[1], top[2] + 0.08)
+            p1 = (top[0] + dirx * L * 0.38, top[1] + diry * L * 0.38, top[2] + L * lift_f)
+            p2 = (top[0] + dirx * L * 0.74, top[1] + diry * L * 0.74, top[2] + L * (lift_f * 0.45) - droop_f * 0.35)
+            p3 = (top[0] + dirx * L,        top[1] + diry * L,        top[2] - droop_f)
+            w = 1.60
+            for (qa, qb, u0, u1, w0, w1) in (
+                (p0, p1, 0.00, 0.34, 0.25, 0.85),
+                (p1, p2, 0.34, 0.70, 0.85, 1.00),
+                (p2, p3, 0.70, 1.00, 1.00, 0.38),
+            ):
+                f = [
+                    (qa[0] - side[0] * w * w0 * 0.5, qa[1] - side[1] * w * w0 * 0.5, qa[2]),
+                    (qb[0] - side[0] * w * w1 * 0.5, qb[1] - side[1] * w * w1 * 0.5, qb[2]),
+                    (qb[0] + side[0] * w * w1 * 0.5, qb[1] + side[1] * w * w1 * 0.5, qb[2]),
+                    (qa[0] + side[0] * w * w0 * 0.5, qa[1] + side[1] * w * w0 * 0.5, qa[2]),
+                ]
+                mb.face(f, 'leaf_palm', smooth=True, uvs=[(u0, 0), (u1, 0), (u1, 1), (u0, 1)])
     return mb
 
 

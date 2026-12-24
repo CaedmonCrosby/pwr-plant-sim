@@ -109,14 +109,13 @@ def fill_room(mb, kind, x0, y0, x1, y1, z, H, rng):
     if w < 3 or d < 3:
         return
     cxm, cym = (x0 + x1) / 2, (y0 + y1) / 2
-    # Architectural polish for every plant interior room: safety-yellow equipment boundary stripes,
-    # overhead structural steel I-beams, and a real 3D recessed fire extinguisher cabinet!
-    box(mb, cxm, y0 + 0.38, z + 0.012, w - 0.8, 0.08, 0.008, 'paint_yellow')
-    box(mb, cxm, y1 - 0.38, z + 0.012, w - 0.8, 0.08, 0.008, 'paint_yellow')
+    # Architectural polish for every plant interior room: safety-yellow equipment boundary stripes
+    # and overhead structural steel I-beams (fire cabinets are placed ONLY on real solid walls!)
+    box(mb, cxm, y0 + 0.38, z + 0.014, w - 0.8, 0.08, 0.008, 'paint_yellow')
+    box(mb, cxm, y1 - 0.38, z + 0.014, w - 0.8, 0.08, 0.008, 'paint_yellow')
     for bx_i in range(max(1, int(w // 5.5))):
         bx = x0 + 2.5 + bx_i * (w - 4.0) / max(1, int(w // 5.5))
         box(mb, bx, cym, z + H - 0.45, 0.22, d - 0.4, 0.30, 'steel_dark')
-    fire_cabinet(mb, x0 + 0.14, y0 + 1.1, z + 1.05, yaw_deg=0.0)
     if kind == 'pumps':
         n = max(1, int((w - 2) // 4.2))
         for i in range(n):

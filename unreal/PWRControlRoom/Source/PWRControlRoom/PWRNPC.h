@@ -111,13 +111,23 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PWR") void PWRRagdoll(FVector Impulse, float DurationSec = 6.f);
 
 	/** Assign this Security Officer to guard the SAF Holding Cell while a suspect is detained. */
-	void AssignDetentionGuard(AActor* Detainee, const FVector& PostLoc, float DurationSec);
+	void AssignDetentionGuard(AActor* Detainee, const FVector& PostLoc, float DurationSec,
+		const FVector& DeskLoc = FVector::ZeroVector, const FVector& DoorLoc = FVector::ZeroVector);
+	/** Command the detention officer to leave the booking computer, walk to the cell door lock, and unlock it. */
+	void CommandGuardUnlockCell();
 	/** Release officer from holding-cell guard duty back to normal patrol. */
 	void ReleaseDetentionGuard();
 	/** Speak a security detention line clearly to the detained suspect. */
 	void SayDetentionLine(const FString& Line, const FColor& Col = FColor(115, 205, 255), float Dur = 4.5f);
 	/** Speak a REAL VOICED neural audio clip + crisp HUD subtitle to the detained suspect! */
 	void SpeakDetentionVoiced(const FString& LineId, const FString& DisplayText, class APWRCharacter* Detainee, float Dur = 6.0f, bool bPlay2DFallback = false);
+	/** Speak a fresh varied detention/arrest line using this officer's real neural voice profile (zero overlap!). */
+	void SpeakDetentionVoicedVariant(const TCHAR* Prefix, int32 Count, const TCHAR* const* Texts, class APWRCharacter* Detainee, float Dur = 6.0f, bool bPlay2DFallback = false);
+	/** Speak a police pursuit / restricted zone callout cleanly through the global speech coordinator. */
+	void SpeakPriorityLine(const FString& LineId, const FString& DisplayText, const FColor& Col = FColor(135, 210, 255), float Dur = 4.8f);
+	const FString& GetVoiceProfile() const { return VoiceProfile; }
+	static void ClaimArrestLead(APWRNPC* Officer);
+	static bool IsArrestLeadOrAvailable(const APWRNPC* Officer);
 
 	/** Seat this NPC visibly inside a vehicle's driver seat (for AI cars & live GTA hijacks). */
 	void SetSeatedInVehicle(APWRVehicle* Car);
@@ -148,7 +158,7 @@ protected:
 	FVector AvoidSteer(const FVector& DesiredDir) const;
 	bool CheckOncomingTraffic(FVector& OutDodgeDir) const;
 	void SayLine(const FString& Text, const FColor& Col = FColor::White, float Dur = 4.2f);
-	void SpeakVoiced(const FString& LineId, const FString& DisplayText, const FColor& Col = FColor::White, float Dur = 4.2f, bool bShowOnScreen = true);
+	void SpeakVoiced(const FString& LineId, const FString& DisplayText, const FColor& Col = FColor::White, float Dur = 4.2f, bool bShowOnScreen = true, bool bPriority = false);
 	void TickPlayerBumpAndSocialAwareness(float Dt);
 	void FaceActor(AActor* Target, float Dt, float Rate = 8.f);
 
@@ -168,7 +178,13 @@ protected:
 
 	TWeakObjectPtr<AActor> DetentionTarget;
 	FVector DetentionPostLoc = FVector::ZeroVector;
+	FVector DetentionDeskLoc = FVector::ZeroVector;
+	FVector DetentionDoorLoc = FVector::ZeroVector;
 	float DetentionGuardTimer = 0.f;
+	float DetentionPhaseElapsed = 0.f;
+	float DeskTypingSoundTimer = 0.f;
+	bool bSpokeComputerLine = false;
+	int32 DetentionPhase = 0; // 0=BriefAtBars, 1=WorkingAtDeskComputer, 2=WalkingToUnlockDoor
 
 	FString VoiceProfile = TEXT("m0");
 	float VoicePitch = 1.f;

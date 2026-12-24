@@ -182,6 +182,13 @@ public:
 	const FString& GetRadiationZoneName() const { return CurrentRadZoneName; }
 	bool IsGeigerActive() const;
 
+	// Player expressive neural voice + Restricted Zone access status (for HUD)
+	void SpeakPlayerVoice(const FString& LineId, const FString& SubtitleText = TEXT(""), float SubDur = 3.0f);
+	void SpeakPlayerVariant(const TCHAR* Prefix, int32 Count, const TCHAR* const* Texts, float SubDur = 3.0f);
+	const FString& GetRestrictedZoneWarning() const { return RestrictedZoneWarning; }
+	int32 GetRestrictedZoneSeverity() const { return RestrictedZoneSeverity; }
+	void SafeTeleportToWorld(const FVector& TargetWorldLoc, float TargetYaw, bool bSetYaw = true);
+
 	// ---- console commands
 	UFUNCTION(Exec) void PWRTp(float X, float Y, float Z);
 	UFUNCTION(Exec) void PWRGo(const FString& Place);
@@ -256,6 +263,7 @@ protected:
 	void TickProceduralBodyMotion(float Dt);
 	void TickFirstPersonViewModel(float Dt);
 	void TickIndustrialAmbience(float Dt);
+	void TickRestrictedZones(float Dt);
 	void TickGeigerCounter(float Dt);
 	void PlayGeigerClick(float Intensity01);
 	void PlayFootstepSound(bool bMetalRung = false);
@@ -375,9 +383,12 @@ protected:
 	FRotator BaseFPRRot = FRotator(6.f, -14.f, 0.f);
 	FVector BaseFPRScale = FVector(1.f);
 
-	// Spatialized procedural industrial soundscape + live Geiger-Mueller survey meter
+	// Spatialized procedural industrial soundscape + smooth continuous I-5 highway audio + live Geiger-Mueller survey meter
 	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> AmbienceAudio;
 	UPROPERTY(Transient) TObjectPtr<class USoundWaveProcedural> AmbienceWave;
+	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> HighwayAudio;
+	bool bSilencedWorldPartitionHighwaySounds = false;
+	float HighwaySmoothVol = 0.f;
 	double AmbPhase60 = 0.0;
 	double AmbPhase48 = 0.0;
 	double AmbPhaseSurf = 0.0;
@@ -385,6 +396,18 @@ protected:
 	float AmbNoiseLP2 = 0.f;
 	uint32 AmbRng = 0x51A7F00Du;
 	float ZoneTurbine = 0.f, ZoneSwitchyard = 0.f, ZoneMCR = 0.f, ZoneContainment = 0.f, ZoneOcean = 0.f, ZoneBreeze = 0.35f;
+
+	// Restricted zone role-based access enforcement
+	FString RestrictedZoneWarning;
+	int32 RestrictedZoneSeverity = 0; // 0=ok, 1=warning, 2=final warning, 3=breach alarm
+	float RestrictedZoneTimer = 0.f;
+	float RestrictedZoneWarnCooldown = 0.f;
+	bool bGuardOrderedToUnlock = false;
+	int32 PlayerSpeechSalt = 0;
+
+	// Anti-fall-through safety floor after teleporting across distant World Partition tiles
+	float TeleportFloorSafetyTimer = 0.f;
+	float TeleportSafeZ = 0.f;
 
 	float CurrentDoseRateMremHr = 0.015f;
 	FString CurrentRadZoneName = TEXT("NATURAL BACKGROUND");

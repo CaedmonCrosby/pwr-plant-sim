@@ -97,8 +97,32 @@ public:
 	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") FString HostSessionTitle = TEXT("San Onofre Shift");
 	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") FString LastJoinAddress = TEXT("");
 	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") uint8 PreferredRoleIdx = 4; // FieldOperator
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") bool bUseRandomRole = true; // Random by default if no role chosen!
 	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") bool bSkipTitleMenuNextLoad = false;
 	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") bool bHostPublicOnline = true;
+
+	// Persistent Player Preferences & Game Settings (saved to player's PC automatically!)
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|Settings") FString PlayerVoiceProfile = TEXT("m0");
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|Settings") float MasterVolume = 1.0f;
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|Settings") float VoiceVolume = 1.0f;
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|Settings") float SfxVolume = 1.0f;
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|Settings") float AmbientVolume = 0.85f;
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|Settings") float MouseSensitivity = 1.0f;
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|Settings") float CameraFovDeg = 90.f;
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|Settings") int32 FrameRateCap = 0; // 0 = Unlimited, 30, 60, 120
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|Settings") bool bInvertY = false;
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|Settings") bool bVSyncEnabled = true;
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|Settings") bool bMotionBlurEnabled = false;
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|Settings") bool bSubtitlesEnabled = true;
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|Settings") bool bAutoPauseOnFocusLoss = true;
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|Settings") bool bDefaultFirstPerson = false;
+
+	UFUNCTION(BlueprintCallable, Category = "PWR|Settings") void SavePlayerProfile() const;
+	UFUNCTION(BlueprintCallable, Category = "PWR|Settings") void LoadPlayerProfile();
+	UFUNCTION(BlueprintCallable, Category = "PWR|Settings") void ApplyGameplayAndAudioSettings();
+	UFUNCTION(BlueprintPure, Category = "PWR|Settings") float GetEffectiveVoiceVolume() const { return FMath::Clamp(MasterVolume * VoiceVolume, 0.f, 1.5f); }
+	UFUNCTION(BlueprintPure, Category = "PWR|Settings") float GetEffectiveSfxVolume() const { return FMath::Clamp(MasterVolume * SfxVolume, 0.f, 1.5f); }
+	UFUNCTION(BlueprintPure, Category = "PWR|Settings") float GetEffectiveAmbientVolume() const { return FMath::Clamp(MasterVolume * AmbientVolume, 0.f, 1.5f); }
 
 	UFUNCTION(BlueprintCallable, Category = "PWR|MP") void HostShift(const FString& SessionTitle = TEXT(""), int32 Port = 7777);
 	UFUNCTION(BlueprintCallable, Category = "PWR|MP") void JoinShift(const FString& AddressOrRoomCode);
@@ -134,8 +158,12 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PWR|Graphics") FString GetAutoGraphicsSummary() const { return AutoGraphicsSummary; }
 	UFUNCTION(BlueprintPure, Category = "PWR|Graphics") bool WasGraphicsAutoDetected() const { return bGraphicsAutoDetected; }
 
-	// Loading Screen (MoviePlayer Slate overlay so the user never sees a blank screen)
+	// Loading Screen (MoviePlayer Slate overlay + post-load streaming gate so zero checkerboard/squares show on main menu)
 	void ShowLoadingScreenNow(const FString& StatusLabel = TEXT("LOADING SAN ONOFRE GENERATING STATION..."));
+	static TSharedRef<class SWidget> BuildLiveLoadingOverlay(
+		TAttribute<float> ProgressAttr,
+		TAttribute<FText> PhaseAttr,
+		TAttribute<FLinearColor> VeilColorAttr);
 
 	static constexpr int32 DefaultGamePort = 7777;
 	static constexpr int32 LanBeaconPort   = 7788;
@@ -143,6 +171,7 @@ public:
 private:
 	void OnPreLoadMap(const FString& MapName);
 	void OnPostLoadMapWithWorld(UWorld* LoadedWorld);
+	void OnAppActivationChanged(bool bIsActive);
 	void LoadOrAutoDetectGraphics();
 	void SaveGraphicsConfig() const;
 
@@ -218,4 +247,5 @@ private:
 	FString PendingLoadingStatus = TEXT("LOADING SAN ONOFRE GENERATING STATION...");
 	FDelegateHandle PreLoadMapHandle;
 	FDelegateHandle PostLoadMapHandle;
+	FDelegateHandle AppFocusHandle;
 };

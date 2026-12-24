@@ -1,7 +1,11 @@
 // Copyright Caedmon Crosby. PWR plant simulator.
 #include "PWRMultiplayer.h"
 #include "PWRWeather.h"
+#include "PWRHUD.h"
+#include "PWRCharacter.h"
 #include "Engine/Engine.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Widgets/Notifications/SProgressBar.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
@@ -93,21 +97,31 @@ void APWRGameState::AddLocalSystemNotice(const FString& Text)
 void UPWRGameInstance::Init()
 {
 	Super::Init();
-	// Default callsign from OS username (clean alphanumeric)
+	// Default callsign from OS username (clean alphanumeric), then restore saved player profile from local PC!
 	FString User = FPlatformProcess::UserName(false);
 	User.TrimStartAndEndInline();
 	if (!User.IsEmpty() && User.Len() <= 20)
 	{
 		PlayerCallsign = User;
 	}
+	LoadPlayerProfile();
+
+	// Suppress noisy Unreal top-left screen messages ("Lighting needs to be rebuilt", "Preparing Shaders", etc.)
+	GAreScreenMessagesEnabled = false;
 
 	// Register Slate loading screen for startup & every map transition (never show a blank background!)
 	PreLoadMapHandle  = FCoreUObjectDelegates::PreLoadMap.AddUObject(this, &UPWRGameInstance::OnPreLoadMap);
 	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &UPWRGameInstance::OnPostLoadMapWithWorld);
-	ShowLoadingScreenNow(TEXT("LOADING SAN ONOFRE GENERATING STATION..."));
+	if (FSlateApplication::IsInitialized())
+	{
+		AppFocusHandle = FSlateApplication::Get().OnApplicationActivationStateChanged().AddUObject(
+			this, &UPWRGameInstance::OnAppActivationChanged);
+	}
+	ShowLoadingScreenNow(TEXT("INITIALIZING SAN ONOFRE GENERATING STATION..."));
 
 	// Automatic Graphics Settings Selection (runs once on first launch, or restores saved user preset)
 	LoadOrAutoDetectGraphics();
+	ApplyGameplayAndAudioSettings();
 
 	InitLanSockets();
 	FetchRelayEndpointConfig();
@@ -119,6 +133,12 @@ void UPWRGameInstance::Init()
 
 void UPWRGameInstance::Shutdown()
 {
+	SavePlayerProfile();
+	if (AppFocusHandle.IsValid() && FSlateApplication::IsInitialized())
+	{
+		FSlateApplication::Get().OnApplicationActivationStateChanged().Remove(AppFocusHandle);
+		AppFocusHandle.Reset();
+	}
 	if (PreLoadMapHandle.IsValid())
 	{
 		FCoreUObjectDelegates::PreLoadMap.Remove(PreLoadMapHandle);
@@ -1236,115 +1256,271 @@ void UPWRGameInstance::SendUpnpPortMapping(bool bAdd)
 }
 
 // =========================================================================
-// Minimalist Cinematic Slate Loading Screen (MoviePlayer — never a blank screen!)
+// Portal 2 / Architectural Industrial Loading Screen (MoviePlayer + Live Pre-Streaming Gate)
 // =========================================================================
 
 namespace
 {
-	static TSharedRef<SWidget> BuildPWRLoadingScreenWidget(const FString& StatusLine)
+	static TSharedRef<SWidget> BuildPWRLoadingScreenWidgetCore(
+		TAttribute<float> ProgressAttr,
+		TAttribute<FText> PhaseAttr,
+		TAttribute<FLinearColor> VeilColorAttr)
 	{
 		const FSlateBrush* White = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
-		FSlateFontInfo TitleFont = FCoreStyle::GetDefaultFontStyle("Regular", 38);
-		TitleFont.LetterSpacing = 280;
+		FSlateFontInfo TitleFont = FCoreStyle::GetDefaultFontStyle("Bold", 42);
+		TitleFont.LetterSpacing = 260;
 		FSlateFontInfo SubFont = FCoreStyle::GetDefaultFontStyle("Regular", 10);
-		SubFont.LetterSpacing = 210;
-		FSlateFontInfo StatusFont = FCoreStyle::GetDefaultFontStyle("Regular", 9);
-		StatusFont.LetterSpacing = 140;
+		SubFont.LetterSpacing = 220;
+		FSlateFontInfo MetaFont = FCoreStyle::GetDefaultFontStyle("Bold", 9);
+		MetaFont.LetterSpacing = 170;
+		FSlateFontInfo StatusFont = FCoreStyle::GetDefaultFontStyle("Bold", 10);
+		StatusFont.LetterSpacing = 150;
+		FSlateFontInfo TipFont = FCoreStyle::GetDefaultFontStyle("Regular", 9);
+		TipFont.LetterSpacing = 50;
 		FSlateFontInfo FootFont = FCoreStyle::GetDefaultFontStyle("Regular", 8);
-		FootFont.LetterSpacing = 120;
+		FootFont.LetterSpacing = 140;
 
-		return SNew(SOverlay)
-			// Deep coastal twilight backdrop
-			+ SOverlay::Slot()
-			.HAlign(HAlign_Fill)
-			.VAlign(VAlign_Fill)
+		static const TCHAR* OperationalTips[] = {
+			TEXT("SHIFT BRIEFING  ·  Hold [S] to brake to a complete stop; release and press [S] again to shift into Reverse."),
+			TEXT("SHIFT BRIEFING  ·  Electric Utility Carts (EUCs) recharge automatically when parked inside charging stalls."),
+			TEXT("SHIFT BRIEFING  ·  Use the Control Building Elevator to travel directly between the Lobby and the Main Control Room."),
+			TEXT("SHIFT BRIEFING  ·  Keep your Plant ID Badge visible at SAF security portals and respect Vital Area boundaries."),
+			TEXT("SHIFT BRIEFING  ·  Press [V] inside any vehicle to switch between 1st-Person Cabin with live GPS & mirrors and Chase view."),
+		};
+		const int32 TipIdx = FMath::Abs(int32(FPlatformTime::Cycles())) % UE_ARRAY_COUNT(OperationalTips);
+
+		return SNew(SBorder)
+			.BorderImage(White)
+			.BorderBackgroundColor_Lambda([VeilColorAttr]() {
+				return FSlateColor(VeilColorAttr.Get(FLinearColor(0.011f, 0.014f, 0.019f, 1.f)));
+			})
+			.Padding(0.f)
 			[
-				SNew(SBorder)
-				.BorderImage(White)
-				.BorderBackgroundColor(FLinearColor(0.008f, 0.013f, 0.022f, 1.0f))
-			]
-			// Subtle soft horizon band across the middle
-			+ SOverlay::Slot()
-			.HAlign(HAlign_Fill)
-			.VAlign(VAlign_Center)
-			[
-				SNew(SBox)
-				.HeightOverride(260.f)
+				SNew(SOverlay)
+				// Architectural deep matte graphite/slate canvas (Portal 2 clean chamber aesthetic)
+				+ SOverlay::Slot()
+				.HAlign(HAlign_Fill)
+				.VAlign(VAlign_Fill)
 				[
 					SNew(SBorder)
 					.BorderImage(White)
-					.BorderBackgroundColor(FLinearColor(0.014f, 0.024f, 0.040f, 0.65f))
+					.BorderBackgroundColor(FLinearColor(0.011f, 0.014f, 0.019f, 1.0f))
 				]
-			]
-			// Main left-aligned minimalist hero typography (matches the Stranded-inspired main menu)
-			+ SOverlay::Slot()
-			.HAlign(HAlign_Left)
-			.VAlign(VAlign_Center)
-			.Padding(FMargin(88.f, 0.f, 88.f, 36.f))
-			[
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					SNew(STextBlock)
-					.Text(FText::FromString(TEXT("PWR SIM")))
-					.Font(TitleFont)
-					.ColorAndOpacity(FLinearColor(0.96f, 0.97f, 0.99f, 1.0f))
-				]
-				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(2.f, 12.f, 0.f, 0.f))
+				// Precision top Aperture cyan / amber dual technical accent strip
+				+ SOverlay::Slot()
+				.HAlign(HAlign_Fill)
+				.VAlign(VAlign_Top)
 				[
 					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 14.f, 0.f))
+					+ SHorizontalBox::Slot().FillWidth(0.72f)
 					[
-						SNew(SBox).WidthOverride(28.f).HeightOverride(1.5f)
+						SNew(SBox).HeightOverride(3.f)
 						[
-							SNew(SBorder)
-							.BorderImage(White)
-							.BorderBackgroundColor(FLinearColor(0.92f, 0.64f, 0.18f, 0.90f))
+							SNew(SBorder).BorderImage(White).BorderBackgroundColor(FLinearColor(0.15f, 0.66f, 0.92f, 0.95f))
+						]
+					]
+					+ SHorizontalBox::Slot().FillWidth(0.28f)
+					[
+						SNew(SBox).HeightOverride(3.f)
+						[
+							SNew(SBorder).BorderImage(White).BorderBackgroundColor(FLinearColor(0.95f, 0.55f, 0.10f, 0.95f))
+						]
+					]
+				]
+				// Subtle mid-viewport architectural telemetry band with hairline rules
+				+ SOverlay::Slot()
+				.HAlign(HAlign_Fill)
+				.VAlign(VAlign_Center)
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(SBox).HeightOverride(1.f)
+						[
+							SNew(SBorder).BorderImage(White).BorderBackgroundColor(FLinearColor(0.55f, 0.65f, 0.78f, 0.14f))
+						]
+					]
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(SBox).HeightOverride(270.f)
+						[
+							SNew(SBorder).BorderImage(White).BorderBackgroundColor(FLinearColor(0.018f, 0.024f, 0.033f, 0.92f))
+						]
+					]
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(SBox).HeightOverride(1.f)
+						[
+							SNew(SBorder).BorderImage(White).BorderBackgroundColor(FLinearColor(0.55f, 0.65f, 0.78f, 0.14f))
+						]
+					]
+				]
+				// Top-left facility classification badge
+				+ SOverlay::Slot()
+				.HAlign(HAlign_Left)
+				.VAlign(VAlign_Top)
+				.Padding(FMargin(88.f, 44.f, 0.f, 0.f))
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 10.f, 0.f))
+					[
+						SNew(SBox).WidthOverride(8.f).HeightOverride(8.f)
+						[
+							SNew(SBorder).BorderImage(White).BorderBackgroundColor(FLinearColor(0.15f, 0.66f, 0.92f, 1.0f))
 						]
 					]
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 					[
 						SNew(STextBlock)
-						.Text(FText::FromString(TEXT("SAN ONOFRE NUCLEAR GENERATING STATION")))
-						.Font(SubFont)
-						.ColorAndOpacity(FLinearColor(0.74f, 0.80f, 0.88f, 0.86f))
+						.Text(FText::FromString(TEXT("NRC DOCKET 50-361 / 50-362   ·   SONGS COASTAL SITE")))
+						.Font(MetaFont)
+						.ColorAndOpacity(FLinearColor(0.56f, 0.64f, 0.74f, 0.85f))
 					]
 				]
-			]
-			// Bottom-left animated spinner + status text
-			+ SOverlay::Slot()
-			.HAlign(HAlign_Left)
-			.VAlign(VAlign_Bottom)
-			.Padding(FMargin(88.f, 0.f, 0.f, 44.f))
-			[
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 14.f, 0.f))
+				// Center-left hero title + clean architectural divider + unit specs
+				+ SOverlay::Slot()
+				.HAlign(HAlign_Fill)
+				.VAlign(VAlign_Center)
+				.Padding(FMargin(88.f, 0.f, 88.f, 0.f))
 				[
-					SNew(SCircularThrobber)
-					.Radius(11.f)
-					.NumPieces(8)
-					.Period(0.9f)
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+					[
+						SNew(SVerticalBox)
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(TEXT("PWR SIM")))
+							.Font(TitleFont)
+							.ColorAndOpacity(FLinearColor(0.96f, 0.98f, 1.0f, 1.0f))
+						]
+						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(2.f, 12.f, 0.f, 0.f))
+						[
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 14.f, 0.f))
+							[
+								SNew(SBox).WidthOverride(34.f).HeightOverride(2.f)
+								[
+									SNew(SBorder)
+									.BorderImage(White)
+									.BorderBackgroundColor(FLinearColor(0.95f, 0.55f, 0.10f, 0.95f))
+								]
+							]
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+							[
+								SNew(STextBlock)
+								.Text(FText::FromString(TEXT("SAN ONOFRE NUCLEAR GENERATING STATION")))
+								.Font(SubFont)
+								.ColorAndOpacity(FLinearColor(0.76f, 0.83f, 0.91f, 0.92f))
+							]
+						]
+						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(2.f, 22.f, 0.f, 0.f))
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(OperationalTips[TipIdx]))
+							.Font(TipFont)
+							.ColorAndOpacity(FLinearColor(0.58f, 0.67f, 0.78f, 0.88f))
+						]
+					]
+					// Right-side clean technical unit status block (Portal 2 test-chamber signage vibe)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(32.f, 0.f, 0.f, 0.f))
+					[
+						SNew(SBorder)
+						.BorderImage(White)
+						.BorderBackgroundColor(FLinearColor(0.025f, 0.034f, 0.048f, 0.92f))
+						.Padding(FMargin(22.f, 18.f))
+						[
+							SNew(SVerticalBox)
+							+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
+							[
+								SNew(STextBlock)
+								.Text(FText::FromString(TEXT("FACILITY TELEMETRY")))
+								.Font(MetaFont)
+								.ColorAndOpacity(FLinearColor(0.15f, 0.66f, 0.92f, 0.95f))
+							]
+							+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f))
+							[
+								SNew(STextBlock).Text(FText::FromString(TEXT("REACTORS      2x CE SYSTEM 80 PWR"))).Font(FootFont).ColorAndOpacity(FLinearColor(0.84f, 0.89f, 0.95f, 0.88f))
+							]
+							+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f))
+							[
+								SNew(STextBlock).Text(FText::FromString(TEXT("NET OUTPUT    2,254 MWe  ·  230 kV"))).Font(FootFont).ColorAndOpacity(FLinearColor(0.84f, 0.89f, 0.95f, 0.88f))
+							]
+							+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f))
+							[
+								SNew(STextBlock).Text(FText::FromString(TEXT("CONTAINMENT   PRESTRESSED CONCRETE"))).Font(FootFont).ColorAndOpacity(FLinearColor(0.84f, 0.89f, 0.95f, 0.88f))
+							]
+							+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f))
+							[
+								SNew(STextBlock).Text(FText::FromString(TEXT("COOLING       PACIFIC ONCE-THROUGH"))).Font(FootFont).ColorAndOpacity(FLinearColor(0.84f, 0.89f, 0.95f, 0.88f))
+							]
+						]
+					]
 				]
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				// Bottom full-width clean progress bar + live loading phase
+				+ SOverlay::Slot()
+				.HAlign(HAlign_Fill)
+				.VAlign(VAlign_Bottom)
+				.Padding(FMargin(88.f, 0.f, 88.f, 46.f))
 				[
-					SNew(STextBlock)
-					.Text(FText::FromString(StatusLine.IsEmpty() ? TEXT("LOADING SAN ONOFRE GENERATING STATION...") : StatusLine))
-					.Font(StatusFont)
-					.ColorAndOpacity(FLinearColor(0.84f, 0.89f, 0.95f, 0.88f))
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 10.f))
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 12.f, 0.f))
+						[
+							SNew(SCircularThrobber)
+							.Radius(9.f)
+							.NumPieces(8)
+							.Period(0.85f)
+						]
+						+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+						[
+							SNew(STextBlock)
+							.Text(PhaseAttr)
+							.Font(StatusFont)
+							.ColorAndOpacity(FLinearColor(0.88f, 0.93f, 0.98f, 0.94f))
+						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(TEXT("UNITS 2 & 3   ·   UNREAL ENGINE 5.8")))
+							.Font(FootFont)
+							.ColorAndOpacity(FLinearColor(0.55f, 0.63f, 0.73f, 0.78f))
+						]
+					]
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(SBox).HeightOverride(4.f)
+						[
+							SNew(SProgressBar)
+							.Percent_Lambda([ProgressAttr]() -> TOptional<float> {
+								const float P = ProgressAttr.Get(0.f);
+								return (P < 0.f) ? TOptional<float>() : TOptional<float>(FMath::Clamp(P, 0.f, 1.f));
+							})
+							.FillColorAndOpacity(FLinearColor(0.15f, 0.66f, 0.92f, 1.0f))
+						]
+					]
 				]
-			]
-			// Bottom-right quiet colophon
-			+ SOverlay::Slot()
-			.HAlign(HAlign_Right)
-			.VAlign(VAlign_Bottom)
-			.Padding(FMargin(0.f, 0.f, 44.f, 44.f))
-			[
-				SNew(STextBlock)
-				.Text(FText::FromString(TEXT("UNITS 2 & 3   ·   UNREAL ENGINE 5.8")))
-				.Font(FootFont)
-				.ColorAndOpacity(FLinearColor(0.55f, 0.62f, 0.72f, 0.68f))
 			];
 	}
+
+	static TSharedRef<SWidget> BuildPWRLoadingScreenWidget(const FString& StatusLine)
+	{
+		const FText Txt = FText::FromString(StatusLine.IsEmpty() ? TEXT("LOADING SAN ONOFRE GENERATING STATION...") : StatusLine);
+		return BuildPWRLoadingScreenWidgetCore(
+			TAttribute<float>(-1.f), // indeterminate sweep during MoviePlayer deserialization
+			TAttribute<FText>(Txt),
+			TAttribute<FLinearColor>(FLinearColor::White));
+	}
+}
+
+TSharedRef<SWidget> UPWRGameInstance::BuildLiveLoadingOverlay(
+	TAttribute<float> ProgressAttr,
+	TAttribute<FText> PhaseAttr,
+	TAttribute<FLinearColor> VeilColorAttr)
+{
+	return BuildPWRLoadingScreenWidgetCore(ProgressAttr, PhaseAttr, VeilColorAttr);
 }
 
 void UPWRGameInstance::ShowLoadingScreenNow(const FString& StatusLabel)
@@ -1355,7 +1531,7 @@ void UPWRGameInstance::ShowLoadingScreenNow(const FString& StatusLabel)
 		FLoadingScreenAttributes Attrs;
 		Attrs.bAutoCompleteWhenLoadingCompletes = true;
 		Attrs.bMoviesAreSkippable = false;
-		Attrs.MinimumLoadingScreenDisplayTime = 0.75f;
+		Attrs.MinimumLoadingScreenDisplayTime = 0.85f;
 		Attrs.WidgetLoadingScreen = BuildPWRLoadingScreenWidget(PendingLoadingStatus);
 		GetMoviePlayer()->SetupLoadingScreen(Attrs);
 	}
@@ -1381,8 +1557,148 @@ void UPWRGameInstance::OnPreLoadMap(const FString& MapName)
 void UPWRGameInstance::OnPostLoadMapWithWorld(UWorld* LoadedWorld)
 {
 	PendingLoadingStatus = TEXT("LOADING SAN ONOFRE GENERATING STATION...");
-	// Re-apply active graphics CVars cleanly once the world & player controller are ready
+	// Suppress noisy Unreal top-left debug messages ("Lighting needs to be rebuilt", "Preparing Shaders", etc.)
+	GAreScreenMessagesEnabled = false;
+	// Re-apply active graphics + audio/gameplay settings cleanly once the world is ready
 	ApplyGraphicsPreset(ActiveGraphicsPreset, ActiveUpscalerMode, false);
+	ApplyGameplayAndAudioSettings();
+}
+
+void UPWRGameInstance::OnAppActivationChanged(bool bIsActive)
+{
+	if (bIsActive || !bAutoPauseOnFocusLoss) return;
+	// Auto-pause when the game window loses focus in single-player!
+	if (IsInMultiplayer()) return;
+	UWorld* W = GetWorld();
+	if (!W) return;
+	APlayerController* PC = W->GetFirstPlayerController();
+	if (!PC) return;
+	if (APWRHUD* HUD = Cast<APWRHUD>(PC->GetHUD()))
+	{
+		if (!HUD->IsMenuOpen())
+		{
+			HUD->OpenMenu(false); // Pauses world and opens Pause Menu cleanly!
+		}
+	}
+}
+
+// =========================================================================
+// Persistent Local Player Profile & Game Settings (saved on player's PC!)
+// =========================================================================
+
+static constexpr const TCHAR* GPWRProfileSection = TEXT("/Script/PWRControlRoom.PWRPlayerProfile");
+
+void UPWRGameInstance::LoadPlayerProfile()
+{
+	if (!GConfig) return;
+	FString SavedCallsign;
+	if (GConfig->GetString(GPWRProfileSection, TEXT("PlayerCallsign"), SavedCallsign, GGameUserSettingsIni) && !SavedCallsign.IsEmpty())
+	{
+		PlayerCallsign = SavedCallsign.Left(20);
+	}
+	FString SavedTitle;
+	if (GConfig->GetString(GPWRProfileSection, TEXT("HostSessionTitle"), SavedTitle, GGameUserSettingsIni) && !SavedTitle.IsEmpty())
+	{
+		HostSessionTitle = SavedTitle.Left(36);
+	}
+	GConfig->GetString(GPWRProfileSection, TEXT("LastJoinAddress"), LastJoinAddress, GGameUserSettingsIni);
+	GConfig->GetBool(GPWRProfileSection, TEXT("bHostPublicOnline"), bHostPublicOnline, GGameUserSettingsIni);
+
+	bool bSavedRand = true;
+	if (GConfig->GetBool(GPWRProfileSection, TEXT("bUseRandomRole"), bSavedRand, GGameUserSettingsIni))
+	{
+		bUseRandomRole = bSavedRand;
+	}
+	int32 SavedRole = 4;
+	if (GConfig->GetInt(GPWRProfileSection, TEXT("PreferredRoleIdx"), SavedRole, GGameUserSettingsIni))
+	{
+		PreferredRoleIdx = uint8(FMath::Clamp(SavedRole, 0, 6));
+	}
+
+	FString SavedVoice;
+	if (GConfig->GetString(GPWRProfileSection, TEXT("PlayerVoiceProfile"), SavedVoice, GGameUserSettingsIni) && !SavedVoice.IsEmpty())
+	{
+		PlayerVoiceProfile = SavedVoice;
+	}
+
+	GConfig->GetFloat(GPWRProfileSection, TEXT("MasterVolume"), MasterVolume, GGameUserSettingsIni);
+	GConfig->GetFloat(GPWRProfileSection, TEXT("VoiceVolume"), VoiceVolume, GGameUserSettingsIni);
+	GConfig->GetFloat(GPWRProfileSection, TEXT("SfxVolume"), SfxVolume, GGameUserSettingsIni);
+	GConfig->GetFloat(GPWRProfileSection, TEXT("AmbientVolume"), AmbientVolume, GGameUserSettingsIni);
+	GConfig->GetFloat(GPWRProfileSection, TEXT("MouseSensitivity"), MouseSensitivity, GGameUserSettingsIni);
+	GConfig->GetFloat(GPWRProfileSection, TEXT("CameraFovDeg"), CameraFovDeg, GGameUserSettingsIni);
+	GConfig->GetInt(GPWRProfileSection, TEXT("FrameRateCap"), FrameRateCap, GGameUserSettingsIni);
+	GConfig->GetBool(GPWRProfileSection, TEXT("bInvertY"), bInvertY, GGameUserSettingsIni);
+	GConfig->GetBool(GPWRProfileSection, TEXT("bVSyncEnabled"), bVSyncEnabled, GGameUserSettingsIni);
+	GConfig->GetBool(GPWRProfileSection, TEXT("bMotionBlurEnabled"), bMotionBlurEnabled, GGameUserSettingsIni);
+	GConfig->GetBool(GPWRProfileSection, TEXT("bSubtitlesEnabled"), bSubtitlesEnabled, GGameUserSettingsIni);
+	GConfig->GetBool(GPWRProfileSection, TEXT("bAutoPauseOnFocusLoss"), bAutoPauseOnFocusLoss, GGameUserSettingsIni);
+	GConfig->GetBool(GPWRProfileSection, TEXT("bDefaultFirstPerson"), bDefaultFirstPerson, GGameUserSettingsIni);
+
+	MasterVolume     = FMath::Clamp(MasterVolume, 0.f, 1.f);
+	VoiceVolume      = FMath::Clamp(VoiceVolume, 0.f, 1.f);
+	SfxVolume        = FMath::Clamp(SfxVolume, 0.f, 1.f);
+	AmbientVolume    = FMath::Clamp(AmbientVolume, 0.f, 1.f);
+	MouseSensitivity = FMath::Clamp(MouseSensitivity, 0.2f, 3.0f);
+	CameraFovDeg     = FMath::Clamp(CameraFovDeg, 70.f, 110.f);
+}
+
+void UPWRGameInstance::SavePlayerProfile() const
+{
+	if (!GConfig) return;
+	GConfig->SetString(GPWRProfileSection, TEXT("PlayerCallsign"), *PlayerCallsign, GGameUserSettingsIni);
+	GConfig->SetString(GPWRProfileSection, TEXT("HostSessionTitle"), *HostSessionTitle, GGameUserSettingsIni);
+	GConfig->SetString(GPWRProfileSection, TEXT("LastJoinAddress"), *LastJoinAddress, GGameUserSettingsIni);
+	GConfig->SetBool(GPWRProfileSection, TEXT("bHostPublicOnline"), bHostPublicOnline, GGameUserSettingsIni);
+	GConfig->SetBool(GPWRProfileSection, TEXT("bUseRandomRole"), bUseRandomRole, GGameUserSettingsIni);
+	GConfig->SetInt(GPWRProfileSection, TEXT("PreferredRoleIdx"), int32(PreferredRoleIdx), GGameUserSettingsIni);
+	GConfig->SetString(GPWRProfileSection, TEXT("PlayerVoiceProfile"), *PlayerVoiceProfile, GGameUserSettingsIni);
+	GConfig->SetFloat(GPWRProfileSection, TEXT("MasterVolume"), MasterVolume, GGameUserSettingsIni);
+	GConfig->SetFloat(GPWRProfileSection, TEXT("VoiceVolume"), VoiceVolume, GGameUserSettingsIni);
+	GConfig->SetFloat(GPWRProfileSection, TEXT("SfxVolume"), SfxVolume, GGameUserSettingsIni);
+	GConfig->SetFloat(GPWRProfileSection, TEXT("AmbientVolume"), AmbientVolume, GGameUserSettingsIni);
+	GConfig->SetFloat(GPWRProfileSection, TEXT("MouseSensitivity"), MouseSensitivity, GGameUserSettingsIni);
+	GConfig->SetFloat(GPWRProfileSection, TEXT("CameraFovDeg"), CameraFovDeg, GGameUserSettingsIni);
+	GConfig->SetInt(GPWRProfileSection, TEXT("FrameRateCap"), FrameRateCap, GGameUserSettingsIni);
+	GConfig->SetBool(GPWRProfileSection, TEXT("bInvertY"), bInvertY, GGameUserSettingsIni);
+	GConfig->SetBool(GPWRProfileSection, TEXT("bVSyncEnabled"), bVSyncEnabled, GGameUserSettingsIni);
+	GConfig->SetBool(GPWRProfileSection, TEXT("bMotionBlurEnabled"), bMotionBlurEnabled, GGameUserSettingsIni);
+	GConfig->SetBool(GPWRProfileSection, TEXT("bSubtitlesEnabled"), bSubtitlesEnabled, GGameUserSettingsIni);
+	GConfig->SetBool(GPWRProfileSection, TEXT("bAutoPauseOnFocusLoss"), bAutoPauseOnFocusLoss, GGameUserSettingsIni);
+	GConfig->SetBool(GPWRProfileSection, TEXT("bDefaultFirstPerson"), bDefaultFirstPerson, GGameUserSettingsIni);
+	GConfig->Flush(false, GGameUserSettingsIni);
+}
+
+void UPWRGameInstance::ApplyGameplayAndAudioSettings()
+{
+	if (IConsoleVariable* CV = IConsoleManager::Get().FindConsoleVariable(TEXT("r.VSync")))
+	{
+		CV->Set(bVSyncEnabled ? 1 : 0, ECVF_SetByGameSetting);
+	}
+	if (IConsoleVariable* CV = IConsoleManager::Get().FindConsoleVariable(TEXT("r.MotionBlurQuality")))
+	{
+		CV->Set(bMotionBlurEnabled ? 3 : 0, ECVF_SetByGameSetting);
+	}
+	if (IConsoleVariable* CV = IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS")))
+	{
+		CV->Set(float(FMath::Max(0, FrameRateCap)), ECVF_SetByGameSetting);
+	}
+	if (UGameUserSettings* GUS = UGameUserSettings::GetGameUserSettings())
+	{
+		GUS->SetVSyncEnabled(bVSyncEnabled);
+		GUS->SetFrameRateLimit(float(FMath::Max(0, FrameRateCap)));
+		GUS->ApplyNonResolutionSettings();
+	}
+	if (UWorld* W = GetWorld())
+	{
+		if (APlayerController* PC = W->GetFirstPlayerController())
+		{
+			if (APWRCharacter* C = Cast<APWRCharacter>(PC->GetPawn()))
+			{
+				C->SetCameraFOV(CameraFovDeg);
+			}
+		}
+	}
 }
 
 // =========================================================================

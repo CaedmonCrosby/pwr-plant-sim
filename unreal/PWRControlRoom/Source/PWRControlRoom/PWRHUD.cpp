@@ -14,6 +14,9 @@
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "ContentStreaming.h"
+#include "ShaderCompiler.h"
+#include "Sound/SoundWave.h"
 #include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
@@ -96,6 +99,9 @@ APWRHUD::APWRHUD()
 void APWRHUD::BeginPlay()
 {
 	Super::BeginPlay();
+	// Suppress all Unreal top-left debug/lighting/shader on-screen messages cleanly!
+	GAreScreenMessagesEnabled = false;
+
 	// Skip the Title Screen if we just launched/joined a Multiplayer shift, or if -nomenu / ExecCmds were passed
 	bool bSkipFromMultiplayer = false;
 	if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(GetGameInstance()))
@@ -111,15 +117,20 @@ void APWRHUD::BeginPlay()
 		bSkipFromMultiplayer = true;
 	}
 	const TCHAR* Cmd = FCommandLine::Get();
-	const bool bSkipMenu = bSkipFromMultiplayer || FParse::Param(Cmd, TEXT("nomenu")) || FString(Cmd).Contains(TEXT("ExecCmds="));
+	const bool bIsHeadlessOrShot = FParse::Param(Cmd, TEXT("nomenu")) || FString(Cmd).Contains(TEXT("ExecCmds="));
+	const bool bSkipMenu = bSkipFromMultiplayer || bIsHeadlessOrShot;
 	if (!bSkipMenu)
 	{
 		OpenMenu(true);
+		// Hold a full-viewport pre-streaming loading curtain until terrain, textures & shaders finish loading
+		// so the Main Menu opens straight onto crisp fully-rendered 3D visuals with ZERO checkerboard squares!
+		StartLoadingCurtain();
 	}
 }
 
 void APWRHUD::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	RemoveLoadingCurtain();
 	CloseChatInput();
 	CloseMenu();
 	if (MenuCamera && IsValid(MenuCamera))
@@ -128,6 +139,125 @@ void APWRHUD::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		MenuCamera = nullptr;
 	}
 	Super::EndPlay(EndPlayReason);
+}
+
+void APWRHUD::StartLoadingCurtain()
+{
+	if (!GEngine || !GEngine->GameViewport || bLoadingCurtainActive) return;
+
+	bLoadingCurtainActive = true;
+	bLoadingCurtainFading = false;
+	LoadingCurtainElapsed = 0.f;
+	LoadingCurtainAlpha = 1.f;
+	LoadingProgress = 0.20f;
+	LoadingWarmupFrames = 0;
+	LoadingPhaseText = FText::FromString(TEXT("STREAMING TERRAIN & FACILITY GEOMETRY..."));
+
+	// Position the menu camera immediately so texture & World Partition streaming prioritizes the exact title vista!
+	EnsureMenuCamera();
+	UpdateMenuCameraTransform(0.f);
+
+	// Kick synchronous async-load flush and full-res texture streaming around the title vista
+	FlushAsyncLoading();
+	IStreamingManager::Get().StreamAllResources(0.f);
+
+	TWeakObjectPtr<APWRHUD> WeakThis(this);
+	TSharedRef<SWidget> Overlay = UPWRGameInstance::BuildLiveLoadingOverlay(
+		TAttribute<float>::CreateLambda([WeakThis]() {
+			return WeakThis.IsValid() ? WeakThis->LoadingProgress : 1.f;
+		}),
+		TAttribute<FText>::CreateLambda([WeakThis]() {
+			return WeakThis.IsValid() ? WeakThis->LoadingPhaseText : FText::GetEmpty();
+		}),
+		TAttribute<FLinearColor>::CreateLambda([WeakThis]() {
+			const float A = WeakThis.IsValid() ? WeakThis->LoadingCurtainAlpha : 0.f;
+			return FLinearColor(1.f, 1.f, 1.f, A);
+		}));
+
+	LoadingCurtainContainer = SNew(SBox)
+		[
+			Overlay
+		];
+	LoadingCurtainContainer->SetRenderOpacity(1.f);
+
+	GEngine->GameViewport->AddViewportWidgetContent(LoadingCurtainContainer.ToSharedRef(), 999);
+}
+
+void APWRHUD::TickLoadingCurtain(float DeltaSeconds)
+{
+	if (!bLoadingCurtainActive) return;
+	const float Dt = FMath::Clamp(DeltaSeconds, 0.001f, 0.1f);
+	LoadingCurtainElapsed += Dt;
+	++LoadingWarmupFrames;
+
+	if (!bLoadingCurtainFading)
+	{
+		// Keep pumping resource streaming around the menu camera so every terrain tile & mipmap is sharp!
+		if (LoadingWarmupFrames == 2 || LoadingWarmupFrames == 15 || LoadingWarmupFrames == 35)
+		{
+			IStreamingManager::Get().StreamAllResources(0.f);
+		}
+
+		int32 PendingShaders = 0;
+#if WITH_EDITOR
+		if (GShaderCompilingManager)
+		{
+			PendingShaders = GShaderCompilingManager->GetNumRemainingJobs();
+		}
+#endif
+		const int32 WantingResources = IStreamingManager::Get().GetNumWantingResources();
+
+		if (PendingShaders > 0)
+		{
+			LoadingPhaseText = FText::FromString(FString::Printf(TEXT("COMPILING SHADERS & MATERIALS (%d REMAINING)..."), PendingShaders));
+			LoadingProgress = FMath::Clamp(0.30f + 0.35f * FMath::Min(1.f, LoadingCurtainElapsed / 5.f), 0.30f, 0.65f);
+		}
+		else if (WantingResources > 0 && LoadingCurtainElapsed < 6.5f)
+		{
+			LoadingPhaseText = FText::FromString(TEXT("STREAMING HIGH-RESOLUTION TERRAIN & FACILITY TEXTURES..."));
+			LoadingProgress = FMath::Clamp(0.65f + 0.25f * FMath::Min(1.f, LoadingCurtainElapsed / 4.f), 0.65f, 0.90f);
+		}
+		else
+		{
+			LoadingPhaseText = FText::FromString(TEXT("FINALIZING LIGHTING & ATMOSPHERE..."));
+			LoadingProgress = FMath::Clamp(0.85f + 0.15f * FMath::Min(1.f, LoadingCurtainElapsed / 2.6f), 0.85f, 1.0f);
+		}
+
+		const bool bMinWarmupDone = (LoadingCurtainElapsed >= 2.6f && LoadingWarmupFrames >= 20);
+		const bool bGraphicsReady = (PendingShaders == 0 && WantingResources == 0);
+		const bool bMaxTimeout = (LoadingCurtainElapsed >= 9.5f);
+
+		if ((bMinWarmupDone && bGraphicsReady) || bMaxTimeout)
+		{
+			LoadingProgress = 1.0f;
+			LoadingPhaseText = FText::FromString(TEXT("STATION READY"));
+			bLoadingCurtainFading = true;
+		}
+	}
+	else
+	{
+		LoadingCurtainAlpha = FMath::Max(0.f, LoadingCurtainAlpha - Dt * 2.2f);
+		if (LoadingCurtainContainer.IsValid())
+		{
+			LoadingCurtainContainer->SetRenderOpacity(LoadingCurtainAlpha);
+		}
+		if (LoadingCurtainAlpha <= 0.001f)
+		{
+			RemoveLoadingCurtain();
+		}
+	}
+}
+
+void APWRHUD::RemoveLoadingCurtain()
+{
+	if (LoadingCurtainContainer.IsValid() && GEngine && GEngine->GameViewport)
+	{
+		GEngine->GameViewport->RemoveViewportWidgetContent(LoadingCurtainContainer.ToSharedRef());
+	}
+	LoadingCurtainContainer.Reset();
+	bLoadingCurtainActive = false;
+	bLoadingCurtainFading = false;
+	LoadingCurtainAlpha = 0.f;
 }
 
 void APWRHUD::EnsureMenuCamera()
@@ -191,6 +321,11 @@ void APWRHUD::UpdateMenuCameraTransform(float DeltaSeconds)
 void APWRHUD::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	GAreScreenMessagesEnabled = false;
+	if (bLoadingCurtainActive)
+	{
+		TickLoadingCurtain(DeltaSeconds);
+	}
 	if (bMenuVisible && bShowingMainMenu)
 	{
 		EnsureMenuCamera();
@@ -249,28 +384,85 @@ void APWRHUD::SetMenuCameraIndex(int32 Index)
 
 void APWRHUD::PlayMenuSound(bool bConfirm)
 {
+	PlayUISound(bConfirm ? EPWRUISound::Click : EPWRUISound::Hover);
+}
+
+void APWRHUD::PlayUISound(EPWRUISound Sound)
+{
 	if (!GetWorld()) return;
-	// Subtle tactile studio UI click / soft harmonic confirm tone (works even while paused via bIsUISound)
+
+	// Prevent rapid hover spam when sweeping the mouse quickly across adjacent buttons
+	if (Sound == EPWRUISound::Hover || Sound == EPWRUISound::Slider)
+	{
+		const double Now = FPlatformTime::Seconds();
+		if (Now - LastHoverSoundTime < 0.042) return;
+		LastHoverSoundTime = Now;
+	}
+
+	float VolMult = 0.85f;
+	if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(GetGameInstance()))
+	{
+		VolMult = GI->GetEffectiveSfxVolume();
+	}
+	if (VolMult <= 0.005f) return;
+
+	const TCHAR* AssetName = TEXT("ui_p2_hover");
+	float Gain = 0.65f;
+	switch (Sound)
+	{
+	case EPWRUISound::Hover:      AssetName = TEXT("ui_p2_hover");  Gain = 0.55f; break;
+	case EPWRUISound::Click:      AssetName = TEXT("ui_p2_click");  Gain = 0.82f; break;
+	case EPWRUISound::Back:       AssetName = TEXT("ui_p2_back");   Gain = 0.78f; break;
+	case EPWRUISound::PanelOpen:  AssetName = TEXT("ui_p2_open");   Gain = 0.72f; break;
+	case EPWRUISound::PanelClose: AssetName = TEXT("ui_p2_close");  Gain = 0.68f; break;
+	case EPWRUISound::Tab:        AssetName = TEXT("ui_p2_tab");    Gain = 0.74f; break;
+	case EPWRUISound::Slider:     AssetName = TEXT("ui_p2_slider"); Gain = 0.42f; break;
+	}
+
+	static TMap<FString, TWeakObjectPtr<USoundWave>> GUISoundCache;
+	USoundWave* Loaded = nullptr;
+	if (const TWeakObjectPtr<USoundWave>* Found = GUISoundCache.Find(AssetName))
+	{
+		if (Found->IsValid()) Loaded = Found->Get();
+	}
+	if (!Loaded)
+	{
+		const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/SFX/%s.%s"), AssetName, AssetName);
+		Loaded = LoadObject<USoundWave>(nullptr, *Path);
+		if (Loaded) GUISoundCache.Add(AssetName, Loaded);
+	}
+
+	if (Loaded)
+	{
+		if (UAudioComponent* AC = UGameplayStatics::SpawnSound2D(this, Loaded, Gain * VolMult, 1.f, 0.f, nullptr, false, true))
+		{
+			AC->bIsUISound = true;
+			AC->Play();
+		}
+		return;
+	}
+
+	// Fallback tactile micro-click if WAV asset not yet imported
 	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
 	if (!Wave) return;
+	const bool bConfirm = (Sound == EPWRUISound::Click || Sound == EPWRUISound::Tab);
 	const int32 SR = 22050;
-	const int32 Samples = bConfirm ? (SR * 58 / 1000) : (SR * 22 / 1000);
+	const int32 Samples = bConfirm ? (SR * 58 / 1000) : (SR * 20 / 1000);
 	Wave->SetSampleRate(SR);
 	Wave->NumChannels = 1;
 	Wave->Duration = (float)Samples / (float)SR;
 	Wave->SoundGroup = SOUNDGROUP_UI;
 	Wave->bLooping = false;
-
 	TArray<int16> Pcm;
 	Pcm.SetNumUninitialized(Samples);
-	const float F1 = bConfirm ? 520.f : 940.f;
-	const float F2 = bConfirm ? 780.f : 1420.f;
+	const float F1 = bConfirm ? 340.f : 1480.f;
+	const float F2 = bConfirm ? 1720.f : 2960.f;
 	for (int32 i = 0; i < Samples; ++i)
 	{
 		const float t = (float)i / (float)SR;
-		const float Env = FMath::Min(1.f, t * 400.f) * FMath::Exp(-t * (bConfirm ? 48.f : 135.f));
-		const float Sig = 0.62f * FMath::Sin(2.f * PI * F1 * t) + 0.38f * FMath::Sin(2.f * PI * F2 * t);
-		Pcm[i] = (int16)FMath::Clamp(Sig * Env * (bConfirm ? 0.30f : 0.20f) * 32767.f, -32767.f, 32767.f);
+		const float Env = FMath::Min(1.f, t * 500.f) * FMath::Exp(-t * (bConfirm ? 52.f : 210.f));
+		const float Sig = 0.60f * FMath::Sin(2.f * PI * F1 * t) + 0.40f * FMath::Sin(2.f * PI * F2 * t);
+		Pcm[i] = (int16)FMath::Clamp(Sig * Env * Gain * VolMult * 0.35f * 32767.f, -32767.f, 32767.f);
 	}
 	Wave->QueueAudio(reinterpret_cast<const uint8*>(Pcm.GetData()), Pcm.Num() * sizeof(int16));
 	if (UAudioComponent* AC = UGameplayStatics::SpawnSound2D(this, Wave, 1.f, 1.f, 0.f, nullptr, false, true))
@@ -704,6 +896,25 @@ void APWRHUD::DrawHUD()
 			}
 		}
 
+		// ---- Restricted Zone Access Warning Banner (role-based clearance enforcement)
+		const int32 ZoneSev = Char->GetRestrictedZoneSeverity();
+		if (ZoneSev > 0 && !Char->GetRestrictedZoneWarning().IsEmpty() && Stage == EPWRArrestStage::None)
+		{
+			const float Pulse = 0.65f + 0.35f * FMath::Sin(GetWorld()->GetTimeSeconds() * (ZoneSev >= 3 ? 11.f : 6.f));
+			const float BW = 660.f, BH = 58.f;
+			const float BX = (W - BW) * 0.5f, BY = 28.f;
+			const FLinearColor Accent = (ZoneSev >= 3) ? FLinearColor(1.f, 0.16f, 0.14f, Pulse)
+				: (ZoneSev == 2) ? FLinearColor(1.f, 0.52f, 0.12f, Pulse)
+				: FLinearColor(0.98f, 0.82f, 0.22f, Pulse);
+			DrawRect(FLinearColor(0.06f, 0.03f, 0.03f, 0.88f), BX, BY, BW, BH);
+			DrawRect(Accent, BX, BY, BW, 3.f);
+			const TCHAR* Header = (ZoneSev >= 3) ? TEXT("RESTRICTED AREA BREACH  —  SECURITY DISPATCHED")
+				: (ZoneSev == 2) ? TEXT("FINAL WARNING  —  EXIT RESTRICTED AREA IMMEDIATELY")
+				: TEXT("RESTRICTED AREA  —  CLEARANCE REQUIRED");
+			DrawText(Header, Accent, BX + 18.f, BY + 10.f, Font, 1.02f);
+			DrawText(Char->GetRestrictedZoneWarning(), FLinearColor(0.95f, 0.96f, 0.98f, 1.f), BX + 18.f, BY + 33.f, Font, 0.88f);
+		}
+
 		// ---- GTA-Style Bottom-Center Audio Captions (readable centered subtitles with drop-shadow)
 		if (Char->GetOfficerSubtitleTimer() > 0.f && !Char->GetOfficerSubtitleText().IsEmpty())
 		{
@@ -884,11 +1095,11 @@ void APWRHUD::DrawHUD()
 	// ---- Vehicle driving HUD
 	if (APWRVehicle* Car = Cast<APWRVehicle>(P))
 	{
-		const float PanelW = 310.f, PanelH = 148.f;
+		const float PanelW = 310.f, PanelH = 166.f;
 		const float X = W - PanelW - 26.f;
 		const float Y = H - PanelH - 26.f;
 
-		DrawRect(FLinearColor(0.03f, 0.04f, 0.06f, 0.82f), X, Y, PanelW, PanelH);
+		DrawRect(FLinearColor(0.03f, 0.04f, 0.06f, 0.84f), X, Y, PanelW, PanelH);
 		DrawRect(FLinearColor(0.18f, 0.65f, 0.95f, 0.85f), X, Y, PanelW, 3.f);
 
 		const int32 Mph = FMath::RoundToInt(Car->SpeedMph());
@@ -905,19 +1116,34 @@ void APWRHUD::DrawHUD()
 		const FLinearColor RpmCol = (RpmFrac > 0.85f) ? FLinearColor(0.95f, 0.2f, 0.15f, 1.f)
 			: (RpmFrac > 0.65f) ? FLinearColor(0.95f, 0.72f, 0.15f, 1.f)
 			: FLinearColor(0.22f, 0.82f, 0.45f, 1.f);
-		DrawRect(FLinearColor(0.12f, 0.14f, 0.18f, 0.9f), X + 16.f, Y + 66.f, 192.f, 12.f);
-		DrawRect(RpmCol, X + 16.f, Y + 66.f, 192.f * RpmFrac, 12.f);
+		DrawRect(FLinearColor(0.12f, 0.14f, 0.18f, 0.9f), X + 16.f, Y + 66.f, 192.f, 11.f);
+		DrawRect(RpmCol, X + 16.f, Y + 66.f, 192.f * RpmFrac, 11.f);
 
 		const float EngFrac = FMath::Clamp(Car->EngineHealth, 0.f, 1.f);
-		DrawText(TEXT("ENG"), FLinearColor(0.7f, 0.75f, 0.82f, 1.f), X + 16.f, Y + 86.f, Font, 0.8f);
-		DrawRect(FLinearColor(0.12f, 0.14f, 0.18f, 0.9f), X + 52.f, Y + 89.f, 156.f, 10.f);
-		DrawRect(HealthColor(1.f - EngFrac), X + 52.f, Y + 89.f, 156.f * EngFrac, 10.f);
+		DrawText(TEXT("ENG"), FLinearColor(0.7f, 0.75f, 0.82f, 1.f), X + 16.f, Y + 83.f, Font, 0.78f);
+		DrawRect(FLinearColor(0.12f, 0.14f, 0.18f, 0.9f), X + 52.f, Y + 86.f, 156.f, 9.f);
+		DrawRect(HealthColor(1.f - EngFrac), X + 52.f, Y + 86.f, 156.f * EngFrac, 9.f);
+
+		// Fuel (cars) or Battery Power + Charging Stall status (EUCs)
+		const float EFrac = FMath::Clamp(Car->EnergyLevel, 0.f, 1.f);
+		const TCHAR* ELabel = Car->bIsElectricCart ? TEXT("BAT") : TEXT("FUEL");
+		const FLinearColor ECol = Car->bIsRecharging
+			? FLinearColor(0.22f, 0.96f, 0.78f, 1.f)
+			: (EFrac < 0.18f ? FLinearColor(1.0f, 0.24f, 0.18f, 1.f)
+			: (Car->bIsElectricCart ? FLinearColor(0.20f, 0.82f, 1.0f, 1.f) : FLinearColor(0.95f, 0.74f, 0.20f, 1.f)));
+		DrawText(ELabel, FLinearColor(0.7f, 0.75f, 0.82f, 1.f), X + 16.f, Y + 101.f, Font, 0.78f);
+		DrawRect(FLinearColor(0.12f, 0.14f, 0.18f, 0.9f), X + 52.f, Y + 104.f, 156.f, 9.f);
+		DrawRect(ECol, X + 52.f, Y + 104.f, 156.f * EFrac, 9.f);
 
 		const FString KindDisp = Car->Kind.Equals(TEXT("cart"), ESearchCase::IgnoreCase) ? TEXT("ELECTRIC CART") : Car->Kind.ToUpper();
 		FString Status = Car->bWrecked ? TEXT("WRECKED") : Car->bOnFire ? TEXT("FIRE! BAIL [E]")
-			: Car->bHandbraking ? TEXT("DRIFT / HB") : Car->bHeadlightsOn ? TEXT("LIGHTS ON") : KindDisp;
-		FLinearColor StCol = (Car->bWrecked || Car->bOnFire) ? FLinearColor(1.f, 0.25f, 0.15f, 1.f) : FLinearColor(0.75f, 0.85f, 0.95f, 1.f);
-		DrawText(Status, StCol, X + 16.f, Y + 106.f, Font, 0.9f);
+			: Car->bIsRecharging ? FString::Printf(TEXT("CHARGING  %d%%"), FMath::RoundToInt(EFrac * 100.f))
+			: (EFrac <= 0.005f ? (Car->bIsElectricCart ? TEXT("BATTERY DEAD — CHARGE AT STALL") : TEXT("OUT OF FUEL"))
+			: (Car->bSirenActive ? TEXT("POLICE SIREN ACTIVE")
+			: (Car->bHandbraking ? TEXT("DRIFT / HB") : (Car->bHeadlightsOn ? TEXT("LIGHTS ON") : KindDisp))));
+		FLinearColor StCol = (Car->bWrecked || Car->bOnFire || EFrac <= 0.005f) ? FLinearColor(1.f, 0.25f, 0.15f, 1.f)
+			: (Car->bIsRecharging ? FLinearColor(0.25f, 0.98f, 0.78f, 1.f) : FLinearColor(0.75f, 0.85f, 0.95f, 1.f));
+		DrawText(Status, StCol, X + 16.f, Y + 122.f, Font, 0.88f);
 
 		const float DX = X + 236.f, DY = Y + 22.f;
 		DrawRect(HealthColor(Car->ZoneDamage[0]), DX + 8.f, DY, 38.f, 16.f);
