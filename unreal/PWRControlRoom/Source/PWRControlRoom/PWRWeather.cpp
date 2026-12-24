@@ -175,9 +175,31 @@ void APWRWeather::ApplySun()
 	{
 		if (UDirectionalLightComponent* C = Cast<UDirectionalLightComponent>(S->GetLightComponent()))
 		{
-			// Keep a grazing twilight angle near sunset so UE5 SkyAtmosphere produces a real deep indigo-violet & rose twilight sky (Image #8!)
+			if (!bCSMConfigured)
+			{
+				C->DynamicShadowDistanceMovableLight = 32000.f;
+				C->DynamicShadowCascades = 4;
+				C->CascadeDistributionExponent = 2.8f;
+				C->CascadeTransitionFraction = 0.12f;
+				C->ShadowBias = 0.45f;
+				C->ShadowSlopeBias = 0.85f;
+				C->bUseInsetShadowsForMovableObjects = false;
+			}
+			// Keep a grazing twilight angle near sunset so UE5 SkyAtmosphere produces a real deep indigo-violet & rose twilight sky
 			const float PitchElev = FMath::Max(Elev, -2.5f);
-			C->SetWorldRotation(FRotator(-PitchElev, LightYaw, 0.f));
+			const FRotator NewSunRot(-PitchElev, LightYaw, 0.f);
+			// Only rotate directional light when angle moves >= 0.15 deg to eliminate continuous CSM shadow crawl!
+			if (FMath::Abs(FMath::FindDeltaAngleDegrees(LastSunRot.Pitch, NewSunRot.Pitch)) >= 0.15f ||
+				FMath::Abs(FMath::FindDeltaAngleDegrees(LastSunRot.Yaw,   NewSunRot.Yaw))   >= 0.15f)
+			{
+				C->SetWorldRotation(NewSunRot);
+				LastSunRot = NewSunRot;
+			}
+			const bool bSunShadows = (Elev > -2.0f);
+			if (C->CastShadows != bSunShadows)
+			{
+				C->SetCastShadows(bSunShadows);
+			}
 			// warm/gold near the horizon (Rayleigh reddening), shifting smoothly without oversaturated red cast on galvanized steel towers
 			const float Warm = FMath::Clamp(1.f - Elev / 28.f, 0.f, 1.f);
 			C->SetLightColor(FLinearColor::LerpUsingHSV(FLinearColor(1.f, 0.96f, 0.90f), FLinearColor(1.f, 0.62f, 0.40f), Warm * Warm * 0.88f));
@@ -191,13 +213,34 @@ void APWRWeather::ApplySun()
 	{
 		if (UDirectionalLightComponent* C = Cast<UDirectionalLightComponent>(M->GetLightComponent()))
 		{
-			// Crisp cool-blue moonlight opposite the sun so site silhouettes & domes read cleanly against indigo night sky
+			if (!bCSMConfigured)
+			{
+				C->DynamicShadowDistanceMovableLight = 24000.f;
+				C->DynamicShadowCascades = 3;
+				C->CascadeDistributionExponent = 3.0f;
+				C->ShadowBias = 0.50f;
+				C->ShadowSlopeBias = 0.90f;
+				C->bUseInsetShadowsForMovableObjects = false;
+			}
+			// Crisp cool-blue moonlight opposite the sun; NEVER cast shadows simultaneously with the Sun!
 			const float MoonElev = FMath::Clamp(-Elev, 12.f, 58.f);
-			C->SetWorldRotation(FRotator(-MoonElev, LightYaw + 180.f, 0.f));
+			const FRotator NewMoonRot(-MoonElev, LightYaw + 180.f, 0.f);
+			if (FMath::Abs(FMath::FindDeltaAngleDegrees(LastMoonRot.Pitch, NewMoonRot.Pitch)) >= 0.15f ||
+				FMath::Abs(FMath::FindDeltaAngleDegrees(LastMoonRot.Yaw,   NewMoonRot.Yaw))   >= 0.15f)
+			{
+				C->SetWorldRotation(NewMoonRot);
+				LastMoonRot = NewMoonRot;
+			}
+			const bool bMoonShadows = (Elev <= -2.0f && Night > 0.05f);
+			if (C->CastShadows != bMoonShadows)
+			{
+				C->SetCastShadows(bMoonShadows);
+			}
 			C->SetLightColor(FLinearColor(0.52f, 0.66f, 1.0f));
 			C->SetIntensity(0.42f * Night * (1.f - 0.72f * OC));
 		}
 	}
+	bCSMConfigured = true;
 	if (ASkyLight* K = Sky.Get())
 	{
 		if (USkyLightComponent* C = K->GetLightComponent())

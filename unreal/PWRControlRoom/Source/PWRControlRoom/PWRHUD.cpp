@@ -250,33 +250,16 @@ void APWRHUD::SetMenuCameraIndex(int32 Index)
 void APWRHUD::PlayMenuSound(bool bConfirm)
 {
 	if (!GetWorld()) return;
-	// Subtle tactile studio UI click / soft harmonic confirm tone (works even while paused via bIsUISound)
-	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
-	if (!Wave) return;
-	const int32 SR = 22050;
-	const int32 Samples = bConfirm ? (SR * 58 / 1000) : (SR * 22 / 1000);
-	Wave->SetSampleRate(SR);
-	Wave->NumChannels = 1;
-	Wave->Duration = (float)Samples / (float)SR;
-	Wave->SoundGroup = SOUNDGROUP_UI;
-	Wave->bLooping = false;
-
-	TArray<int16> Pcm;
-	Pcm.SetNumUninitialized(Samples);
-	const float F1 = bConfirm ? 520.f : 940.f;
-	const float F2 = bConfirm ? 780.f : 1420.f;
-	for (int32 i = 0; i < Samples; ++i)
+	const TCHAR* Path = bConfirm
+		? TEXT("/Game/PWRSite/Audio/SFX/ui_p2_click.ui_p2_click")
+		: TEXT("/Game/PWRSite/Audio/SFX/ui_p2_hover.ui_p2_hover");
+	if (USoundWave* Wave = LoadObject<USoundWave>(nullptr, Path))
 	{
-		const float t = (float)i / (float)SR;
-		const float Env = FMath::Min(1.f, t * 400.f) * FMath::Exp(-t * (bConfirm ? 48.f : 135.f));
-		const float Sig = 0.62f * FMath::Sin(2.f * PI * F1 * t) + 0.38f * FMath::Sin(2.f * PI * F2 * t);
-		Pcm[i] = (int16)FMath::Clamp(Sig * Env * (bConfirm ? 0.30f : 0.20f) * 32767.f, -32767.f, 32767.f);
-	}
-	Wave->QueueAudio(reinterpret_cast<const uint8*>(Pcm.GetData()), Pcm.Num() * sizeof(int16));
-	if (UAudioComponent* AC = UGameplayStatics::SpawnSound2D(this, Wave, 1.f, 1.f, 0.f, nullptr, false, true))
-	{
-		AC->bIsUISound = true;
-		AC->Play();
+		if (UAudioComponent* AC = UGameplayStatics::SpawnSound2D(this, Wave, bConfirm ? 0.65f : 0.40f, 1.f, 0.f, nullptr, false, true))
+		{
+			AC->bIsUISound = true;
+			AC->Play();
+		}
 	}
 }
 
@@ -835,6 +818,20 @@ void APWRHUD::DrawHUD()
 				const FLinearColor TxtCol = bOn ? FLinearColor::White : FLinearColor(0.55f, 0.60f, 0.66f, 0.85f);
 				DrawText(FString::Printf(TEXT("[%s] %s"), Slots[i].Key, Slots[i].Label), TxtCol, SX + 7.f, BarY + 9.f, Font, 0.82f);
 			}
+		}
+
+		if (Char->IsDead())
+		{
+			// Clean serious medical-evacuation overlay when incapacitated
+			DrawRect(FLinearColor(0.18f, 0.02f, 0.02f, 0.42f), 0.f, 0.f, W, H);
+			const float BW = 520.f, BH = 112.f;
+			const float BX = (W - BW) * 0.5f, BY = (H - BH) * 0.5f - 20.f;
+			DrawRect(FLinearColor(0.04f, 0.04f, 0.06f, 0.88f), BX, BY, BW, BH);
+			DrawRect(FLinearColor(0.88f, 0.18f, 0.14f, 0.95f), BX, BY, BW, 4.f);
+			DrawText(TEXT("INCAPACITATED"), FLinearColor(1.f, 0.28f, 0.22f, 1.f), BX + 24.f, BY + 16.f, Font, 1.45f);
+			DrawText(Char->GetDeathCause(), FLinearColor(0.92f, 0.94f, 0.97f, 1.f), BX + 24.f, BY + 52.f, Font, 1.02f);
+			DrawText(FString::Printf(TEXT("MEDICAL EVACUATION IN %.1f s..."), FMath::Max(0.f, Char->GetDeathRespawnTimer())),
+				FLinearColor(0.72f, 0.78f, 0.86f, 0.92f), BX + 24.f, BY + 78.f, Font, 0.92f);
 		}
 
 		const float HP = Char->GetPlayerHealth();

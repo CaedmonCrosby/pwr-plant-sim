@@ -172,6 +172,7 @@ protected:
 
 	FString VoiceProfile = TEXT("m0");
 	float VoicePitch = 1.f;
+	FString LastSpokenLineId;
 	float BumpCooldown = 0.f;
 	int32 BumpCount = 0;
 	float BumpDecayTimer = 0.f;

@@ -2345,6 +2345,13 @@ FReply SPWRMenuWidget::OnDeployRoleClicked()
 			C->ApplyPlayerRole(SelectedRole, true);
 		}
 		HUD->CloseMenu();
+		if (UPWRGameInstance* GI = FindMenuGameInstance(HUD))
+		{
+			if (!GI->IsTeleportLoadingActive())
+			{
+				GI->BeginAssetCompileGate(HUD->GetWorld(), TEXT("DEPLOYING TO SHIFT..."));
+			}
+		}
 	}
 	return FReply::Handled();
 }

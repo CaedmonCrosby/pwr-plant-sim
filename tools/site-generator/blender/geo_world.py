@@ -204,33 +204,83 @@ def _rail_prep(i, r):
     return dict(P=P, bridge=t.get('bridge') == 'yes', t=t)
 
 
+def _road_mesh_clearance_z(P, w):
+    """Return exact maximum terrain-mesh triangle height across the full road cross-section
+    (7 lateral samples from -0.58w to +0.58w) at every vertex AND adjacent segment midpoints."""
+    A = np.asarray(P, dtype=np.float64)
+    n = len(A)
+    if n < 2:
+        return hf.mesh_height_max(A[:, 0], A[:, 1])
+    tang = np.zeros_like(A)
+    tang[0] = A[1] - A[0]
+    tang[-1] = A[-1] - A[-2]
+    if n > 2:
+        tang[1:-1] = A[2:] - A[:-2]
+    tlen = np.maximum(np.hypot(tang[:, 0], tang[:, 1]), 1e-6)
+    nx = -tang[:, 1] / tlen
+    ny = tang[:, 0] / tlen
+    offs = np.array([-0.58, -0.40, -0.20, 0.0, 0.20, 0.40, 0.58], dtype=np.float64) * w
+    # Sample at vertices
+    vx = A[:, 0:1] + nx[:, None] * offs[None, :]
+    vy = A[:, 1:2] + ny[:, None] * offs[None, :]
+    zv = hf.mesh_height_max(vx, vy).max(axis=1)
+    # Sample at segment quarter-points & midpoint (prevents terrain ridges/corners between consecutive vertices poking through quads)
+    seg = A[1:] - A[:-1]
+    slen = np.maximum(np.hypot(seg[:, 0], seg[:, 1]), 1e-6)
+    mnx = -seg[:, 1] / slen
+    mny = seg[:, 0] / slen
+    for frac in (0.25, 0.5, 0.75):
+        mid = A[:-1] + seg * frac
+        mx = mid[:, 0:1] + mnx[:, None] * offs[None, :]
+        my = mid[:, 1:2] + mny[:, None] * offs[None, :]
+        zm = hf.mesh_height_max(mx, my).max(axis=1)
+        zv[:-1] = np.maximum(zv[:-1], zm)
+        zv[1:] = np.maximum(zv[1:], zm)
+    return zv
+
+
 def plan_corridors():
     """Register every road / rail corridor with the height field so the ground is graded under it."""
     n = 0
     ROAD_PREP.clear()
+    _PRIO = {'motorway': 0, 'primary': 1, 'secondary': 2, 'tertiary': 3, 'unclassified': 4, 'residential': 5, 'service': 6}
     for r in W['roads']:
         d = _road_prep(r)
         if d is None:
             continue
         ROAD_PREP.append(d)
+    ROAD_PREP.sort(key=lambda d: _PRIO.get(d['hw'], 8))
+    for d in ROAD_PREP:
         if d['bridge']:
             continue
         P = d['P']
         z = smooth(hz(P), 8 if d['w'] > 9 else 6)
         small = d['hw'] in ('path', 'track', 'cycleway')
-        hf.add_corridor(P, z, d['w'] / 2 + (1.0 if small else 2.4), flat=4.0, blend=8.0 if small else 14.0)
+        flat_w = 5.0 if small else max(7.0, d['w'] * 0.25 + 5.5)
+        hf.add_corridor(P, z, d['w'] / 2 + (1.5 if small else 3.0), flat=flat_w, blend=9.0 if small else 15.0)
         d['zprof'] = z
         n += 1
     # the graded access road into the plant (smooth Catmull spline + wide corridor so zero hillside pokes through asphalt!)
     ac_ctrl = [(-162.0, -250.0), (-124.0, -238.0), (-102.0, -214.0), (-88.0, -189.0), (-84.0, -168.0)]
     ac = dens([(p[0], p[1]) for p in catmull(ac_ctrl, 6)], 3.0)
-    hf.add_corridor(ac, smooth(hz(ac), 5), 7.4, flat=4.8, blend=14.0)
+    z_ac = smooth(hz(ac), 5)
+    # Clamp bottom 22 m of access corridor down to PAD grade (Z - 0.04) so its round stamp cap NEVER bulges above proad / BULB_W!
+    _pad_z = hf.PAD['z'] - 0.04
+    _ds = np.hypot(np.diff([p[0] for p in ac]), np.diff([p[1] for p in ac]))
+    _rem = np.concatenate([np.cumsum(_ds[::-1])[::-1], [0.0]])
+    _bl = np.clip(1.0 - _rem / 22.0, 0.0, 1.0)
+    _bl = _bl * _bl * (3.0 - 2.0 * _bl)
+    z_ac = z_ac * (1.0 - _bl) + _pad_z * _bl
+    hf.add_corridor(ac, z_ac, 8.2, flat=6.5, blend=15.0)
+    # Stamp the west plant road + BULB_W turnaround flat at Z - 0.04 so zero sand ever crosses (-84..-50, -168)
+    _junc = dens([(-86.0, -168.0), (-66.0, -168.0), (-50.0, -168.0)], 3.0)
+    hf.add_corridor(_junc, np.full(len(_junc), _pad_z), 12.5, flat=5.0, blend=12.0)
     for i, r in enumerate(W['rails']):
         d = _rail_prep(i, r)
         if d is None or d['bridge']:
             continue
         P = d['P']
-        hf.add_corridor(P, smooth(hz(P), 12), 3.0, flat=3.0, blend=12.0, kind='rail')
+        hf.add_corridor(P, smooth(hz(P), 12), 3.6, flat=4.5, blend=12.0, kind='rail')
         n += 1
     return n
 
@@ -244,32 +294,31 @@ def build_roads(rng):
         if hw == 'cycleway':
             mat = 'concrete_new'
         zt = hz(P)
+        zmesh = _road_mesh_clearance_z(P, w)
         if bridge:
             n = len(P)
             za = float(zt[:3].mean())
             zb = float(zt[-3:].mean())
             z = za + (zb - za) * np.linspace(0, 1, n)
-            z = np.maximum(z, zt)
-            z = z + 0.08
+            z = np.maximum(z, zmesh + 0.14)
         else:
-            # Use the smooth graded corridor profile blended gently with terrain so roads ride silky smooth
-            # without washboard bumps or floating 18 cm above the earth!
-            z_smooth = smooth(zt, 6 if w > 9 else 4)
+            # Smooth graded profile GUARANTEED >= exact 6m terrain mesh triangle max across full width + 0.15 m
+            z_smooth = smooth(np.maximum(zt, zmesh), 5 if w > 9 else 3)
             if 'zprof' in d and len(d['zprof']) == len(P):
-                z_base = 0.55 * d['zprof'] + 0.45 * z_smooth
+                z_base = 0.45 * d['zprof'] + 0.55 * z_smooth
             else:
                 z_base = z_smooth
-            z = np.maximum(z_base, zt - 0.04) + 0.075
+            z = np.maximum(z_base + 0.08, zmesh + 0.15)
         P3 = [(P[i][0], P[i][1], float(z[i])) for i in range(len(P))]
-        # Embedded sloped shoulder skirts seat every road solidly into terrain with ZERO floating edges!
+        # Deep grounded shoulder skirts seat every road solidly into terrain with ZERO buried asphalt & ZERO floating edges!
         if bridge:
             emit('GRoad', P3, w, mat, skirt=0.0)
         elif paved:
             sk_mat = 'asphalt' if hw == 'motorway' else 'gravel_white'
-            sk_w = 1.15 if hw == 'motorway' else 0.75
-            emit('GRoad', P3, w, mat, skirt=0.55, skirt_w=sk_w, skirt_mat=sk_mat, ground_fn=_ground_many)
+            sk_w = 1.45 if hw == 'motorway' else 0.95
+            emit('GRoad', P3, w, mat, skirt=0.95, skirt_w=sk_w, skirt_mat=sk_mat, ground_fn=_ground_many)
         else:
-            emit('GRoad', P3, w, mat, skirt=0.30, skirt_w=0.50, skirt_mat='dirt', ground_fn=_ground_many)
+            emit('GRoad', P3, w, mat, skirt=0.60, skirt_w=0.65, skirt_mat='dirt', ground_fn=_ground_many)
         OCC.line(P, w / 2 + 2.5)
         nroad += 1
         zm = 0.024
@@ -367,8 +416,13 @@ def put_traffic(rng, P3, w, hw, oneway, lanes):
 # ------------------------------------------------------------------ railways
 def build_rails(rng):
     n = 0
-    # road centrelines for level crossings (rails stop short of the asphalt)
+    # road centrelines for level crossings (rails stop short of the asphalt — includes plant roads & BULB_W!)
     roads = [(np.asarray(d['P']), d['w'] / 2 + 2.0) for d in ROAD_PREP if not d['bridge']]
+    roads.append((np.asarray(dens([(-88.0, -168.0), (108.0, -168.0)], 3.0)), 7.2))
+    roads.append((np.asarray([(-66.0, -168.0)]), 13.0))
+    roads.append((np.asarray(dens([(-68.0, 159.0), (106.0, 159.0)], 3.0)), 6.0))
+    _ac_pts = catmull([(-162.0, -250.0), (-124.0, -238.0), (-102.0, -214.0), (-88.0, -189.0), (-84.0, -168.0)], 6)
+    roads.append((np.asarray(dens([(p[0], p[1]) for p in _ac_pts], 3.0)), 6.5))
     for i, r in enumerate(W['rails']):
         d = _rail_prep(i, r)
         if d is None:
@@ -615,10 +669,28 @@ def _build_utility_pole(mb, x, y, z, tx, ty, px, py, idx):
 
 
 def build_power(rng):
+    # Keep utility poles off plant north road, BULB_W turnaround, arrival plaza, access road, and OSM roads!
+    _pole_roads = [(np.asarray(d['P']), d['w'] / 2 + 1.8) for d in ROAD_PREP if not d['bridge']]
+    _pole_roads.append((np.asarray(dens([(-88.0, -168.0), (108.0, -168.0)], 3.0)), 7.5))
+    _pole_roads.append((np.asarray([(-66.0, -168.0)]), 13.5))
+    _ac_p = catmull([(-162.0, -250.0), (-124.0, -238.0), (-102.0, -214.0), (-88.0, -189.0), (-84.0, -168.0)], 6)
+    _pole_roads.append((np.asarray(dens([(p[0], p[1]) for p in _ac_p], 3.0)), 6.5))
+
     towers = {}
     for tw in W['towers']:
         x, y = tw['p']
         if not inside(x, y) or inbox(x, y, PLANT):
+            continue
+        # Never place a utility pole on the plant road, BULB_W, arrival plaza (-68..-38, -184..-172), or any road lane!
+        if (-68.0 <= x <= -38.0 and -184.0 <= y <= -160.0):
+            continue
+        _on_rd = False
+        for (RP, rw) in _pole_roads:
+            if RP[:, 0].min() - rw <= x <= RP[:, 0].max() + rw and RP[:, 1].min() - rw <= y <= RP[:, 1].max() + rw:
+                if float(np.min(np.hypot(RP[:, 0] - x, RP[:, 1] - y))) < rw:
+                    _on_rd = True
+                    break
+        if _on_rd:
             continue
         d, tdir, li = nearest_line_dir(x, y)
         towers[(round(x, 1), round(y, 1))] = (x, y, tdir, tw['k'], li)
@@ -849,14 +921,16 @@ def build_buildings(rng):
                 h = h or r.uniform(7.5, 11.0)
                 wall = 'corrugated' if r.random() < 0.6 else wall
         mb = TM('GBld', cx, cy)
-        zbase = zb - 0.5
+        # Deep grounded foundation plinth so sloped hillside buildings NEVER float or show gaps underneath
+        zbase = zb - 4.0
+        zroof = zt + h
         rx, ry, sx, sy, a = min_rect(P)
         fill = area / max(1.0, sx * sy)
         if len(P) <= 6 and fill > 0.8:
             if sy > sx:
                 sx, sy = sy, sx
                 a += math.pi / 2
-            hh = h + (zt - zb) * 0.0 + 0.5
+            hh = zroof - zbase
             box(mb, rx, ry, zbase, sx, sy, hh, wall, rot=a, top=rmat if roof == 'flat' else wall)
             if roof == 'gable':
                 gable(mb, rx, ry, zbase + hh, sx, sy, min(sy * 0.3, 2.4), rmat, rot=a, over=0.35, gmat=wall)
@@ -864,13 +938,13 @@ def build_buildings(rng):
                 # parapet
                 box(mb, rx, ry, zbase + hh, sx + 0.1, sy + 0.1, 0.0, rmat) if False else None
             if area > 40:
-                windows(mb, rx, ry, a, sx, sy, zb, h, 3.4 if typ != 'school' else 3.6)
+                windows(mb, rx, ry, a, sx, sy, zt, h, 3.4 if typ != 'school' else 3.6)
         else:
             nP = len(P)
             for i in range(nP):
                 p, q = P[i], P[(i + 1) % nP]
-                mb.face([(p[0], p[1], zbase), (q[0], q[1], zbase), (q[0], q[1], zbase + h + 0.5), (p[0], p[1], zbase + h + 0.5)], wall)
-            mb.face([(p[0], p[1], zbase + h + 0.5) for p in P], rmat)
+                mb.face([(p[0], p[1], zbase), (q[0], q[1], zbase), (q[0], q[1], zroof), (p[0], p[1], zroof)], wall)
+            mb.face([(p[0], p[1], zroof) for p in P], rmat)
             # plain polygon: orient roof upward
         mm = max(sx, sy) / 2 + 3.0
         OCC.rect(cx - mm, cx + mm, cy - mm, cy + mm)
@@ -880,19 +954,38 @@ def build_buildings(rng):
 
 # ------------------------------------------------------------------ tanks, fences, helipad, parking
 def build_tanks(rng):
+    road_pts = [(np.asarray(d['P'], dtype=np.float64), d['w'] * 0.5 + 4.5) for d in ROAD_PREP]
     for tk in W['tanks']:
         x, y = tk['c']
         r = tk['r']
         if not inside(x, y):
             continue
-        z = hf.h1(x, y)
+        # Never spawn OSM tanks inside hand-built plant/bench/ISFSI zones (fixes tanks blocking PA roads!)
+        if inbox(x, y, PLANT, r + 5.0) or inbox(x, y, BENCH, r + 5.0) or inbox(x, y, ISFSI, r + 5.0):
+            continue
+        # Never spawn an OSM tank overlapping any road corridor
+        on_road = False
+        for RP, rw in road_pts:
+            m = r + rw
+            if RP[:, 0].min() - m > x or RP[:, 0].max() + m < x or RP[:, 1].min() - m > y or RP[:, 1].max() + m < y:
+                continue
+            if float(np.min(np.hypot(RP[:, 0] - x, RP[:, 1] - y))) < m:
+                on_road = True
+                break
+        if on_road:
+            continue
+        # Seat tank foundation 1.5 m below lowest perimeter ground height so tanks on slopes never float
+        ang_s = np.linspace(0.0, 2.0 * math.pi, 12, endpoint=False)
+        z_ring = hf.height(x + r * np.cos(ang_s), y + r * np.sin(ang_s))
+        zb_t = float(z_ring.min()) - 1.5
+        zt_t = float(z_ring.max())
         mb = TM('GTank', x, y)
-        h = float(np.clip(r * 2.0, 7.0, 15.0))
+        h = float(np.clip(r * 2.0, 7.0, 15.0)) + (zt_t - zb_t)
         mat = rng.choice(['steel_paint_blue', 'paint_white', 'steel'])
         if r > 4.0:
-            tank_v(mb, x, y, z, r, h, mat, dome_top=True, seg=28, ladder=True)
+            tank_v(mb, x, y, zb_t, r, h, mat, dome_top=True, seg=28, ladder=True)
         else:
-            tank_v(mb, x, y, z, r, h * 0.8, mat, dome_top=False, seg=20, ladder=False)
+            tank_v(mb, x, y, zb_t, r, h * 0.85, mat, dome_top=False, seg=20, ladder=False)
         OCC.rect(x - r - 3, x + r + 3, y - r - 3, y + r + 3)
 
 

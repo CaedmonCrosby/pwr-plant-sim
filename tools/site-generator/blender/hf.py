@@ -16,14 +16,32 @@ _LC = np.load(os.path.join(GEO, "landcover.npz"))
 
 OFFSET = 0.9
 PLANT_GRADE_REAL = 9.1                  # 30 ft MSL
-PAD = dict(x0=-74.0, x1=124.0, y0=-200.0, y1=200.0, z=PLANT_GRADE_REAL + OFFSET, coast_gap=3.0)
+PAD = dict(x0=-84.0, x1=124.0, y0=-216.0, y1=216.0, z=PLANT_GRADE_REAL + OFFSET, coast_gap=3.0)
 # 230 kV switchyard bench on the mesa (real: flat, ~30 m MSL)
 PAD2 = dict(x0=-168.0, x1=-95.0, y0=-143.0, y1=153.0, z=30.6 + OFFSET, blend=12.0)
 # ISFSI (dry cask storage) bench near sea level, z = median natural height of the rectangle
 PAD3 = dict(x0=-62.0, x1=58.0, y0=-338.0, y1=-290.0, z=None, blend=14.0)
 PADS = [PAD2, PAD3]
-# graded access road from the mesa service road down to the plant north gate (aligned cleanly with road y=-168!)
-CUTS = [dict(pts=[(-162.0, -250.0), (-120.0, -238.0), (-100.0, -215.0), (-88.0, -190.0), (-84.0, -168.0), (-55.0, -168.0)], w=9.6, blend=15.0, ze=PLANT_GRADE_REAL + OFFSET)]
+def _catmull_2d(pts, sub=6):
+    out = []
+    n = len(pts)
+    for i in range(n - 1):
+        p0 = pts[max(0, i - 1)]
+        p1 = pts[i]
+        p2 = pts[i + 1]
+        p3 = pts[min(n - 1, i + 2)]
+        for k in range(sub):
+            t = k / float(sub)
+            t2, t3 = t * t, t * t * t
+            x = 0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3)
+            y = 0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)
+            out.append((x, y))
+    out.append(pts[-1])
+    return out
+
+# graded access road from the mesa service road down to the plant north gate — exact Catmull match to build_all._ac_ctrl!
+_AC_CTRL = [(-162.0, -250.0), (-124.0, -238.0), (-102.0, -214.0), (-88.0, -189.0), (-84.0, -168.0)]
+CUTS = [dict(pts=_catmull_2d(_AC_CTRL, 6) + [(-55.0, -168.0)], w=11.0, blend=16.0, ze=PLANT_GRADE_REAL + OFFSET)]
 # extent of the generated terrain mesh
 GX0, GX1, GY0, GY1, STEP = -2200.0, 900.0, -2400.0, 2400.0, 6.0
 
@@ -92,9 +110,15 @@ def sstep(a, b, x):
     return t * t * (3 - 2 * t)
 
 
+def pad_east_x(y):
+    """East seawall/pad edge X coordinate — stays >= 112 m along the plant pad so every 6m terrain grid cell under SE aprons & roads is 100% flat Z=10."""
+    p = PAD
+    return np.maximum(112.0, np.minimum(p['x1'], coast_x(y) - p['coast_gap']))
+
+
 def pad_mask(x, y):
     p = PAD
-    x1y = np.minimum(p['x1'], coast_x(y) - p['coast_gap'])
+    x1y = pad_east_x(y)
     ex = (x - x1y) / 6.0
     wx = (p['x0'] - x) / 25.0
     ey = (np.abs(y) - p['y1']) / 40.0
@@ -235,6 +259,7 @@ def bake_stamps():
     w = 1.0 - t * t * (3 - 2 * t)
     w[M > 1e8] = 0.0
     _ST = (w.reshape(ny, nx), (w * Zf).reshape(ny, nx), nx, ny)
+    invalidate_mesh_cache()
     return int((w > 0.5).sum())
 
 
@@ -278,6 +303,43 @@ def grid():
     xs = np.arange(GX0, GX1 + 0.1, STEP)
     ys = np.arange(GY0, GY1 + 0.1, STEP)
     return xs, ys
+
+
+_MESH_H = None
+
+
+def invalidate_mesh_cache():
+    global _MESH_H
+    _MESH_H = None
+
+
+def mesh_height_max(x, y):
+    """Exact maximum height of EITHER possible diagonal triangulation of the STEP=6m terrain mesh quads.
+    Guarantees roads/slabs placed above this value NEVER have a terrain triangle poking through."""
+    global _MESH_H
+    if _MESH_H is None:
+        xs, ys = grid()
+        Xg, Yg = np.meshgrid(xs, ys)
+        _MESH_H = height(Xg, Yg)
+    H = _MESH_H
+    ny, nx = H.shape
+    x = np.asarray(x, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+    fx = np.clip((x - GX0) / STEP, 0.0, nx - 1.0001)
+    fy = np.clip((y - GY0) / STEP, 0.0, ny - 1.0001)
+    ix = np.floor(fx).astype(int)
+    iy = np.floor(fy).astype(int)
+    tx = fx - ix
+    ty = fy - iy
+    a = H[iy, ix]
+    b = H[iy, ix + 1]
+    c = H[iy + 1, ix + 1]
+    d = H[iy + 1, ix]
+    # Triangulation 1: diagonal a-c
+    h1_ = np.where(tx >= ty, a + (b - a) * tx + (c - b) * ty, a + (c - d) * tx + (d - a) * ty)
+    # Triangulation 2: diagonal b-d
+    h2_ = np.where(tx + ty <= 1.0, a + (b - a) * tx + (d - a) * ty, c + (d - c) * (1.0 - tx) + (b - c) * (1.0 - ty))
+    return np.maximum(h1_, h2_)
 
 
 SEA_LEVEL = OFFSET

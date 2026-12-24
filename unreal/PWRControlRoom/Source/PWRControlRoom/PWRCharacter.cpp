@@ -5,6 +5,7 @@
 #include "PWRTraffic.h"
 #include "PWRWeather.h"
 #include "PWRSecurityPortal.h"
+#include "PWRGateArm.h"
 #include "PWRLadder.h"
 #include "PWRHUD.h"
 #include "PWRMultiplayer.h"
@@ -370,6 +371,8 @@ void APWRCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 	DOREPLIFETIME(APWRCharacter, ActiveItemSlot);
 	DOREPLIFETIME(APWRCharacter, bFlashlightOn);
 	DOREPLIFETIME(APWRCharacter, PlayerHealth);
+	DOREPLIFETIME(APWRCharacter, bIsDead);
+	DOREPLIFETIME(APWRCharacter, DeathCause);
 	DOREPLIFETIME(APWRCharacter, PlayerCallsign);
 	DOREPLIFETIME(APWRCharacter, bOnLadder);
 	DOREPLIFETIME(APWRCharacter, PassengerVehicle);
@@ -858,6 +861,7 @@ void APWRCharacter::BeginPlay()
 		}
 	}
 	APWRSecurityPortal::EnsureSAFPortalsSpawned(GetWorld());
+	APWRGateArm::EnsureSallyPortGatesSpawned(GetWorld());
 }
 
 void APWRCharacter::SelectOrToggleSlot(int32 Slot1To6)
@@ -1097,23 +1101,10 @@ void APWRCharacter::UpdateHandPropVisual()
 
 void APWRCharacter::PlayFlashlightClick()
 {
-	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
-	constexpr int32 SR = 22050;
-	Wave->SetSampleRate(SR);
-	Wave->NumChannels = 1;
-	Wave->Duration = 0.06f;
-	const int32 N = int32(SR * 0.06f);
-	TArray<int16> Buf;
-	Buf.SetNumUninitialized(N);
-	for (int32 i = 0; i < N; ++i)
+	if (USoundWave* W = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/SFX/sfx_flashlight_click.sfx_flashlight_click")))
 	{
-		const float T = float(i) / float(SR);
-		const float Env = FMath::Exp(-T * 115.f);
-		const float S = (FMath::Sin(2.f * PI * 2400.f * T) * 0.55f + FMath::FRandRange(-0.45f, 0.45f)) * Env * 0.48f;
-		Buf[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
+		UGameplayStatics::PlaySoundAtLocation(this, W, GetActorLocation(), 0.72f, FMath::FRandRange(0.95f, 1.06f));
 	}
-	Wave->QueueAudio(reinterpret_cast<const uint8*>(Buf.GetData()), Buf.Num() * sizeof(int16));
-	UGameplayStatics::PlaySoundAtLocation(this, Wave, GetActorLocation());
 }
 
 void APWRCharacter::SetFlashlight(bool bEnable, bool bPlaySound)
@@ -1175,13 +1166,107 @@ void APWRCharacter::DismissMenusForTeleport()
 	}
 }
 
+void APWRCharacter::ApplyPlayerDamage(float Amount, const FString& Cause, const FVector& Impulse)
+{
+	if (bIsDead || Amount <= 0.f) return;
+	PlayerHealth = FMath::Max(0.f, PlayerHealth - Amount);
+	HealthRegenDelay = 8.0f;
+	if (PlayerHealth <= 0.f)
+	{
+		TriggerDeath(Cause.IsEmpty() ? TEXT("CRITICAL INJURY") : Cause, Impulse);
+	}
+}
+
+void APWRCharacter::TriggerDeath(const FString& Cause, const FVector& Impulse)
+{
+	if (bIsDead) return;
+	bIsDead = true;
+	PlayerHealth = 0.f;
+	DeathCause = Cause.IsEmpty() ? TEXT("CRITICAL INJURY") : Cause;
+	DeathRespawnTimer = 5.5f;
+	DrownTimer = 0.f;
+	PeakFallSpeedCms = 0.f;
+	if (bOnLadder) ExitLadder(false);
+	if (bArrested)
+	{
+		bArrested = false;
+		ArrestStage = EPWRArrestStage::None;
+		OnRep_ArrestState();
+	}
+	PWRRagdoll(Impulse.IsNearlyZero() ? FVector(0.f, 0.f, 120.f) : Impulse, 99.f);
+	if (USoundWave* Thud = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/SFX/sfx_punch_thud_0.sfx_punch_thud_0")))
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Thud, GetActorLocation(), 0.9f, 0.72f);
+	}
+	if (GEngine && IsLocallyControlled())
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 5.5f, FColor(255, 55, 45),
+			FString::Printf(TEXT("INCAPACITATED — %s. MEDICAL EVACUATION IN 5 SECONDS..."), *DeathCause));
+	}
+}
+
+void APWRCharacter::RespawnFromDeath()
+{
+	bIsDead = false;
+	PlayerHealth = 100.f;
+	HealthRegenDelay = 0.f;
+	DeathRespawnTimer = 0.f;
+	DrownTimer = 0.f;
+	PeakFallSpeedCms = 0.f;
+	DeathCause.Empty();
+	if (bRagdoll)
+	{
+		RagdollLeft = 0.01f;
+	}
+	const FPWRRoleDescriptor& Desc = PWRGetRoleDescriptor(CurrentRole);
+	if (Desc.SpawnPlace)
+	{
+		PWRGo(Desc.SpawnPlace);
+	}
+	else
+	{
+		PWRGo(TEXT("gate"));
+	}
+}
+
+void APWRCharacter::Landed(const FHitResult& Hit)
+{
+	Super::Landed(Hit);
+	const float ImpactSpeed = FMath::Max(PeakFallSpeedCms, -GetCharacterMovement()->Velocity.Z);
+	PeakFallSpeedCms = 0.f;
+	// Realistic fall injury: > 780 cm/s (~3.2 m drop) causes injury; > 1420 cm/s (~10.3 m drop) is lethal!
+	if (!bIsDead && !bOnLadder && !IsPassengerInVehicle() && ImpactSpeed > 780.f)
+	{
+		const float Dmg = FMath::Clamp((ImpactSpeed - 740.f) * 0.15f, 10.f, 150.f);
+		ApplyPlayerDamage(Dmg, TEXT("FATAL FALL"), FVector(0.f, 0.f, -120.f));
+		if (!bIsDead)
+		{
+			if (USoundWave* Thud = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/SFX/sfx_punch_thud_1.sfx_punch_thud_1")))
+			{
+				UGameplayStatics::PlaySoundAtLocation(this, Thud, GetActorLocation(), 0.75f, 0.85f);
+			}
+			if (Dmg >= 45.f)
+			{
+				PWRRagdoll(FVector(0.f, 0.f, -60.f), 2.2f);
+			}
+			if (GEngine && IsLocallyControlled())
+			{
+				GEngine->AddOnScreenDebugMessage(-1, 3.0f, FColor(255, 115, 65),
+					FString::Printf(TEXT("HARD FALL (-%d HP)"), FMath::RoundToInt(Dmg)));
+			}
+		}
+	}
+}
+
 void APWRCharacter::ReceiveVehicleHit(float ImpactSpeedCms, const FVector& Impulse, float RagdollDur, bool bShoveOnly)
 {
+	if (bIsDead) return;
 	const float Mph = ImpactSpeedCms * 0.0223694f;
-	const float Dmg = FMath::Clamp(Mph * 2.4f, 8.f, 85.f);
-	PlayerHealth = FMath::Max(5.f, PlayerHealth - Dmg);
-	HealthRegenDelay = 8.f;
+	const float Dmg = FMath::Clamp(Mph * 2.8f, 10.f, 130.f);
 	if (bOnLadder) ExitLadder(false);
+	ApplyPlayerDamage(Dmg, TEXT("STRUCK BY VEHICLE"), Impulse);
+	if (bIsDead) return;
+
 	if (bShoveOnly)
 	{
 		LaunchCharacter(Impulse, true, false);
@@ -1548,38 +1633,43 @@ void APWRCharacter::ExitLadder(bool bTopExit)
 
 void APWRCharacter::PlayFootstepSound(bool bMetalRung)
 {
-	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
-	constexpr int32 SR = 22050;
-	Wave->SetSampleRate(SR);
-	Wave->NumChannels = 1;
-	Wave->Duration = bMetalRung ? 0.11f : 0.085f;
-	const int32 N = int32(SR * Wave->Duration);
-	TArray<int16> Buf;
-	Buf.SetNumUninitialized(N);
-	const float PitchJitter = FMath::FRandRange(0.88f, 1.14f);
-	float Lp = 0.f;
-	for (int32 i = 0; i < N; ++i)
+	// Select real recorded footsteps based on surface/zone (ladder rung, steel grating/interior, coastal dirt/sand, or concrete/asphalt)
+	FString AssetPath;
+	float Vol = 0.46f;
+	if (bMetalRung)
 	{
-		const float T = float(i) / float(SR);
-		float S = 0.f;
-		if (bMetalRung)
+		const int32 Idx = FMath::RandRange(0, 2);
+		AssetPath = FString::Printf(TEXT("/Game/PWRSite/Audio/SFX/step_ladder_%d.step_ladder_%d"), Idx, Idx);
+		Vol = 0.56f;
+	}
+	else
+	{
+		const FVector Loc = GetActorLocation();
+		const float Xm = Loc.X * 0.01f;
+		const float Ym = -Loc.Y * 0.01f;
+		const bool bOffPad = (Xm < -82.f || Xm > 110.f || FMath::Abs(Ym) > 208.f);
+		const bool bMetalDeck = (ZoneTurbine > 0.5f || ZoneContainment > 0.5f);
+		const int32 Idx = FMath::RandRange(0, 3);
+		if (bMetalDeck)
 		{
-			const float Env = FMath::Exp(-T * 36.f);
-			S = (FMath::Sin(2.f * PI * 420.f * PitchJitter * T) * 0.45f
-			   + FMath::Sin(2.f * PI * 1180.f * PitchJitter * T) * 0.25f
-			   + FMath::FRandRange(-0.25f, 0.25f)) * Env * 0.42f;
+			AssetPath = FString::Printf(TEXT("/Game/PWRSite/Audio/SFX/step_metal_%d.step_metal_%d"), Idx, Idx);
+			Vol = 0.48f;
+		}
+		else if (bOffPad)
+		{
+			AssetPath = FString::Printf(TEXT("/Game/PWRSite/Audio/SFX/step_dirt_%d.step_dirt_%d"), Idx, Idx);
+			Vol = 0.44f;
 		}
 		else
 		{
-			const float Env = FMath::Exp(-T * 52.f);
-			const float Raw = FMath::FRandRange(-1.f, 1.f);
-			Lp += 0.18f * (Raw - Lp);
-			S = (FMath::Sin(2.f * PI * 88.f * PitchJitter * T) * 0.55f + Lp * 0.65f) * Env * 0.30f;
+			AssetPath = FString::Printf(TEXT("/Game/PWRSite/Audio/SFX/step_concrete_%d.step_concrete_%d"), Idx, Idx);
+			Vol = 0.42f;
 		}
-		Buf[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
 	}
-	Wave->QueueAudio(reinterpret_cast<const uint8*>(Buf.GetData()), Buf.Num() * sizeof(int16));
-	UGameplayStatics::PlaySoundAtLocation(this, Wave, GetActorLocation() - FVector(0.f, 0.f, 88.f));
+	if (USoundWave* W = LoadObject<USoundWave>(nullptr, *AssetPath))
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, W, GetActorLocation() - FVector(0.f, 0.f, 88.f), Vol, FMath::FRandRange(0.92f, 1.08f));
+	}
 }
 
 void APWRCharacter::TickProceduralBodyMotion(float Dt)
@@ -1765,6 +1855,15 @@ FString APWRCharacter::GetInteractPrompt() const
 
 	if (!Prompt.IsEmpty()) return Prompt;
 
+	for (TActorIterator<APWRGateArm> It(GetWorld()); It; ++It)
+	{
+		if (FVector::Dist2D(It->GetActorLocation(), MyLoc) < 520.f)
+		{
+			const FString GP = It->GetInteractPromptFor(this);
+			if (!GP.IsEmpty()) return GP;
+		}
+	}
+
 	for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
 	{
 		if (It->IsSeatedInCar() || It->IsRagdolling()) continue;
@@ -1838,6 +1937,15 @@ void APWRCharacter::OnInteract()
 	}
 
 	const FVector MyLoc = GetActorLocation();
+
+	// Check interactive Sally Port barrier gate card readers
+	for (TActorIterator<APWRGateArm> It(GetWorld()); It; ++It)
+	{
+		if (FVector::Dist2D(It->GetActorLocation(), MyLoc) < 520.f)
+		{
+			if (It->TryBadgeScan(this)) return;
+		}
+	}
 
 	APWRVehicle* BestCar = nullptr;
 	float BestD = 680.f;
@@ -1922,46 +2030,57 @@ void APWRCharacter::OnInteract()
 	}
 	if (Best)
 	{
+		static const TCHAR* Greets[] = {
+			TEXT("Hey, how's the shift going?"),
+			TEXT("Got a second?"),
+			TEXT("Morning — everything looking good?"),
+			TEXT("Hey there, how's it going?"),
+			TEXT("Mind if I ask how things are running?"),
+			TEXT("Hey — quiet day so far?"),
+			TEXT("What's going on? Everything steady?"),
+			TEXT("Excuse me, how's your shift treating you?"),
+		};
+		SpeakPlayerLine(TEXT("plr_greet"), Greets, 8, 2.2f);
 		if (!HasAuthority())
 		{
 			ServerInteractNPC(Best, 0, FVector::ZeroVector);
 		}
-		const FString Line = Best->TalkToPlayer(this);
-		if (!Line.IsEmpty())
+		// Natural conversational turn-taking: let the player finish greeting before the NPC replies
+		TWeakObjectPtr<APWRCharacter> WeakSelf(this);
+		TWeakObjectPtr<APWRNPC> WeakNPC(Best);
+		GetWorldTimerManager().ClearTimer(PendingNPCReplyTimer);
+		GetWorldTimerManager().SetTimer(PendingNPCReplyTimer, [WeakSelf, WeakNPC]()
 		{
-			FString Spk, Msg;
-			if (Line.Split(TEXT(": "), &Spk, &Msg))
+			APWRCharacter* Self = WeakSelf.Get();
+			APWRNPC* Target = WeakNPC.Get();
+			if (!Self || !Target) return;
+			const FString Line = Target->TalkToPlayer(Self);
+			if (!Line.IsEmpty())
 			{
-				Msg.TrimQuotesInline();
-				SetOfficerSubtitle(Spk, Msg, 5.5f);
+				FString Spk, Msg;
+				if (Line.Split(TEXT(": "), &Spk, &Msg))
+				{
+					Msg.TrimQuotesInline();
+					Self->SetOfficerSubtitle(Spk, Msg, 5.5f);
+				}
+				else
+				{
+					Self->SetOfficerSubtitle(TEXT(""), Line, 5.5f);
+				}
 			}
-			else
-			{
-				SetOfficerSubtitle(TEXT(""), Line, 5.5f);
-			}
-		}
+		}, 1.15f, false);
 	}
 }
 
 static void PlayPunchThud(AActor* Owner, const FVector& Loc)
 {
-	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(Owner);
-	constexpr int32 SR = 22050;
-	Wave->SetSampleRate(SR);
-	Wave->NumChannels = 1;
-	Wave->Duration = 0.18f;
-	const int32 N = int32(SR * 0.18f);
-	TArray<int16> Buf;
-	Buf.SetNumUninitialized(N);
-	for (int32 i = 0; i < N; ++i)
+	const TCHAR* Path = FMath::RandBool()
+		? TEXT("/Game/PWRSite/Audio/SFX/sfx_punch_thud_0.sfx_punch_thud_0")
+		: TEXT("/Game/PWRSite/Audio/SFX/sfx_punch_thud_1.sfx_punch_thud_1");
+	if (USoundWave* W = LoadObject<USoundWave>(nullptr, Path))
 	{
-		const float T = float(i) / float(SR);
-		const float Env = FMath::Exp(-T * 26.f);
-		const float S = (FMath::Sin(2.f * PI * (125.f - 60.f * T) * T) * 0.85f + FMath::FRandRange(-0.45f, 0.45f)) * Env * 0.65f;
-		Buf[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
+		UGameplayStatics::PlaySoundAtLocation(Owner, W, Loc, 0.85f, FMath::FRandRange(0.92f, 1.08f));
 	}
-	Wave->QueueAudio(reinterpret_cast<const uint8*>(Buf.GetData()), Buf.Num() * sizeof(int16));
-	UGameplayStatics::PlaySoundAtLocation(Owner, Wave, Loc);
 }
 
 void APWRCharacter::OnAntagonize()
@@ -1983,26 +2102,40 @@ void APWRCharacter::OnAntagonize()
 			TEXT("What are you looking at?!"),
 			TEXT("Nice hard hat, genius."),
 			TEXT("Move it before I move you."),
+			TEXT("You always stand around doing nothing?"),
+			TEXT("Watch it — you're blocking the whole walkway."),
+			TEXT("Got a problem, or are you just staring?"),
+			TEXT("Yeah, keep walking, buddy."),
 		};
-		SetOfficerSubtitle(TEXT("You"), Taunts[FMath::RandHelper(4)], 3.0f);
+		SpeakPlayerLine(TEXT("plr_taunt"), Taunts, 8, 2.4f);
 		if (!HasAuthority())
 		{
 			ServerInteractNPC(Best, 1, FVector::ZeroVector);
 		}
-		const FString Reply = Best->AntagonizeByPlayer(this);
-		if (!Reply.IsEmpty())
+		// Natural conversational turn-taking: player taunts first, NPC reacts ~1.15s later
+		TWeakObjectPtr<APWRCharacter> WeakSelf(this);
+		TWeakObjectPtr<APWRNPC> WeakNPC(Best);
+		GetWorldTimerManager().ClearTimer(PendingNPCReplyTimer);
+		GetWorldTimerManager().SetTimer(PendingNPCReplyTimer, [WeakSelf, WeakNPC]()
 		{
-			FString Spk, Msg;
-			if (Reply.Split(TEXT(": "), &Spk, &Msg))
+			APWRCharacter* Self = WeakSelf.Get();
+			APWRNPC* Target = WeakNPC.Get();
+			if (!Self || !Target) return;
+			const FString Reply = Target->AntagonizeByPlayer(Self);
+			if (!Reply.IsEmpty())
 			{
-				Msg.TrimQuotesInline();
-				SetOfficerSubtitle(Spk, Msg, 5.0f);
+				FString Spk, Msg;
+				if (Reply.Split(TEXT(": "), &Spk, &Msg))
+				{
+					Msg.TrimQuotesInline();
+					Self->SetOfficerSubtitle(Spk, Msg, 5.0f);
+				}
+				else
+				{
+					Self->SetOfficerSubtitle(TEXT(""), Reply, 5.0f);
+				}
 			}
-			else
-			{
-				SetOfficerSubtitle(TEXT(""), Reply, 5.0f);
-			}
-		}
+		}, 1.15f, false);
 	}
 }
 
@@ -2058,11 +2191,11 @@ void APWRCharacter::MulticastPlayHitEffect_Implementation(FVector HitLoc, bool b
 
 void APWRCharacter::ReceivePlayerMeleeHit(APWRCharacter* Attacker, const FVector& Impulse, float Damage, bool bHeavyKnockdown)
 {
-	if (bRagdoll || IsPassengerInVehicle()) return;
+	if (bIsDead || bRagdoll || IsPassengerInVehicle()) return;
 	if (bOnLadder) ExitLadder(false);
-	PlayerHealth = FMath::Max(10.f, PlayerHealth - Damage);
-	HealthRegenDelay = 5.5f;
 	MulticastPlayHitEffect(GetActorLocation(), bHeavyKnockdown);
+	ApplyPlayerDamage(Damage, TEXT("SEVERE BLUNT TRAUMA"), Impulse);
+	if (bIsDead) return;
 
 	if (bHeavyKnockdown)
 	{
@@ -2443,37 +2576,13 @@ void APWRCharacter::EndMantle()
 
 void APWRCharacter::PlayHandcuffSound(bool bUnlocking)
 {
-	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
-	constexpr int32 SR = 22050;
-	Wave->SetSampleRate(SR);
-	Wave->NumChannels = 1;
-	Wave->Duration = 0.36f;
-	const int32 N = int32(SR * 0.36f);
-	TArray<int16> Buf;
-	Buf.SetNumUninitialized(N);
-	for (int32 i = 0; i < N; ++i)
+	const TCHAR* Path = bUnlocking
+		? TEXT("/Game/PWRSite/Audio/SFX/sfx_cuff_unlock.sfx_cuff_unlock")
+		: TEXT("/Game/PWRSite/Audio/SFX/sfx_cuff_lock.sfx_cuff_lock");
+	if (USoundWave* W = LoadObject<USoundWave>(nullptr, Path))
 	{
-		const float T = float(i) / float(SR);
-		if (bUnlocking)
-		{
-			// Key turn click at 0.03s + shackle spring release snap at 0.14s
-			const float E1 = (T >= 0.03f) ? FMath::Exp(-(T - 0.03f) * 58.f) : 0.f;
-			const float E2 = (T >= 0.14f) ? FMath::Exp(-(T - 0.14f) * 42.f) : 0.f;
-			const float S = (FMath::Sin(2.f * PI * 2600.f * T) * 0.40f + FMath::Sin(2.f * PI * 4800.f * T) * 0.35f + FMath::FRandRange(-0.18f, 0.18f)) * (E1 + E2 * 0.9f) * 0.65f;
-			Buf[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
-		}
-		else
-		{
-			// Crisp double steel ratchet click at 0.02s, 0.12s, and 0.22s
-			const float E1 = (T >= 0.02f) ? FMath::Exp(-(T - 0.02f) * 70.f) : 0.f;
-			const float E2 = (T >= 0.12f) ? FMath::Exp(-(T - 0.12f) * 70.f) : 0.f;
-			const float E3 = (T >= 0.22f) ? FMath::Exp(-(T - 0.22f) * 60.f) : 0.f;
-			const float S = (FMath::Sin(2.f * PI * 3300.f * T) * 0.45f + FMath::Sin(2.f * PI * 5600.f * T) * 0.35f + FMath::FRandRange(-0.22f, 0.22f)) * (E1 + E2 + E3 * 0.85f) * 0.72f;
-			Buf[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
-		}
+		UGameplayStatics::PlaySoundAtLocation(this, W, GetActorLocation(), 0.82f, FMath::FRandRange(0.96f, 1.05f));
 	}
-	Wave->QueueAudio(reinterpret_cast<const uint8*>(Buf.GetData()), Buf.Num() * sizeof(int16));
-	UGameplayStatics::PlaySoundAtLocation(this, Wave, GetActorLocation());
 }
 
 void APWRCharacter::UpdateHandcuffsVisual()
@@ -2626,6 +2735,55 @@ void APWRCharacter::SetOfficerSubtitle(const FString& Speaker, const FString& Te
 	OfficerSubtitleSpeaker = Speaker;
 	OfficerSubtitleText = Text;
 	OfficerSubtitleTimer = FMath::Max(1.5f, DurationSec);
+}
+
+FString APWRCharacter::GetPlayerVoiceProfile() const
+{
+	if (!PlayerVoiceProfile.IsEmpty()) return PlayerVoiceProfile;
+	const FString SeedStr = !PlayerCallsign.IsEmpty() ? PlayerCallsign : GetName();
+	const uint32 H = GetTypeHash(SeedStr);
+	// Default to our warmest MultilingualNeural voices (m0=Andrew, m1=Brian, f0=Ava, f1=Emma, etc.)
+	return FString::Printf(TEXT("m%d"), int32(H % 8u));
+}
+
+void APWRCharacter::SpeakPlayerLine(const FString& Prefix, const TCHAR* const* Lines, int32 Count, float Dur)
+{
+	if (Count <= 0 || !Lines) return;
+	if (PlayerVoiceProfile.IsEmpty())
+	{
+		PlayerVoiceProfile = GetPlayerVoiceProfile();
+	}
+	int32 Idx = FMath::RandHelper(Count);
+	for (int32 Try = 0; Try < Count; ++Try)
+	{
+		const FString Cand = FString::Printf(TEXT("%s_%d"), *Prefix, Idx);
+		if (!Cand.Equals(LastPlayerLineId)) break;
+		Idx = (Idx + 1) % Count;
+	}
+	const FString LineId = FString::Printf(TEXT("%s_%d"), *Prefix, Idx);
+	LastPlayerLineId = LineId;
+
+	const FString Key = FString::Printf(TEXT("%s_%s"), *PlayerVoiceProfile, *LineId);
+	const FString AssetPath = FString::Printf(TEXT("/Game/PWRSite/Audio/Voices/%s.%s"), *Key, *Key);
+	if (USoundWave* Wave = LoadObject<USoundWave>(nullptr, *AssetPath))
+	{
+		if (PlayerVoiceAudio && PlayerVoiceAudio->IsPlaying())
+		{
+			PlayerVoiceAudio->Stop();
+		}
+		if (IsLocallyControlled())
+		{
+			PlayerVoiceAudio = UGameplayStatics::SpawnSound2D(this, Wave, 1.05f, 1.0f);
+		}
+		else
+		{
+			PlayerVoiceAudio = UGameplayStatics::SpawnSoundAttached(Wave, GetRootComponent(), NAME_None, FVector(0.f, 0.f, 68.f), EAttachLocation::KeepRelativeOffset, true, 1.0f, 1.0f);
+		}
+	}
+	if (IsLocallyControlled())
+	{
+		SetOfficerSubtitle(TEXT("You"), Lines[Idx], Dur);
+	}
 }
 
 void APWRCharacter::OnRep_ArrestState()
@@ -2927,8 +3085,41 @@ void APWRCharacter::Tick(float Dt)
 	{
 		CameraPunchRecoil = FMath::Max(0.f, CameraPunchRecoil - Dt * 4.5f);
 	}
-	if (HealthRegenDelay > 0.f) HealthRegenDelay -= Dt;
-	else if (HasAuthority() && PlayerHealth < 100.f) PlayerHealth = FMath::Min(100.f, PlayerHealth + 6.f * Dt);
+	if (bIsDead)
+	{
+		DeathRespawnTimer -= Dt;
+		if (HasAuthority() && DeathRespawnTimer <= 0.f)
+		{
+			RespawnFromDeath();
+		}
+	}
+	else
+	{
+		if (GetCharacterMovement() && GetCharacterMovement()->IsFalling())
+		{
+			PeakFallSpeedCms = FMath::Max(PeakFallSpeedCms, -GetCharacterMovement()->Velocity.Z);
+		}
+		else
+		{
+			PeakFallSpeedCms = 0.f;
+		}
+		// Deep ocean drowning check (below Z = -110 cm underwater)
+		if (HasAuthority() && !IsPassengerInVehicle() && GetActorLocation().Z < -110.f)
+		{
+			DrownTimer += Dt;
+			if (DrownTimer > 10.f)
+			{
+				ApplyPlayerDamage(16.f * Dt, TEXT("DROWNING"));
+			}
+		}
+		else
+		{
+			DrownTimer = FMath::Max(0.f, DrownTimer - Dt * 2.5f);
+		}
+
+		if (HealthRegenDelay > 0.f) HealthRegenDelay -= Dt;
+		else if (HasAuthority() && PlayerHealth > 0.f && PlayerHealth < 100.f) PlayerHealth = FMath::Min(100.f, PlayerHealth + 5.f * Dt);
+	}
 
 	// Real physical body-to-body contact & shoulder-bump pushing between players on foot!
 	if (HasAuthority() && !bRagdoll && !IsPassengerInVehicle() && !bOnLadder && !bArrested)
@@ -3061,30 +3252,13 @@ bool APWRCharacter::IsGeigerActive() const
 
 void APWRCharacter::PlayGeigerClick(float Intensity01)
 {
-	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
-	if (!Wave) return;
-	constexpr int32 SR = 22050;
-	constexpr int32 N = 64; // ~2.9 ms crisp GM-tube impulse snap
-	Wave->SetSampleRate(SR);
-	Wave->NumChannels = 1;
-	Wave->Duration = float(N) / float(SR);
-	Wave->bLooping = false;
-	Wave->SoundGroup = SOUNDGROUP_Effects;
-
-	TArray<int16> Pcm;
-	Pcm.SetNumUninitialized(N);
-	const float Freq = FMath::FRandRange(2800.f, 3900.f);
-	const float Amp = FMath::Lerp(0.45f, 0.78f, FMath::Clamp(Intensity01, 0.f, 1.f));
-	for (int32 i = 0; i < N; ++i)
+	const int32 Idx = FMath::RandRange(0, 3);
+	const FString Path = FString::Printf(TEXT("/Game/PWRSite/Audio/SFX/sfx_geiger_%d.sfx_geiger_%d"), Idx, Idx);
+	if (USoundWave* W = LoadObject<USoundWave>(nullptr, *Path))
 	{
-		const float t = float(i) / float(SR);
-		const float Env = FMath::Exp(-t * 1400.f);
-		const float Imp = (i < 4) ? 1.0f : 0.f;
-		const float S = (Imp * 0.65f + FMath::Sin(2.f * PI * Freq * t) * 0.55f + FMath::FRandRange(-0.25f, 0.25f)) * Env * Amp;
-		Pcm[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
+		const float Vol = FMath::Lerp(0.45f, 0.82f, FMath::Clamp(Intensity01, 0.f, 1.f));
+		UGameplayStatics::PlaySound2D(this, W, Vol, FMath::FRandRange(0.95f, 1.07f));
 	}
-	Wave->QueueAudio(reinterpret_cast<const uint8*>(Pcm.GetData()), Pcm.Num() * sizeof(int16));
-	UGameplayStatics::PlaySound2D(this, Wave, 0.65f, FMath::FRandRange(0.95f, 1.06f));
 }
 
 void APWRCharacter::TickGeigerCounter(float Dt)
@@ -3186,25 +3360,27 @@ void APWRCharacter::TickGeigerCounter(float Dt)
 
 void APWRCharacter::TickIndustrialAmbience(float Dt)
 {
-	// Skip procedural ambience in headless/commandlet or paused worlds
+	// Real studio-recorded looping zone soundscapes (plant/turbine hum, MCR HVAC, coastal ocean surf, breeze)
 	if (!GetWorld() || GetWorld()->IsPaused()) return;
-	if (!AmbienceWave)
+
+	auto EnsureLoop = [this](TObjectPtr<UAudioComponent>& Comp, const TCHAR* AssetPath)
 	{
-		AmbienceWave = NewObject<USoundWaveProcedural>(this);
-		if (!AmbienceWave) return;
-		AmbienceWave->SetSampleRate(22050);
-		AmbienceWave->NumChannels = 1;
-		AmbienceWave->Duration = INDEFINITELY_LOOPING_DURATION;
-		AmbienceWave->SoundGroup = SOUNDGROUP_Default;
-		AmbienceWave->bLooping = false;
-	}
-	if (!AmbienceAudio)
-	{
-		AmbienceAudio = UGameplayStatics::SpawnSound2D(this, AmbienceWave, 0.34f, 1.f, 0.f, nullptr, false, false);
-		if (AmbienceAudio) AmbienceAudio->Play();
-	}
-	if (!AmbienceAudio || !AmbienceWave) return;
-	if (!AmbienceAudio->IsPlaying()) AmbienceAudio->Play();
+		if (!Comp)
+		{
+			if (USoundWave* W = LoadObject<USoundWave>(nullptr, AssetPath))
+			{
+				W->bLooping = true;
+				Comp = UGameplayStatics::SpawnSound2D(this, W, 0.001f, 1.f, 0.f, nullptr, false, false);
+				if (Comp) Comp->Play();
+			}
+		}
+		if (Comp && !Comp->IsPlaying()) Comp->Play();
+	};
+
+	EnsureLoop(AmbienceAudio,      TEXT("/Game/PWRSite/Audio/pwr_plant_hum.pwr_plant_hum"));
+	EnsureLoop(AmbienceHvacAudio,  TEXT("/Game/PWRSite/Audio/SFX/sfx_mcr_hvac.sfx_mcr_hvac"));
+	EnsureLoop(AmbienceOceanAudio, TEXT("/Game/PWRSite/Audio/pwr_ocean.pwr_ocean"));
+	EnsureLoop(AmbienceWindAudio,  TEXT("/Game/PWRSite/Audio/pwr_wind.pwr_wind"));
 
 	// Listener location in Blender-frame metres
 	const FVector Loc = GetActorLocation();
@@ -3212,43 +3388,65 @@ void APWRCharacter::TickIndustrialAmbience(float Dt)
 	const float Ym = -Loc.Y * 0.01f;
 	const float Zm = Loc.Z * 0.01f;
 
-	// Compute target spatial zone weights
-	float WTurb = 0.f, WSw = 0.f, WMcr = 0.f, WCont = 0.f, WOcean = 0.f, WBreeze = 0.32f;
+	// Periodic overhead raycast to detect ANY indoor ceiling/roof (prevents outdoor wind inside buildings!)
+	IndoorCheckTimer -= Dt;
+	if (IndoorCheckTimer <= 0.f)
+	{
+		IndoorCheckTimer = 0.25f;
+		FHitResult RoofHit;
+		FCollisionQueryParams QP(SCENE_QUERY_STAT(PWRIndoorCheck), false, this);
+		bCachedIndoors = GetWorld()->LineTraceSingleByChannel(
+			RoofHit, Loc + FVector(0.f, 0.f, 90.f), Loc + FVector(0.f, 0.f, 2800.f), ECC_Visibility, QP);
+	}
 
-	// Turbine Halls (HX=73, DY=+-65.88, len 122 along Y -> |Ym| in [6..126], Xm in [50..96])
+	// Read current weather wind/rain/overcast so wind is silent in calm sunny weather and rises naturally in storms/altitude
+	float WeatherWind = 0.f;
+	for (TActorIterator<APWRWeather> It(GetWorld()); It; ++It)
+	{
+		const APWRWeather* W = *It;
+		const float GustFromSpeed = FMath::Clamp((W->Wind - 4.5f) / 14.f, 0.f, 1.f);
+		const float GustFromStorm = FMath::Clamp(W->Rain * 0.70f + FMath::Max(0.f, W->Overcast - 0.55f) * 0.35f, 0.f, 1.f);
+		WeatherWind = FMath::Max(GustFromSpeed, GustFromStorm);
+		break;
+	}
+
+	float WTurb = 0.f, WSw = 0.f, WMcr = 0.f, WCont = 0.f, WOcean = 0.f, WBreeze = 0.f;
+	if (!bCachedIndoors)
+	{
+		// Only audible outdoors when weather is actually breezy/stormy OR high up on elevated roofs/mesa (Zm > 28m)
+		const float AltBreeze = FMath::Clamp((Zm - 28.f) / 40.f, 0.f, 0.22f);
+		WBreeze = FMath::Clamp(WeatherWind * 0.65f + AltBreeze, 0.f, 0.75f);
+	}
+
 	if (Xm > 49.f && Xm < 97.f && FMath::Abs(Ym) > 6.f && FMath::Abs(Ym) < 128.f && Zm > 8.5f && Zm < 46.f)
 	{
-		WTurb = 1.0f; WBreeze = 0.05f;
+		WTurb = 1.0f; WBreeze = 0.f;
 	}
 	else if (Xm > 35.f && Xm < 110.f && FMath::Abs(Ym) < 138.f)
 	{
-		WTurb = 0.22f; // exterior turbine building wall rumble
+		WTurb = 0.24f;
 	}
 
-	// 230 kV Switchyard (-166..-96, |Ym| < 154) & Central GSU Bay (52..94, |Ym| < 14)
 	if ((Xm > -168.f && Xm < -94.f && FMath::Abs(Ym) < 156.f) || (Xm > 50.f && Xm < 96.f && FMath::Abs(Ym) < 15.f))
 	{
-		WSw = 1.0f;
+		WSw = 0.90f;
 	}
 
-	// Main Control Room (Level 2 Control Bldg: Xm in [-48..-7], |Ym| < 18, Zm in [20..26])
 	if (Xm > -48.f && Xm < -7.f && FMath::Abs(Ym) < 18.f && Zm > 19.5f && Zm < 26.5f)
 	{
 		WMcr = 1.0f; WBreeze = 0.f; WTurb = 0.f; WOcean = 0.f;
 	}
 
-	// Unit 2 & Unit 3 Containments
 	const float Rc2 = FVector2D(Xm + 20.f, Ym + 65.88f).Size();
 	const float Rc3 = FVector2D(Xm + 20.f, Ym - 65.88f).Size();
 	if (FMath::Min(Rc2, Rc3) < 23.0f && Zm > 8.5f && Zm < 56.f)
 	{
-		WCont = 1.0f; WBreeze = 0.f; WOcean = 0.f;
+		WCont = 0.85f; WBreeze = 0.f; WOcean = 0.f;
 	}
 
-	// Pacific Ocean surf near seawall & beach (Xm > 70, exterior)
-	if (WMcr < 0.5f && WCont < 0.5f && WTurb < 0.7f)
+	if (!bCachedIndoors && WMcr < 0.5f && WCont < 0.5f && WTurb < 0.7f)
 	{
-		WOcean = FMath::Clamp((Xm - 55.f) / 60.f, 0.f, 1.f);
+		WOcean = FMath::Clamp((Xm - 45.f) / 65.f, 0.f, 1.f);
 	}
 
 	ZoneTurbine     = FMath::FInterpTo(ZoneTurbine,     WTurb,   Dt, 2.2f);
@@ -3256,80 +3454,17 @@ void APWRCharacter::TickIndustrialAmbience(float Dt)
 	ZoneMCR         = FMath::FInterpTo(ZoneMCR,         WMcr,    Dt, 3.0f);
 	ZoneContainment = FMath::FInterpTo(ZoneContainment, WCont,   Dt, 2.5f);
 	ZoneOcean       = FMath::FInterpTo(ZoneOcean,       WOcean,  Dt, 1.8f);
-	ZoneBreeze      = FMath::FInterpTo(ZoneBreeze,      WBreeze, Dt, 2.0f);
+	ZoneBreeze      = FMath::FInterpTo(ZoneBreeze,      WBreeze, Dt, 2.2f);
 
-	// Top up procedural PCM stream whenever buffer falls below ~220 ms (9700 bytes at 22050 Hz mono 16-bit)
-	constexpr int32 SR = 22050;
-	if (AmbienceWave->GetAvailableAudioByteCount() > 9700) return;
+	const float PlantVol = FMath::Clamp(ZoneTurbine * 0.42f + ZoneSwitchyard * 0.34f + ZoneContainment * 0.30f, 0.001f, 0.52f);
+	const float HvacVol  = FMath::Clamp(ZoneMCR * 0.28f + ZoneContainment * 0.14f, 0.001f, 0.32f);
+	const float OceanVol = FMath::Clamp(ZoneOcean * 0.38f, 0.001f, 0.42f);
+	const float WindVol  = (ZoneBreeze < 0.005f) ? 0.0001f : FMath::Clamp(ZoneBreeze * 0.22f, 0.0001f, 0.24f);
 
-	constexpr int32 N = 1764; // 80 ms chunk
-	TArray<int16> Pcm;
-	Pcm.SetNumUninitialized(N);
-	const double dP60   = (2.0 * PI * 60.0) / double(SR);
-	const double dP48   = (2.0 * PI * 48.0) / double(SR);
-	const double dPSurf = (2.0 * PI * 0.14) / double(SR);
-
-	for (int32 i = 0; i < N; ++i)
-	{
-		AmbPhase60   += dP60;
-		AmbPhase48   += dP48;
-		AmbPhaseSurf += dPSurf;
-		if (AmbPhase60 > 2.0 * PI) AmbPhase60 -= 2.0 * PI;
-		if (AmbPhase48 > 2.0 * PI) AmbPhase48 -= 2.0 * PI;
-		if (AmbPhaseSurf > 2.0 * PI) AmbPhaseSurf -= 2.0 * PI;
-
-		// Fast xorshift32 white noise -> dual-pole lowpass for warm wind/surf/steam
-		AmbRng ^= AmbRng << 13; AmbRng ^= AmbRng >> 17; AmbRng ^= AmbRng << 5;
-		const float White = (float(int32(AmbRng)) / 2147483648.f);
-		AmbNoiseLP  += 0.035f * (White - AmbNoiseLP);
-		AmbNoiseLP2 += 0.008f * (AmbNoiseLP - AmbNoiseLP2);
-
-		float S = 0.f;
-		// 1) Turbine Hall: 60/120/180 Hz synchronous roar + broadband steam rush
-		if (ZoneTurbine > 0.01f)
-		{
-			const float Hum = 0.55f * FMath::Sin((float)AmbPhase60)
-				+ 0.30f * FMath::Sin((float)(AmbPhase60 * 2.0))
-				+ 0.14f * FMath::Sin((float)(AmbPhase60 * 3.0));
-			const float Steam = AmbNoiseLP * 1.45f;
-			S += ZoneTurbine * (Hum * 0.24f + Steam * 0.22f);
-		}
-		// 2) 230 kV Switchyard & GSU: 120 Hz + 240 Hz magnetostrictive transformer buzz + corona crackle
-		if (ZoneSwitchyard > 0.01f)
-		{
-			const float Buzz = 0.55f * FMath::Sin((float)(AmbPhase60 * 2.0))
-				+ 0.32f * FMath::Sin((float)(AmbPhase60 * 4.0))
-				+ 0.13f * FMath::Sin((float)(AmbPhase60 * 6.0));
-			const float Corona = (FMath::Abs(White) > 0.985f) ? White * 0.18f : 0.f;
-			S += ZoneSwitchyard * (Buzz * 0.19f + Corona);
-		}
-		// 3) Main Control Room: refined pressurized HVAC tone + subtle electronics whisper
-		if (ZoneMCR > 0.01f)
-		{
-			const float Hvac = AmbNoiseLP2 * 0.55f + 0.035f * FMath::Sin((float)(AmbPhase60 * 3.0));
-			S += ZoneMCR * Hvac * 0.30f;
-		}
-		// 4) Containment: resonant 48/96 Hz recirculation fan-cooler drone
-		if (ZoneContainment > 0.01f)
-		{
-			const float Fan = 0.62f * FMath::Sin((float)AmbPhase48) + 0.28f * FMath::Sin((float)(AmbPhase48 * 2.0));
-			S += ZoneContainment * (Fan * 0.18f + AmbNoiseLP2 * 0.30f);
-		}
-		// 5) Pacific Ocean Surf: rhythmic 7-second breaking swells
-		if (ZoneOcean > 0.01f)
-		{
-			const float Swell = 0.35f + 0.65f * FMath::Pow(0.5f + 0.5f * FMath::Sin((float)AmbPhaseSurf), 2.2f);
-			S += ZoneOcean * (AmbNoiseLP * 0.65f + AmbNoiseLP2 * 1.15f) * Swell * 0.42f;
-		}
-		// 6) Coastal outdoor breeze
-		if (ZoneBreeze > 0.01f)
-		{
-			S += ZoneBreeze * AmbNoiseLP2 * 0.22f;
-		}
-
-		Pcm[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
-	}
-	AmbienceWave->QueueAudio(reinterpret_cast<const uint8*>(Pcm.GetData()), Pcm.Num() * sizeof(int16));
+	if (AmbienceAudio)      AmbienceAudio->SetVolumeMultiplier(PlantVol);
+	if (AmbienceHvacAudio)  AmbienceHvacAudio->SetVolumeMultiplier(HvacVol);
+	if (AmbienceOceanAudio) AmbienceOceanAudio->SetVolumeMultiplier(OceanVol);
+	if (AmbienceWindAudio)  AmbienceWindAudio->SetVolumeMultiplier(WindVol);
 }
 
 // ------------------------------------------------------------------ console helpers
@@ -3338,15 +3473,36 @@ void APWRCharacter::PWRTp(float X, float Y, float Z)
 {
 	DismissMenusForTeleport();
 	if (bOnLadder) ExitLadder(false);
-	SetActorLocation(FVector(X * 100.f, -Y * 100.f, Z * 100.f + 100.f), false, nullptr, ETeleportType::TeleportPhysics);
+	const FVector Dest(X * 100.f, -Y * 100.f, Z * 100.f + 100.f);
+	const float CurYaw = GetActorRotation().Yaw;
+	if (IsLocallyControlled())
+	{
+		if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(GetGameInstance()))
+		{
+			GI->BeginTeleportWithLoadingScreen(this, Dest, CurYaw, 0.f, TEXT("STREAMING AREA..."));
+			return;
+		}
+	}
+	SetActorLocation(Dest, false, nullptr, ETeleportType::TeleportPhysics);
 	GetCharacterMovement()->Velocity = FVector::ZeroVector;
 }
 
 void APWRCharacter::PWRTpv(float X, float Y, float Z, float Yaw, float Pitch)
 {
 	DismissMenusForTeleport();
+	if (bOnLadder) ExitLadder(false);
 	UE_LOG(LogPWRChar, Display, TEXT("PWRTpv %.1f %.1f %.1f yaw %.0f pitch %.0f (from %s)"), X, Y, Z, Yaw, Pitch, *GetActorLocation().ToString());
-	PWRTp(X, Y, Z);
+	const FVector Dest(X * 100.f, -Y * 100.f, Z * 100.f + 100.f);
+	if (IsLocallyControlled())
+	{
+		if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(GetGameInstance()))
+		{
+			GI->BeginTeleportWithLoadingScreen(this, Dest, Yaw, Pitch, TEXT("STREAMING AREA..."));
+			return;
+		}
+	}
+	SetActorLocation(Dest, false, nullptr, ETeleportType::TeleportPhysics);
+	GetCharacterMovement()->Velocity = FVector::ZeroVector;
 	PWRLook(Yaw, Pitch);
 }
 
@@ -3398,7 +3554,17 @@ void APWRCharacter::PWRGo(const FString& Place)
 	{
 		if (Place.Equals(P.N, ESearchCase::IgnoreCase))
 		{
-			SetActorLocation(FVector(P.X * 100.f, -P.Y * 100.f, P.Z * 100.f + 100.f), false, nullptr, ETeleportType::TeleportPhysics);
+			const FVector Dest(P.X * 100.f, -P.Y * 100.f, P.Z * 100.f + 100.f);
+			if (IsLocallyControlled())
+			{
+				if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(GetGameInstance()))
+				{
+					GI->BeginTeleportWithLoadingScreen(this, Dest, P.Yaw, 0.f,
+						FString::Printf(TEXT("TRAVELING TO %s..."), *Place.ToUpper()));
+					return;
+				}
+			}
+			SetActorLocation(Dest, false, nullptr, ETeleportType::TeleportPhysics);
 			PWRLook(P.Yaw, 0.f);
 			if (GEngine)
 			{
@@ -3528,7 +3694,12 @@ void APWRCharacter::PWRCar(const FString& Kind)
 void APWRCharacter::PWRCabinTest(const FString& Kind, float LookYaw, float LookPitch, float PreviewRpm, float PreviewMph)
 {
 	const FString K = Kind.IsEmpty() ? TEXT("sedan") : Kind.ToLower();
-	const FString Col = (K == TEXT("van") || K == TEXT("cart")) ? TEXT("car_white") : TEXT("car_blue");
+	const FString Col = (K == TEXT("van") || K == TEXT("cart")) ? TEXT("car_white")
+		: (K == TEXT("police") ? TEXT("car_black")
+		: (K == TEXT("coupe") ? TEXT("car_red")
+		: (K == TEXT("compact") ? TEXT("car_teal")
+		: (K == TEXT("muscle") ? TEXT("car_orange")
+		: (K == TEXT("suv") || K == TEXT("pickup") ? TEXT("car_silver") : TEXT("car_blue"))))));
 	const FVector Loc = GetActorLocation() + GetActorForwardVector() * 480.f + FVector(0, 0, 20.f);
 	const FTransform XF(FRotator(0.f, GetActorRotation().Yaw, 0.f), Loc, FVector::OneVector);
 	if (APWRVehicle* V = APWRVehicle::SpawnDrivableCar(GetWorld(), XF, Col, K))

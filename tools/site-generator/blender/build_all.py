@@ -117,7 +117,7 @@ log("common")
 # ================================================================ PROTECTED AREA + SECURITY
 SEC = MB('Security')
 PAX0, PAY = -66.0, 148.0
-east = lambda y: min(112.0, float(hf.coast_x(y)) - 4.0)
+east = lambda y: min(112.0, float(hf.pad_east_x(y)) - 2.0)
 fz = lambda x, y: Z
 ys_ = [float(v) for v in np_.arange(-PAY, PAY + 0.1, 12.0)]
 E_in = [(east(y), y) for y in ys_]
@@ -138,9 +138,7 @@ shell(SEC, -26.0, -153.0, 7.0, 4.0, Z, 3.2, 0.2, 'concrete', 0.0, ops=[O('W', 0,
 box(SEC, -26.0, -153.0, Z + 3.2, 11.0, 7.0, 0.35, 'paint_white')
 for dx in (-4.0, 4.0):
     box(SEC, -26.0, -153.0 + dx * 1.2, Z, 0.5, 0.5, 4.2, 'paint_yellow')
-for yy in (-149.0, -157.0):
-    box(SEC, -33.0, yy, Z, 0.5, 0.5, 1.1, 'steel_dark')
-    strut(SEC, (-33.0, yy, Z + 1.0), (-41.0, yy, Z + 1.0), 0.14, 'paint_red')
+# Motorized Sally Port barrier cabinets, traffic signals, catch forks & arms are spawned at runtime by APWRGateArm!
 # Vehicle anti-ram bollards along perimeter south of road (breaks cleanly for Sally Port & SAF!)
 siteb.vehicle_barriers(SEC, -64.0, -162.4, -49.0, -162.4)
 siteb.vehicle_barriers(SEC, -30.0, -162.4, -19.5, -162.4)
@@ -172,19 +170,29 @@ siteb.tank_farm(SB, 40.0, 170.0, rng)
 for (sx_, sy_) in ((-72.0, -172.0), (100.0, -168.0), (-72.0, 170.0), (70.0, 190.0)):
     cyl(SB, sx_, sy_, Z, 0.25, 12.0, 8, 'steel_dark')
     box(SB, sx_, sy_, Z + 12.0, 1.4, 1.4, 0.9, 'paint_white')
-# seawall along the pad edge + rip-rap
-for i in range(len(ys_) * 2 + 24):
-    y = -196.0 + i * 6.0
-    if y > 196.0:
-        break
-    x = float(min(hf.PAD['x1'], hf.coast_x(y) - hf.PAD['coast_gap'])) - 0.8
-    box(SB, x, y, Z - 0.1, 0.7, 6.1, 1.2, 'concrete')
+# Continuous contiguous concrete retaining seawall from seabed (-3.0m) up to parapet (Z+1.15m) — ZERO gaps or overhangs!
+_sw_ys = [float(v) for v in np_.arange(-208.0, 208.1, 4.0)]
+_sw_pts = [(float(hf.pad_east_x(y)) - 0.6, y) for y in _sw_ys]
+for _i in range(len(_sw_pts) - 1):
+    x0_, y0_ = _sw_pts[_i]
+    x1_, y1_ = _sw_pts[_i + 1]
+    # Solid lower retaining wall footing from Z = -3.0 up to Z + 0.05 (battered outward toward ocean)
+    SB.face([(x0_ - 1.2, y0_, -3.0), (x1_ - 1.2, y1_, -3.0), (x1_ - 1.2, y1_, Z + 0.05), (x0_ - 1.2, y0_, Z + 0.05)], 'concrete')
+    SB.face([(x1_ + 1.4, y1_, -3.0), (x0_ + 1.4, y0_, -3.0), (x0_ + 0.45, y0_, Z + 0.05), (x1_ + 0.45, y1_, Z + 0.05)], 'concrete')
+    SB.face([(x0_ - 1.2, y0_, Z + 0.05), (x1_ - 1.2, y1_, Z + 0.05), (x1_ + 0.45, y1_, Z + 0.05), (x0_ + 0.45, y0_, Z + 0.05)], 'concrete')
+    # Upper seawall parapet wall (Z + 0.05 to Z + 1.15, continuous with zero vertical seams)
+    SB.face([(x0_ - 0.35, y0_, Z + 0.05), (x1_ - 0.35, y1_, Z + 0.05), (x1_ - 0.35, y1_, Z + 1.15), (x0_ - 0.35, y0_, Z + 1.15)], 'concrete')
+    SB.face([(x1_ + 0.40, y1_, Z + 0.05), (x0_ + 0.40, y0_, Z + 0.05), (x0_ + 0.40, y0_, Z + 1.15), (x1_ + 0.40, y1_, Z + 1.15)], 'concrete')
+    SB.face([(x0_ - 0.35, y0_, Z + 1.15), (x1_ - 0.35, y1_, Z + 1.15), (x1_ + 0.40, y1_, Z + 1.15), (x0_ + 0.40, y0_, Z + 1.15)], 'concrete_new')
+# End return wing walls closing North (-208) and South (+208) seawall ends cleanly into the pad
+for _end_x, _end_y in (_sw_pts[0], _sw_pts[-1]):
+    box(SB, _end_x - 3.5, _end_y, -3.0, 9.0, 1.4, Z + 4.15, 'concrete')
 rr = random.Random(21)
-for i in range(int(400.0 / 3.2)):
-    y = -198.0 + i * 3.2
-    xe = float(min(hf.PAD['x1'], hf.coast_x(y) - hf.PAD['coast_gap']))
+for i in range(int(412.0 / 3.2)):
+    y = -206.0 + i * 3.2
+    xe = float(hf.pad_east_x(y))
     for row in range(2):
-        xx = xe + 1.5 + row * 3.0 + rr.uniform(-0.6, 0.6)
+        xx = xe + 1.6 + row * 3.0 + rr.uniform(-0.6, 0.6)
         zz = hf.h1(xx, y)
         place('rock_' + rr.choice('abc'), xx, y + rr.uniform(-1.0, 1.0), zz - 0.3, rr.uniform(0, 360), rr.uniform(1.4, 2.4))
 log("site buildings", len(SB.F))
@@ -235,10 +243,10 @@ PLANT_LOOP = [(round(x, 2), round(y, 2), Z + 0.05) for (x, y) in (_east + _e_bul
 # on-site rail spur along the inland side of the plant (real: x = -77..-68, y = -100..160)
 log("roads")
 
-# street lighting, hydrants, bits (strictly clear of SAF x=-20..0 and Sally Port x=-48..-32!)
-for x in (-58.0, -28.0, 2.0, 32.0, 62.0, 92.0):
+# street lighting, hydrants, bits (strictly clear of SAF x=-20..0, Sally Port x=-48..-32, and BULB_W at (-66,-168)!)
+for x in (-52.0, -28.0, 2.0, 32.0, 62.0, 92.0):
     place('lamp_post', x, -174.5, Z, -90.0)
-for x in (-56.0, 12.0, 42.0, 72.0):
+for x in (-52.0, 12.0, 42.0, 72.0):
     place('lamp_post', x, -161.8, Z, 90.0)
 for x in (-60.0, -36.0, -12.0, 14.0):
     place('lamp_post', x, -184.0, Z, 90.0)            # lot lighting on the lot edge
@@ -279,8 +287,8 @@ for k in range(12):
 
 # ---- Exterior North & South Strip Industrial Aprons, Laydown Yards, Fleet Parking & Bluff Chaparral ----
 # 1) North Strip (y = -204..-173): paved Fire Station turnout & Warehouse loading/laydown aprons (eliminates bare tan dirt!)
-box2(ASP, 27.0, -203.0, 106.0, -172.8, Z - 0.03, Z + 0.025, 'concrete_worn', top='concrete_worn', bottom=False)
-box2(ASP, -76.0, -204.0, 27.5, -172.8, Z - 0.04, Z + 0.015, 'asphalt', top='asphalt', bottom=False)
+box2(ASP, 27.0, -203.0, 106.0, -172.8, Z - 0.45, Z + 0.025, 'concrete_worn', top='concrete_worn', bottom=False)
+box2(ASP, -76.0, -204.0, 27.5, -172.8, Z - 0.45, Z + 0.015, 'asphalt', top='asphalt', bottom=False)
 # Fire Station bright red-bordered emergency apparatus turnout pad (x=31..55, y=-174..-168.5)
 box2(MRK, 32.0, -177.2, 54.0, -172.6, Z + 0.025, Z + 0.038, 'concrete_new', top='concrete_new', bottom=False)
 box(MRK, 43.0, -172.9, Z + 0.040, 22.0, 0.25, 0.008, 'paint_red')
@@ -300,7 +308,7 @@ for (vx, vy, va) in ((33.5, -196.0, 90.0), (37.5, -196.0, 90.0), (63.0, -176.5, 
     world.place_car(vx, vy, Z + 0.04, va, rng)
 
 # 2) South Strip (y = +150..+204): paved Training Center & Tank Farm aprons, service road, employee lot & laydown!
-box2(ASP, -68.0, 151.0, 105.0, 203.0, Z - 0.04, Z + 0.02, 'concrete_worn', top='concrete_worn', bottom=False)
+box2(ASP, -68.0, 151.0, 105.0, 203.0, Z - 0.45, Z + 0.02, 'concrete_worn', top='concrete_worn', bottom=False)
 proad([(-64.0, 159.0), (102.0, 159.0)], 7.6)
 world.parking_lot(ASP, MRK, -62.0, 165.0, -45.0, 198.0, rng, z=Z + 0.02, fill=0.55, lights=False)
 for (cx_, cy_, rot_, cname) in (
@@ -431,7 +439,7 @@ terr_files = []
 for o in terr:
     fn = "pwr_" + o.name.lower()
     export_fbx([o], fn)
-    terr_files.append(dict(file=fn, meshes=[o.name], collision='complex', nanite=True))
+    terr_files.append(dict(file=fn, meshes=[o.name], collision='complex', nanite=False))
 export_fbx(core, "pwr_core")
 export_fbx(mcr_objs, "pwr_mcr")
 export_fbx(support, "pwr_support")
@@ -480,9 +488,9 @@ import cars as _cars
 manifest['vehicle_kinds'] = {k: _cars.vehicle_info(k) for k in _cars.KINDS}
 manifest['plant_routes'] = [dict(pts=[[round(p[0], 2), round(p[1], 2), round(p[2], 2)] for p in PLANT_LOOP], v=7.0, gap=55.0)]
 manifest['files'] = terr_files + [
-    dict(file='pwr_core', meshes=[o.name for o in core], collision='complex', nanite=True),
+    dict(file='pwr_core', meshes=[o.name for o in core], collision='complex', nanite=False),
     dict(file='pwr_mcr', meshes=[o.name for o in mcr_objs], collision='complex', nanite=False),
-    dict(file='pwr_support', meshes=[o.name for o in support], collision='complex', nanite=True),
+    dict(file='pwr_support', meshes=[o.name for o in support], collision='complex', nanite=False),
     dict(file='pwr_markings', meshes=[o.name for o in markings], collision='none', nanite=False),
 ] + geo_files + [
     dict(file='pwr_water', meshes=[o.name for o in water], collision='none', nanite=False),

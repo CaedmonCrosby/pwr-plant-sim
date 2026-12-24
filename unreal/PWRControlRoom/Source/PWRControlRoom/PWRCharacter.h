@@ -124,6 +124,8 @@ public:
 	const FString& GetOfficerSubtitleSpeaker() const { return OfficerSubtitleSpeaker; }
 	const FString& GetOfficerSubtitleText() const { return OfficerSubtitleText; }
 	float GetOfficerSubtitleTimer() const { return OfficerSubtitleTimer; }
+	void SpeakPlayerLine(const FString& Prefix, const TCHAR* const* Lines, int32 Count, float Dur = 3.2f);
+	FString GetPlayerVoiceProfile() const;
 	void TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reason);
 	UFUNCTION(Exec) void PWRArrestTest();
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsFlashlightOn() const { return bFlashlightOn; }
@@ -171,6 +173,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PWR") void PWRRagdoll(FVector Impulse, float DurationSec = 6.f);
 	void ReceiveNPCMeleeHit(AActor* Attacker, const FVector& Impulse);
 	void ReceiveVehicleHit(float ImpactSpeedCms, const FVector& Impulse, float RagdollDur, bool bShoveOnly);
+	void ApplyPlayerDamage(float Amount, const FString& Cause, const FVector& Impulse = FVector::ZeroVector);
+	void TriggerDeath(const FString& Cause, const FVector& Impulse = FVector::ZeroVector);
+	void RespawnFromDeath();
+	virtual void Landed(const FHitResult& Hit) override;
 
 	/** Bitmask of EPWRItem flags currently carried/equipped by player (toggle with keys 1-6). */
 	uint32 GetEquippedItemMask() const { return EquippedItemMask; }
@@ -178,6 +184,9 @@ public:
 	void SelectOrToggleSlot(int32 Slot1To6);
 	void ToggleItem(uint32 ItemBit);
 	float GetPlayerHealth() const { return PlayerHealth; }
+	bool IsDead() const { return bIsDead; }
+	const FString& GetDeathCause() const { return DeathCause; }
+	float GetDeathRespawnTimer() const { return DeathRespawnTimer; }
 	float GetRadiationMremHr() const { return CurrentDoseRateMremHr; }
 	const FString& GetRadiationZoneName() const { return CurrentRadZoneName; }
 	bool IsGeigerActive() const;
@@ -298,8 +307,15 @@ protected:
 	UPROPERTY(ReplicatedUsing = OnRep_EquippedState) int32 ActiveItemSlot = 2; // 1..6, 0=none
 	UPROPERTY(ReplicatedUsing = OnRep_Flashlight) bool bFlashlightOn = false;
 	UPROPERTY(Replicated) float PlayerHealth = 100.f;
+	UPROPERTY(Replicated) bool bIsDead = false;
+	UPROPERTY(Replicated) FString DeathCause;
 	UPROPERTY(ReplicatedUsing = OnRep_PlayerCallsign) FString PlayerCallsign = TEXT("Operator");
 	float HealthRegenDelay = 0.f;
+	float DeathRespawnTimer = 0.f;
+	float PeakFallSpeedCms = 0.f;
+	float DrownTimer = 0.f;
+	float IndoorCheckTimer = 0.f;
+	bool bCachedIndoors = false;
 
 	UPROPERTY() TObjectPtr<UInputMappingContext> IMC;
 	UPROPERTY() TObjectPtr<UInputAction> IA_Move;
@@ -352,6 +368,10 @@ protected:
 	FString OfficerSubtitleSpeaker;
 	FString OfficerSubtitleText;
 	float OfficerSubtitleTimer = 0.f;
+	UPROPERTY() TObjectPtr<class UAudioComponent> PlayerVoiceAudio;
+	FString PlayerVoiceProfile;
+	FString LastPlayerLineId;
+	FTimerHandle PendingNPCReplyTimer;
 	TWeakObjectPtr<APWRNPC> DetainingOfficer;
 	TWeakObjectPtr<class APWRHoldingCell> ActiveHoldingCell;
 	UFUNCTION() void OnRep_ArrestState();
@@ -375,8 +395,11 @@ protected:
 	FRotator BaseFPRRot = FRotator(6.f, -14.f, 0.f);
 	FVector BaseFPRScale = FVector(1.f);
 
-	// Spatialized procedural industrial soundscape + live Geiger-Mueller survey meter
+	// Real studio-recorded spatialized ambient soundscape loops + live Geiger-Mueller survey meter
 	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> AmbienceAudio;
+	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> AmbienceHvacAudio;
+	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> AmbienceOceanAudio;
+	UPROPERTY(Transient) TObjectPtr<class UAudioComponent> AmbienceWindAudio;
 	UPROPERTY(Transient) TObjectPtr<class USoundWaveProcedural> AmbienceWave;
 	double AmbPhase60 = 0.0;
 	double AmbPhase48 = 0.0;

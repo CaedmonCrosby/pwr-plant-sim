@@ -180,23 +180,46 @@ def _wall(loc, side, x0, y0, x1, y1, t, z0, H, mat, ops, glass_mat='glass', spli
             else:
                 box2(loc, bb[0], sa, bb[1], sb, z0 + a_, z0 + b_, mm)
 
-    ops = sorted([o for o in ops if o['side'] == side], key=lambda o: o['c'])
-    cur = s0
+    ops = [o for o in ops if o['side'] == side]
+    rects = []
     for o in ops:
         sa = max(s0, mid + o['c'] - o['w'] / 2)
         sb = min(s1, mid + o['c'] + o['w'] / 2)
-        piece(cur, sa, 0, H)
-        piece(sa, sb, 0, o['sill'])
-        piece(sa, sb, o['sill'] + o['h'], H)
+        za = max(0.0, o['sill'])
+        zb = min(H, o['sill'] + o['h'])
+        if sb - sa >= 1e-3 and zb - za >= 1e-3:
+            rects.append((sa, sb, za, zb, o))
+
+    # Exact 2D grid cut over all unique s and z boundaries so multi-floor or overlapping
+    # openings never produce missing wall strips or coplanar Z-fighting boxes.
+    ss = sorted({s0, s1} | {r[0] for r in rects} | {r[1] for r in rects})
+    for xa, xb in zip(ss[:-1], ss[1:]):
+        if xb - xa < 1e-3:
+            continue
+        sm = 0.5 * (xa + xb)
+        zcuts = sorted((r[2], r[3]) for r in rects if r[0] < sm < r[1])
+        merged = []
+        for za, zb in zcuts:
+            if merged and za <= merged[-1][1] + 1e-3:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], zb))
+            else:
+                merged.append((za, zb))
+        cur_z = 0.0
+        for za, zb in merged:
+            if za > cur_z + 1e-3:
+                piece(xa, xb, cur_z, za)
+            cur_z = max(cur_z, zb)
+        if H > cur_z + 1e-3:
+            piece(xa, xb, cur_z, H)
+
+    for sa, sb, za, zb, o in rects:
         if o['glass']:
             gm = o['glass'] if isinstance(o['glass'], str) else glass_mat
             gb = ((bnd[0] + bnd[1]) / 2 - 0.03, (bnd[0] + bnd[1]) / 2 + 0.03)
-            piece(sa, sb, o['sill'], o['sill'] + o['h'], m=gm, bb=gb)
+            piece(sa, sb, za, zb, m=gm, bb=gb)
             for k in range(1, o['mull'] + 1):
                 sm = sa + (sb - sa) * k / (o['mull'] + 1)
-                piece(sm - 0.04, sm + 0.04, o['sill'], o['sill'] + o['h'], m='steel_dark')
-        cur = sb
-    piece(cur, s1, 0, H)
+                piece(sm - 0.04, sm + 0.04, za, zb, m='steel_dark')
 
 
 def slab(mb, x0, y0, x1, y1, z, th, mat, hole=None, uvs=1.0):
@@ -225,7 +248,7 @@ def shell(mb, cx, cy, sx, sy, z0, h, t, mat, rot=0.0, ops=(), floors=(), roof=Tr
     """Hollow building. floors = list of (z_rel, hole|None) intermediate slabs (hole in local coords)."""
     loc = MB("loc")
     x0, y0, x1, y1 = -sx / 2, -sy / 2, sx / 2, sy / 2
-    box2(loc, x0, y0, x1, y1, z0 - 0.5, z0 + 0.0, floor_mat, bottom=True)  # ground slab
+    box2(loc, x0, y0, x1, y1, z0 - 2.5, z0 + 0.0, floor_mat, bottom=True)  # deep grounded foundation slab
     ground = z0
     H = h + parapet
     for s in 'SENW':

@@ -4,8 +4,13 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
+#include "ContentStreaming.h"
+#include "WorldPartition/WorldPartitionSubsystem.h"
+#include "Engine/GameViewportClient.h"
 #include "HAL/PlatformProcess.h"
 #include "IPAddress.h"
 #include "Kismet/GameplayStatics.h"
@@ -34,6 +39,9 @@
 #include "Widgets/Layout/SSpacer.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
+#if WITH_EDITOR
+#include "AssetCompilingManager.h"
+#endif
 #include "Widgets/Text/STextBlock.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPWRMP, Log, All);
@@ -119,6 +127,7 @@ void UPWRGameInstance::Init()
 
 void UPWRGameInstance::Shutdown()
 {
+	DismissTeleportLoadingScreen();
 	if (PreLoadMapHandle.IsValid())
 	{
 		FCoreUObjectDelegates::PreLoadMap.Remove(PreLoadMapHandle);
@@ -1361,8 +1370,155 @@ void UPWRGameInstance::ShowLoadingScreenNow(const FString& StatusLabel)
 	}
 }
 
+namespace
+{
+	// Number of assets still compiling/streaming in the async DDC pipeline (editor & -game runs). Always 0 in shipping.
+	int32 PWRRemainingAssetCompiles()
+	{
+#if WITH_EDITOR
+		return FAssetCompilingManager::Get().GetNumRemainingAssets();
+#else
+		return 0;
+#endif
+	}
+}
+
+void UPWRGameInstance::BeginTeleportWithLoadingScreen(ACharacter* Char, const FVector& DestLoc, float DestYaw, float DestPitch, const FString& StatusLabel)
+{
+	if (!Char) return;
+
+	// 1) Immediately cover the viewport with our opaque Slate loading overlay BEFORE moving the camera/pawn
+	DismissTeleportLoadingScreen();
+	if (GEngine && GEngine->GameViewport && !IsRunningDedicatedServer())
+	{
+		TeleportOverlayWidget = BuildPWRLoadingScreenWidget(StatusLabel.IsEmpty() ? TEXT("STREAMING AREA...") : StatusLabel);
+		GEngine->GameViewport->AddViewportWidgetContent(TeleportOverlayWidget.ToSharedRef(), 1000);
+		bTeleportLoadingActive = true;
+		TeleportElapsedSec = 0.f;
+		AssetIdleZeroSec = 0.f;
+		TeleportFramesRendered = 0;
+#if WITH_EDITOR
+		// In Editor/-game runs, never dismiss at 3.5s while DDC textures/SoundWaves/distance fields/mesh cards are still compiling!
+		TeleportCapSec = 120.f;
+#else
+		TeleportCapSec = 4.5f;
+#endif
+
+		if (APlayerController* PC = Cast<APlayerController>(Char->GetController()))
+		{
+			TeleportLockedPC = PC;
+			PC->SetIgnoreMoveInput(true);
+			PC->SetIgnoreLookInput(true);
+		}
+	}
+
+	// 2) Move character & aim camera at destination
+	Char->SetActorLocation(DestLoc, false, nullptr, ETeleportType::TeleportPhysics);
+	if (UCharacterMovementComponent* Mv = Char->GetCharacterMovement())
+	{
+		Mv->Velocity = FVector::ZeroVector;
+	}
+	Char->SetActorRotation(FRotator(0.f, DestYaw, 0.f));
+	if (AController* C = Char->GetController())
+	{
+		C->SetControlRotation(FRotator(DestPitch, DestYaw, 0.f));
+	}
+
+	// 3) Synchronously kick async loading & texture/mesh streaming at the destination while hidden behind overlay
+	if (bTeleportLoadingActive)
+	{
+		FlushAsyncLoading();
+		IStreamingManager::Get().StreamAllResources(0.85f);
+		TeleportTickerHandle = FTSTicker::GetCoreTicker().AddTicker(
+			FTickerDelegate::CreateUObject(this, &UPWRGameInstance::TickTeleportLoading), 0.f);
+	}
+}
+
+bool UPWRGameInstance::TickTeleportLoading(float DeltaTime)
+{
+	if (!bTeleportLoadingActive)
+	{
+		return false;
+	}
+
+	TeleportElapsedSec += FMath::Clamp(DeltaTime, 0.f, 0.1f);
+	++TeleportFramesRendered;
+
+	// Wait until World Partition (if active) finishes streaming AND at least 0.80s / 14 rendered frames have
+	// settled textures, LODs, CSM shadows, and Lumen GI — with a 3.5s safety cap so it can never hang.
+	bool bStreamingDone = true;
+	if (UWorld* W = GetWorld())
+	{
+		if (UWorldPartitionSubsystem* WP = W->GetSubsystem<UWorldPartitionSubsystem>())
+		{
+			bStreamingDone = WP->IsAllStreamingCompleted();
+		}
+	}
+
+	// Also wait for the async DDC pipeline (textures, SoundWaves, distance fields, mesh cards) to drain
+	// AND stay at 0 consecutively for 0.65s so cascading post-stream jobs are also covered!
+	const bool bAssetsDone = (PWRRemainingAssetCompiles() == 0);
+	if (bStreamingDone && bAssetsDone)
+	{
+		AssetIdleZeroSec += FMath::Clamp(DeltaTime, 0.f, 0.1f);
+	}
+	else
+	{
+		AssetIdleZeroSec = 0.f;
+	}
+
+	// Lazily lock input if the overlay was raised before a player controller existed (startup gate)
+	if (!TeleportLockedPC.IsValid())
+	{
+		if (UWorld* W = GetWorld())
+		{
+			if (APlayerController* PC = UGameplayStatics::GetPlayerController(W, 0))
+			{
+				TeleportLockedPC = PC;
+				PC->SetIgnoreMoveInput(true);
+				PC->SetIgnoreLookInput(true);
+			}
+		}
+	}
+
+	const bool bMinSettled = (TeleportElapsedSec >= 0.85f && TeleportFramesRendered >= 16);
+	if ((bMinSettled && bStreamingDone && bAssetsDone && AssetIdleZeroSec >= 0.65f) || TeleportElapsedSec >= TeleportCapSec)
+	{
+		DismissTeleportLoadingScreen();
+		return false;
+	}
+	return true;
+}
+
+void UPWRGameInstance::DismissTeleportLoadingScreen()
+{
+	if (TeleportTickerHandle.IsValid())
+	{
+		FTSTicker::GetCoreTicker().RemoveTicker(TeleportTickerHandle);
+		TeleportTickerHandle.Reset();
+	}
+	if (TeleportOverlayWidget.IsValid())
+	{
+		if (GEngine && GEngine->GameViewport)
+		{
+			GEngine->GameViewport->RemoveViewportWidgetContent(TeleportOverlayWidget.ToSharedRef());
+		}
+		TeleportOverlayWidget.Reset();
+	}
+	if (APlayerController* PC = TeleportLockedPC.Get())
+	{
+		PC->SetIgnoreMoveInput(false);
+		PC->SetIgnoreLookInput(false);
+	}
+	TeleportLockedPC.Reset();
+	bTeleportLoadingActive = false;
+	TeleportElapsedSec = 0.f;
+	TeleportFramesRendered = 0;
+}
+
 void UPWRGameInstance::OnPreLoadMap(const FString& MapName)
 {
+	DismissTeleportLoadingScreen();
 	FString Status = PendingLoadingStatus;
 	if (Status.IsEmpty())
 	{
@@ -1383,6 +1539,35 @@ void UPWRGameInstance::OnPostLoadMapWithWorld(UWorld* LoadedWorld)
 	PendingLoadingStatus = TEXT("LOADING SAN ONOFRE GENERATING STATION...");
 	// Re-apply active graphics CVars cleanly once the world & player controller are ready
 	ApplyGraphicsPreset(ActiveGraphicsPreset, ActiveUpscalerMode, false);
+	// Hold the opaque overlay until DDC/asset compilation has drained (no visible "Preparing ..." spam)
+	BeginAssetCompileGate(LoadedWorld);
+}
+
+void UPWRGameInstance::BeginAssetCompileGate(UWorld* World, const FString& StatusLabel)
+{
+	if (IsRunningDedicatedServer() || bTeleportLoadingActive) return;
+	if (!GEngine || !GEngine->GameViewport) return;
+
+	TeleportOverlayWidget = BuildPWRLoadingScreenWidget(StatusLabel);
+	GEngine->GameViewport->AddViewportWidgetContent(TeleportOverlayWidget.ToSharedRef(), 1000);
+	bTeleportLoadingActive = true;
+	TeleportElapsedSec = 0.f;
+	AssetIdleZeroSec = 0.f;
+	TeleportFramesRendered = 0;
+	TeleportCapSec = 120.f; // never hang: give large first-run DDC builds up to 2 minutes
+
+	if (World)
+	{
+		if (APlayerController* PC = UGameplayStatics::GetPlayerController(World, 0))
+		{
+			TeleportLockedPC = PC;
+			PC->SetIgnoreMoveInput(true);
+			PC->SetIgnoreLookInput(true);
+		}
+	}
+
+	TeleportTickerHandle = FTSTicker::GetCoreTicker().AddTicker(
+		FTickerDelegate::CreateUObject(this, &UPWRGameInstance::TickTeleportLoading), 0.f);
 }
 
 // =========================================================================

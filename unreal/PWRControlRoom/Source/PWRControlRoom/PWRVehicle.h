@@ -231,6 +231,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsWheelDetached(int32 Idx) const { return Wheels.IsValidIndex(Idx) ? Wheels[Idx].bDetached : false; }
 	UFUNCTION(BlueprintPure, Category = "PWR") float GetWheelDamage(int32 Idx) const { return Wheels.IsValidIndex(Idx) ? Wheels[Idx].Damage : 0.f; }
 	FVector GetVelocityVec() const { return Velocity; }
+	APawn* GetDriverPawn() const { return DriverPawn; }
 	void SetVelocityVec(const FVector& V) { Velocity = V; }
 	FVector GetDriverSeatLocalPos() const;
 	FVector GetDriverDoorStandLocalPos() const;
@@ -252,6 +253,8 @@ protected:
 	void OnHornPressed();
 	void OnLightsPressed();
 	void OnCamPressed();
+	UFUNCTION(Exec) void PWRCam(int32 First);
+	UFUNCTION(Exec) void PWRLook(float Yaw, float Pitch);
 	void OnFlipPressed();
 	void OnPausePressed();
 
@@ -265,7 +268,7 @@ protected:
 	void TickCarAction(float Dt);
 	void TickDoor(float Dt);
 	void SimulateSubstep(float SubDt);
-	void ResolveWorldCollisions(float SubDt);
+	void ResolveWorldCollisions(const FVector& PrevLoc, float SubDt);
 	void ResolveVehicleCollisions(float SubDt);
 	void ResolvePedestrianHits(float SubDt);
 	void TickAI(float Dt);
@@ -341,6 +344,8 @@ protected:
 	float ReverseHoldTimer = 0.f;
 	bool bInReverseDrive = false;
 	float ReverseCamTimer = 0.f;
+	float ReverseCamAlpha = 0.f;
+	bool bWasReverseCamActive = false;
 	float RoadRumblePhase = 0.f;
 
 	UPROPERTY(Replicated) FVector Velocity = FVector::ZeroVector;

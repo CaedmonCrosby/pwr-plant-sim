@@ -134,8 +134,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PWR|Graphics") FString GetAutoGraphicsSummary() const { return AutoGraphicsSummary; }
 	UFUNCTION(BlueprintPure, Category = "PWR|Graphics") bool WasGraphicsAutoDetected() const { return bGraphicsAutoDetected; }
 
-	// Loading Screen (MoviePlayer Slate overlay so the user never sees a blank screen)
+	// Loading Screen (MoviePlayer Slate overlay + in-game viewport overlay for teleports/fast-travel)
 	void ShowLoadingScreenNow(const FString& StatusLabel = TEXT("LOADING SAN ONOFRE GENERATING STATION..."));
+	void BeginTeleportWithLoadingScreen(class ACharacter* Char, const FVector& DestLoc, float DestYaw, float DestPitch = 0.f,
+		const FString& StatusLabel = TEXT("STREAMING AREA..."));
+	void DismissTeleportLoadingScreen();
+	bool IsTeleportLoadingActive() const { return bTeleportLoadingActive; }
+	// Keeps the opaque overlay up after every map load until async asset/texture/mesh/audio compilation
+	// (DDC: "Preparing Textures / SoundWaves / Mesh Distance Fields / Mesh Cards") has fully drained.
+	void BeginAssetCompileGate(class UWorld* World, const FString& StatusLabel = TEXT("PREPARING ASSETS..."));
 
 	static constexpr int32 DefaultGamePort = 7777;
 	static constexpr int32 LanBeaconPort   = 7788;
@@ -218,4 +225,15 @@ private:
 	FString PendingLoadingStatus = TEXT("LOADING SAN ONOFRE GENERATING STATION...");
 	FDelegateHandle PreLoadMapHandle;
 	FDelegateHandle PostLoadMapHandle;
+
+	// In-game viewport loading overlay for teleports & fast-travel so player never sees unrendered streaming pop-in
+	bool TickTeleportLoading(float DeltaTime);
+	TSharedPtr<class SWidget> TeleportOverlayWidget;
+	TWeakObjectPtr<class APlayerController> TeleportLockedPC;
+	FTSTicker::FDelegateHandle TeleportTickerHandle;
+	bool bTeleportLoadingActive = false;
+	float TeleportCapSec = 3.5f; // hard safety cap for the current overlay (asset gate uses a longer cap)
+	float TeleportElapsedSec = 0.f;
+	float AssetIdleZeroSec = 0.f; // consecutive seconds with 0 remaining asset compiles & streaming complete
+	int32 TeleportFramesRendered = 0;
 };

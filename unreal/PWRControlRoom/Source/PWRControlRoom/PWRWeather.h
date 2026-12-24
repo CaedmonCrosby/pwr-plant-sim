@@ -78,4 +78,7 @@ protected:
 	float SmoothOvercast = 0.f, SmoothRain = 0.f, SmoothFog = 0.f;
 	float NightRefreshAccum = 0.f;
 	TMap<TWeakObjectPtr<ULightComponent>, float> KnownNightBase;
+	FRotator LastSunRot = FRotator(999.f, 999.f, 0.f);
+	FRotator LastMoonRot = FRotator(999.f, 999.f, 0.f);
+	bool bCSMConfigured = false;
 };

@@ -123,74 +123,8 @@ def gen_cracked_glass():
 
 
 def export_cars():
-    lib.reset_scene()
-    CAR_COLORS = ['car_white', 'car_black', 'car_silver', 'car_red', 'car_blue', 'car_grey', 'car_green']
-    CAR_KINDS = ('sedan', 'hatch', 'suv', 'pickup')
-
-    objs = []
-    # Separate 3D illuminated gauge needle mesh (used live by C++ SpeedNeedle & RpmNeedle!)
-    gn = cars.gauge_needle()
-    gn.name = 'gauge_needle'
-    objs.append(gn.to_obj())
-
-    # Wheels + sculpted steering wheels for ALL vehicle kinds (sedan, hatch, suv, pickup, van, cart)
-    for k in cars.KINDS:
-        mb = cars.wheel(k)
-        mb.name = 'wheel_' + k
-        objs.append(mb.to_obj())
-
-        sw = cars.steerwheel(k)
-        sw.name = 'steerwheel_' + k
-        objs.append(sw.to_obj())
-
-    # Bodies, hinged doors, and merged static cars
-    for c in CAR_COLORS:
-        for k in CAR_KINDS:
-            b = cars.car_body(c, k, detail=True, open_driver_door=True)
-            b.name = 'carb_%s_%s' % (c, k)
-            objs.append(b.to_obj())
-
-            d = cars.car_door_left(c, k)
-            d.name = 'cardoor_%s_%s' % (c, k)
-            objs.append(d.to_obj())
-
-            f = cars.car_full(c, k)
-            f.name = 'car_%s_%s' % (c, k)
-            objs.append(f.to_obj())
-
-    # Fleet white van + Electric Plant Utility Carts + NEW Car Variety (Sports Coupe, Muscle V8, Police Interceptor, Compact!)
-    extra_cars = [
-        ('carb_car_white_van', cars.car_body('car_white', 'van', detail=True, open_driver_door=True)),
-        ('cardoor_car_white_van', cars.car_door_left('car_white', 'van')),
-        ('van_white', cars.car_full('car_white', 'van')),
-        ('carb_car_white_cart', cars.car_body('car_white', 'cart', detail=True, open_driver_door=True)),
-        ('carb_car_yellow_cart', cars.car_body('car_yellow', 'cart', detail=True, open_driver_door=True)),
-        ('cardoor_car_white_cart', cars.car_door_left('car_white', 'cart')),
-        ('car_car_white_cart', cars.car_full('car_white', 'cart')),
-        # Police / Plant Security Interceptor (black & white cruiser!)
-        ('carb_car_black_police', cars.car_body('car_black', 'police', detail=True, open_driver_door=True)),
-        ('cardoor_car_black_police', cars.car_door_left('car_white', 'police')),
-        ('car_car_black_police', cars.car_full('car_black', 'police')),
-    ]
-    for c in ('car_red', 'car_blue', 'car_orange', 'car_black', 'car_white', 'car_yellow'):
-        extra_cars.append((f'carb_{c}_coupe', cars.car_body(c, 'coupe', detail=True, open_driver_door=True)))
-        extra_cars.append((f'cardoor_{c}_coupe', cars.car_door_left(c, 'coupe')))
-        extra_cars.append((f'car_{c}_coupe', cars.car_full(c, 'coupe')))
-    for c in ('car_black', 'car_red', 'car_blue', 'car_orange', 'car_green', 'car_silver'):
-        extra_cars.append((f'carb_{c}_muscle', cars.car_body(c, 'muscle', detail=True, open_driver_door=True)))
-        extra_cars.append((f'cardoor_{c}_muscle', cars.car_door_left(c, 'muscle')))
-        extra_cars.append((f'car_{c}_muscle', cars.car_full(c, 'muscle')))
-    for c in ('car_teal', 'car_white', 'car_red', 'car_blue', 'car_yellow', 'car_silver'):
-        extra_cars.append((f'carb_{c}_compact', cars.car_body(c, 'compact', detail=True, open_driver_door=True)))
-        extra_cars.append((f'cardoor_{c}_compact', cars.car_door_left(c, 'compact')))
-        extra_cars.append((f'car_{c}_compact', cars.car_full(c, 'compact')))
-
-    for name, mb in extra_cars:
-        mb.name = name
-        objs.append(mb.to_obj())
-
-    path = lib.export_fbx(objs, "pwr_cars")
-    print("Exported", len(objs), "car meshes to", path)
+    import real_cars
+    real_cars.build_and_export_all(preview_only=False)
 
 
 gen_smoke_cloud()

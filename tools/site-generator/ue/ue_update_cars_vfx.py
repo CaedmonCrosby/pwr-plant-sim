@@ -3,11 +3,12 @@
 2) Imports all 8 bespoke 2K seamless automotive interior PBR texture sets + 5 ultra-crisp 2K backlit display textures.
 3) Builds dedicated M_CarDisplay backlit automotive screen shader + all photorealistic interior PBR Material Instances.
 4) Re-imports all 104 car meshes (bodies, hinged doors, steering wheels, live 3D gauge_needle, wheels, carts) in-place."""
-import unreal, os, traceback
+import unreal, os, json, glob, traceback
 
 PROJ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GENDIR = os.path.join(PROJ, "tex", "gen")
 CARPBR = os.path.join(PROJ, "tex", "car_pbr")
+REALCARS_TEX = os.path.join(PROJ, "tex", "real_cars")
 OUT = os.path.join(PROJ, "out")
 TPATH = "/Game/PWRSite/Textures"
 MPATH = "/Game/PWRSite/Materials"
@@ -177,17 +178,72 @@ def build_car_display_master(default_tex):
     return m
 
 
+def build_car_atlas_master(default_diff, default_norm):
+    """Clean 1:1 UV automotive atlas master material for CARLA / Cozu real 3D cars & interiors:
+    - Crisp diffuse atlas * Tint -> BaseColor (zero tiling, zero procedural grime!)
+    - Optional normal map controlled by UseNorm (0 = flat tangent normal, 1 = NormTex)
+    - Tunable Roughness, Metallic, Specular; works with both StaticMesh and InstancedStaticMesh!"""
+    full = MPATH + "/M_CarAtlas"
+    if eal.does_asset_exist(full):
+        eal.delete_asset(full)
+    m = at.create_asset("M_CarAtlas", MPATH, unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("two_sided", True)
+    m.set_editor_property("used_with_instanced_static_meshes", True)
+
+    def n(cls, x, y, **props):
+        e = mel.create_material_expression(m, cls, x, y)
+        for k, v in props.items():
+            e.set_editor_property(k, v)
+        return e
+
+    def c(a, b, to_in="", from_out=""):
+        mel.connect_material_expressions(a, from_out, b, to_in)
+
+    tc = n(unreal.MaterialExpressionTextureCoordinate, -1100, 0)
+    btex = n(unreal.MaterialExpressionTextureSampleParameter2D, -820, -140, parameter_name="BaseTex", texture=default_diff)
+    c(tc, btex, "UVs")
+    tint = n(unreal.MaterialExpressionVectorParameter, -820, -340, parameter_name="Tint",
+             default_value=unreal.LinearColor(1.0, 1.0, 1.0, 1.0))
+    bmul = n(unreal.MaterialExpressionMultiply, -460, -180)
+    c(btex, bmul, "A")
+    c(tint, bmul, "B")
+    mel.connect_material_property(bmul, "", unreal.MaterialProperty.MP_BASE_COLOR)
+
+    ntex = n(unreal.MaterialExpressionTextureSampleParameter2D, -820, 140, parameter_name="NormTex", texture=default_norm)
+    ntex.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    c(tc, ntex, "UVs")
+    flat_n = n(unreal.MaterialExpressionConstant3Vector, -820, 340, constant=unreal.LinearColor(0.0, 0.0, 1.0, 1.0))
+    use_n = n(unreal.MaterialExpressionScalarParameter, -820, 460, parameter_name="UseNorm", default_value=1.0)
+    nlerp = n(unreal.MaterialExpressionLinearInterpolate, -460, 200)
+    c(flat_n, nlerp, "A")
+    c(ntex, nlerp, "B")
+    c(use_n, nlerp, "Alpha")
+    mel.connect_material_property(nlerp, "", unreal.MaterialProperty.MP_NORMAL)
+
+    rough = n(unreal.MaterialExpressionScalarParameter, -460, 380, parameter_name="Rough", default_value=0.46)
+    mel.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    metal = n(unreal.MaterialExpressionScalarParameter, -460, 480, parameter_name="Metal", default_value=0.10)
+    mel.connect_material_property(metal, "", unreal.MaterialProperty.MP_METALLIC)
+    spec = n(unreal.MaterialExpressionScalarParameter, -460, 580, parameter_name="Specular", default_value=0.55)
+    mel.connect_material_property(spec, "", unreal.MaterialProperty.MP_SPECULAR)
+
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+    P("Built M_CarAtlas master material!")
+    return m
+
+
 def build_car_glass_master():
     """Photorealistic Fresnel automotive windshield & window glass:
-    - Crystal-clear see-through straight-on (Opacity ~0.20) so the photorealistic cabin interior is clearly visible
-      through the windows in 3rd-person!
-    - Glossy specular sky/sun reflection at grazing angles (Fresnel -> Opacity ~0.64, Roughness 0.02)."""
+    - Crystal-clear see-through straight-on (Opacity ~0.22) so real CARLA interiors are clearly visible
+      through the windows in 3rd-person AND crystal clear looking out in 1st-person!
+    - Glossy specular sky/sun reflection at grazing angles (Fresnel -> Opacity ~0.72, Roughness 0.02)."""
     full = MPATH + "/M_CarGlass"
     if eal.does_asset_exist(full):
         eal.delete_asset(full)
     m = at.create_asset("M_CarGlass", MPATH, unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
-    m.set_editor_property("two_sided", False)
+    m.set_editor_property("two_sided", True)
     m.set_editor_property("used_with_instanced_static_meshes", True)
     try:
         m.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE)
@@ -331,18 +387,18 @@ def run():
             mel.set_material_instance_scalar_parameter_value(i, "Fade", fd)
             eal.save_loaded_asset(i)
 
-    # 2) Glossy Automotive Clearcoat Car Paints, Lights, Mirror Glass & Micro-LED Emissives
+    # 2) Realistic Automotive Clearcoat Car Paints (crisp reflections, NOT raw mirror chrome!)
     car_specs = {
-        "car_white":        ((242, 244, 246), 0.08, 0.25, None),
-        "car_black":        ((10,  11,  13),  0.07, 0.45, None),
-        "car_blue":         ((18,  48,  140), 0.08, 0.55, None),
-        "car_red":          ((168, 12,  18),  0.08, 0.45, None),
-        "car_silver":       ((192, 196, 202), 0.09, 0.80, None),
-        "car_grey":         ((76,  80,  86),  0.09, 0.62, None),
-        "car_green":        ((20,  78,  48),  0.08, 0.50, None),
-        "car_yellow":       ((238, 185, 14),  0.10, 0.30, None),
-        "car_orange":       ((232, 86,  14),  0.07, 0.42, None),
-        "car_teal":         ((14,  128, 136), 0.08, 0.52, None),
+        "car_white":        ((240, 242, 246), 0.14, 0.06, None),
+        "car_black":        ((14,  15,  18),  0.13, 0.20, None),
+        "car_blue":         ((20,  56,  148), 0.14, 0.32, None),
+        "car_red":          ((176, 16,  22),  0.14, 0.24, None),
+        "car_silver":       ((192, 197, 204), 0.16, 0.38, None),
+        "car_grey":         ((88,  92,  98),  0.15, 0.34, None),
+        "car_green":        ((22,  82,  50),  0.14, 0.28, None),
+        "car_yellow":       ((236, 184, 16),  0.15, 0.12, None),
+        "car_orange":       ((228, 86,  16),  0.14, 0.22, None),
+        "car_teal":         ((16,  126, 136), 0.14, 0.28, None),
         "car_chrome":       ((215, 220, 228), 0.06, 0.98, None),
         "car_piano_black":  ((12,  13,  16),  0.05, 0.08, None),
         "car_wood_walnut":  ((62,  32,  14),  0.14, 0.04, None),
@@ -370,15 +426,52 @@ def run():
             mel.set_material_instance_vector_parameter_value(i, "Emissive", unreal.LinearColor(em[0], em[1], em[2], 1.0))
         eal.save_loaded_asset(i)
 
-    # Fresnel transparent automotive windshield & window glass (interiors clearly visible in 3rd-person!)
+    # Fresnel transparent automotive windshield & window glass (sleek tinted exterior & sunroof, crystal clear 1st-person!)
     ig = make_mi("car_glass", M_Glass)
-    mel.set_material_instance_vector_parameter_value(ig, "Tint", unreal.LinearColor(0.022, 0.048, 0.056, 1.0))
+    mel.set_material_instance_vector_parameter_value(ig, "Tint", unreal.LinearColor(0.010, 0.018, 0.025, 1.0))
     mel.set_material_instance_scalar_parameter_value(ig, "Rough", 0.02)
-    mel.set_material_instance_scalar_parameter_value(ig, "Metal", 0.06)
-    mel.set_material_instance_scalar_parameter_value(ig, "Specular", 0.95)
-    mel.set_material_instance_scalar_parameter_value(ig, "OpacityMin", 0.42)
-    mel.set_material_instance_scalar_parameter_value(ig, "OpacityMax", 0.84)
+    mel.set_material_instance_scalar_parameter_value(ig, "Metal", 0.07)
+    mel.set_material_instance_scalar_parameter_value(ig, "Specular", 0.96)
+    mel.set_material_instance_scalar_parameter_value(ig, "OpacityMin", 0.36)
+    mel.set_material_instance_scalar_parameter_value(ig, "OpacityMax", 0.82)
     eal.save_loaded_asset(ig)
+
+    # 2b) Import real CARLA & Cozu 3D vehicle atlas textures & build MI_<slot> Material Instances!
+    manifest_path = os.path.join(REALCARS_TEX, "manifest.json")
+    if os.path.exists(manifest_path):
+        manifest = json.load(open(manifest_path, "r"))
+        tex_cache = {}
+        first_diff = None
+        first_norm = None
+        for slot, spec in manifest.items():
+            dfn = spec.get("diff")
+            nfn = spec.get("norm")
+            if dfn and dfn not in tex_cache:
+                tname = os.path.splitext(dfn)[0]
+                tex_cache[dfn] = get_or_import_tex(os.path.join(REALCARS_TEX, dfn), tname, srgb=True, no_mip_stream=True, skip_import=skip_tex)
+                if first_diff is None:
+                    first_diff = tex_cache[dfn]
+            if nfn and nfn not in tex_cache:
+                tname = os.path.splitext(nfn)[0]
+                tex_cache[nfn] = get_or_import_tex(os.path.join(REALCARS_TEX, nfn), tname, srgb=False, normal=True, no_mip_stream=False, skip_import=skip_tex)
+                if first_norm is None:
+                    first_norm = tex_cache[nfn]
+        if first_norm is None:
+            first_norm = pbr_sets["auto_dash_vinyl_2k"]["nor"]
+        M_Atlas = unreal.load_asset(MPATH + "/M_CarAtlas") if (not rebuild_masters and eal.does_asset_exist(MPATH + "/M_CarAtlas")) else build_car_atlas_master(first_diff, first_norm)
+        for slot, spec in manifest.items():
+            i = make_mi(slot, M_Atlas)
+            dt = tex_cache.get(spec.get("diff")) or first_diff
+            nt = tex_cache.get(spec.get("norm"))
+            mel.set_material_instance_texture_parameter_value(i, "BaseTex", dt)
+            mel.set_material_instance_texture_parameter_value(i, "NormTex", nt if nt else first_norm)
+            mel.set_material_instance_scalar_parameter_value(i, "UseNorm", 1.0 if nt else 0.0)
+            mel.set_material_instance_scalar_parameter_value(i, "Rough", float(spec.get("rough", 0.46)))
+            mel.set_material_instance_scalar_parameter_value(i, "Metal", float(spec.get("metal", 0.10)))
+            tint = spec.get("tint", [1.0, 1.0, 1.0])
+            mel.set_material_instance_vector_parameter_value(i, "Tint", unreal.LinearColor(float(tint[0]), float(tint[1]), float(tint[2]), 1.0))
+            eal.save_loaded_asset(i)
+        P("Imported & built %d real-car atlas Material Instances!" % len(manifest))
 
     # 3) Photorealistic 2K Textured Automotive Interior PBR Material Instances (rich luxury obsidian/anthracite tones!)
     make_pbr_mi("car_dash_vinyl",   M_Tex, pbr_sets["auto_dash_vinyl_2k"],     tile=6.8, rough_mul=0.78, metal=0.00, detail_str=0.22, ao_str=1.0,  tint=(0.56, 0.58, 0.62))
@@ -424,34 +517,44 @@ def run():
         mel.set_material_instance_vector_parameter_value(cg, "Tint", unreal.LinearColor(1.0, 1.0, 1.0, 1.0))
         eal.save_loaded_asset(cg)
 
-    # 5) Re-import pwr_cars.fbx in-place into /Game/PWRSite/Meshes
-    fbx_path = os.path.join(OUT, "pwr_cars.fbx")
-    t = unreal.AssetImportTask()
-    t.filename = fbx_path
-    t.destination_path = MESHPATH
-    t.automated = True
-    t.replace_existing = True
-    t.save = False
-    ui = unreal.FbxImportUI()
-    ui.import_mesh = True
-    ui.import_as_skeletal = False
-    ui.import_materials = False
-    ui.import_textures = False
-    ui.import_animations = False
-    ui.automated_import_should_detect_type = False
-    ui.mesh_type_to_import = unreal.FBXImportType.FBXIT_STATIC_MESH
-    d = ui.static_mesh_import_data
-    d.combine_meshes = False
-    d.auto_generate_collision = True
-    d.generate_lightmap_u_vs = False
-    d.remove_degenerates = True
-    d.build_nanite = False
-    d.set_editor_property("import_uniform_scale", 1.0)
-    t.options = ui
+    # 5) Re-import all real 3D car FBX packs (out/cars_*.fbx) in-place into /Game/PWRSite/Meshes
+    fbx_filter = [k.strip() for k in os.environ.get("PWR_CAR_FBX_FILTER", "").split(",") if k.strip()]
+    if fbx_filter:
+        fbx_files = [os.path.join(OUT, f"cars_{k}.fbx") for k in fbx_filter if os.path.exists(os.path.join(OUT, f"cars_{k}.fbx"))]
+    else:
+        fbx_files = sorted(glob.glob(os.path.join(OUT, "cars_*.fbx")))
+    if not fbx_files:
+        fbx_files = [os.path.join(OUT, "pwr_cars.fbx")]
 
-    at.import_asset_tasks([t])
-    paths = list(t.imported_object_paths)
-    P("Imported car meshes:", len(paths))
+    paths = []
+    for fbx_path in fbx_files:
+        t = unreal.AssetImportTask()
+        t.filename = fbx_path
+        t.destination_path = MESHPATH
+        t.automated = True
+        t.replace_existing = True
+        t.save = False
+        ui = unreal.FbxImportUI()
+        ui.import_mesh = True
+        ui.import_as_skeletal = False
+        ui.import_materials = False
+        ui.import_textures = False
+        ui.import_animations = False
+        ui.automated_import_should_detect_type = False
+        ui.mesh_type_to_import = unreal.FBXImportType.FBXIT_STATIC_MESH
+        d = ui.static_mesh_import_data
+        d.combine_meshes = False
+        d.auto_generate_collision = True
+        d.generate_lightmap_u_vs = False
+        d.remove_degenerates = True
+        d.build_nanite = False
+        d.set_editor_property("import_uniform_scale", 1.0)
+        t.options = ui
+        at.import_asset_tasks([t])
+        imp = list(t.imported_object_paths)
+        P("Imported %s -> %d meshes" % (os.path.basename(fbx_path), len(imp)))
+        paths.extend(imp)
+    P("Total imported car meshes:", len(paths))
 
     mi_cache = {}
     missing = set()

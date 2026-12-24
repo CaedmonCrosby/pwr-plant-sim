@@ -76,7 +76,7 @@ powershell -File rebuild_level.ps1               # deletes + rebuilds /Game/PWRS
 powershell -File gameshot.ps1 -Name test -Pre "PWRCam 1,PWRTpv -11 79 10.2 -115 -3"   # screenshot to %USERPROFILE%\shots
 ```
 
-The generated assets are already committed under `unreal/PWRControlRoom/Content/PWRSite`, so rebuilding is optional. Ground and surface textures in `tools/site-generator/tex` are CC0 (Poly Haven) plus procedurally generated PNGs.
+The generated assets are already committed under `unreal/PWRControlRoom/Content/PWRSite`, so rebuilding is optional. Ground and surface textures in `tools/site-generator/tex` are CC0 (Poly Haven) plus procedurally generated PNGs. 3D vehicle models and interiors are adapted from CARLA Simulator 0.9.16 vehicles (CC-BY-4.0), Cozu.xyz vehicles (CC-BY-4.0), and Tevy.dev Golf Cart (CC0-1.0).
 
 ## Control room
 

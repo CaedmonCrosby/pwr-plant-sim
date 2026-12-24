@@ -422,7 +422,7 @@ def build_protected_area_yard(sb, asp, mrk, rng):
     CART_SPAWNS.clear()
 
     # ================================================================ 1) CLEAN PAVED PROTECTED AREA CONCRETE YARD DECK
-    box2(asp, -65.5, -147.5, 106.0, 147.5, Z - 0.04, Z + 0.015, 'concrete_worn', top='concrete_worn', bottom=False)
+    box2(asp, -65.5, -147.5, 106.0, 147.5, Z - 0.45, Z + 0.015, 'concrete_worn', top='concrete_worn', bottom=False)
 
     # ================================================================ 2) INTERNAL PROTECTED AREA ASPHALT ROAD NETWORK
     # Every intersection has a flush asphalt pad AND every joining road trims its curbs back so ZERO curbs cut across roads!

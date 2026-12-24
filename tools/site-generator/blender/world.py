@@ -31,7 +31,7 @@ def road(asph, mark, pts, width, kind='street', step=6.0, zoff=0.05, flat=None, 
     else:
         P3 = smooth_z([(p[0], p[1]) for p in pts], swin, zoff)
         if end_z is not None and len(P3) >= 4:
-            # Smoothly blend the final 22 m into end_z so graded access roads join flat plant roads with ZERO step!
+            # Smoothly blend the final 22 m into end_z BEFORE terrain clearance clamp so road never dips under terrain!
             n_blend = min(len(P3) - 1, max(3, int(22.0 / max(1.0, step))))
             for k in range(n_blend):
                 idx = len(P3) - 1 - k
@@ -39,7 +39,34 @@ def road(asph, mark, pts, width, kind='street', step=6.0, zoff=0.05, flat=None, 
                 s = t * t * (3.0 - 2.0 * t)
                 px, py, pz = P3[idx]
                 P3[idx] = (px, py, pz * (1.0 - s) + end_z * s)
-        sk, sk_w, sk_m = 0.50, 0.80, 'gravel_white'
+        # Ensure graded roads NEVER dip below the exact 6m terrain mesh triangles across their full width
+        # at vertices AND mid-segment 0.25/0.5/0.75 fractions!
+        A = np.asarray([(p[0], p[1]) for p in pts], dtype=np.float64)
+        n_ = len(A)
+        if n_ >= 2:
+            tang = np.zeros_like(A)
+            tang[0] = A[1] - A[0]
+            tang[-1] = A[-1] - A[-2]
+            if n_ > 2:
+                tang[1:-1] = A[2:] - A[:-2]
+            tl = np.maximum(np.hypot(tang[:, 0], tang[:, 1]), 1e-6)
+            nx_, ny_ = -tang[:, 1] / tl, tang[:, 0] / tl
+            offs = np.array([-0.62, -0.45, -0.25, 0.0, 0.25, 0.45, 0.62]) * width
+            zm = hf.mesh_height_max(A[:, 0:1] + nx_[:, None] * offs[None, :],
+                                    A[:, 1:2] + ny_[:, None] * offs[None, :]).max(axis=1)
+            # Also check mid-segment 0.25/0.5/0.75 points and lift adjacent endpoints so chords never cut through terrain
+            for frac in (0.25, 0.50, 0.75):
+                M = A[:-1] * (1.0 - frac) + A[1:] * frac
+                mnx = nx_[:-1] * (1.0 - frac) + nx_[1:] * frac
+                mny = ny_[:-1] * (1.0 - frac) + ny_[1:] * frac
+                ml = np.maximum(np.hypot(mnx, mny), 1e-6)
+                mnx /= ml; mny /= ml
+                mzm = hf.mesh_height_max(M[:, 0:1] + mnx[:, None] * offs[None, :],
+                                         M[:, 1:2] + mny[:, None] * offs[None, :]).max(axis=1)
+                zm[:-1] = np.maximum(zm[:-1], mzm)
+                zm[1:]  = np.maximum(zm[1:],  mzm)
+            P3 = [(P3[i][0], P3[i][1], max(P3[i][2], float(zm[i]) + 0.16)) for i in range(n_)]
+        sk, sk_w, sk_m = 1.20, 1.30, 'gravel_white'
     ribbon(asph, P3, width, 'asphalt', uvs=1.0, skirt=sk, skirt_w=sk_w, skirt_mat=sk_m)
     ROAD_LIST.append((P3, width, kind))
     zm = 0.022

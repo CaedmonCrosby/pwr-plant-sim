@@ -1,6 +1,7 @@
 // Copyright Caedmon Crosby. PWR plant simulator.
 #include "PWRVehicle.h"
 #include "PWRCharacter.h"
+#include "PWRSeatedAnimInstance.h"
 #include "PWRNPC.h"
 #include "PWRTraffic.h"
 #include "PWRHUD.h"
@@ -27,6 +28,9 @@
 #include "InputActionValue.h"
 #include "InputCoreTypes.h"
 #include "Engine/StaticMesh.h"
+#if WITH_EDITOR
+#include "StaticMeshCompiler.h"
+#endif
 #include "StaticMeshResources.h"
 #include "Rendering/PositionVertexBuffer.h"
 #include "Rendering/StaticMeshVertexBuffer.h"
@@ -84,7 +88,14 @@ static UMaterialInterface* LoadCarMI(const TCHAR* Name)
 
 static UStaticMesh* LoadCarMesh(const FString& Name)
 {
-	return LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/PWRSite/Meshes/%s.%s"), *Name, *Name));
+	UStaticMesh* M = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/PWRSite/Meshes/%s.%s"), *Name, *Name));
+#if WITH_EDITOR
+	if (M && M->IsCompiling())
+	{
+		FStaticMeshCompilingManager::Get().FinishCompilation({ M });
+	}
+#endif
+	return M;
 }
 
 // ============================================================================
@@ -438,16 +449,16 @@ APWRVehicle::APWRVehicle()
 
 FVector APWRVehicle::GetDriverSeatLocalPos() const
 {
-	if (Kind == TEXT("cart") || bIsElectricCart) return FVector(8.f, -31.f, 88.f);
-	if (Kind == TEXT("pickup"))  return FVector(84.f, -40.f, 104.f);
-	if (Kind == TEXT("van"))     return FVector(108.f, -41.f, 100.f);
-	if (Kind == TEXT("suv"))     return FVector(20.f, -39.f, 94.f);
-	if (Kind == TEXT("hatch"))   return FVector(10.f, -37.f, 78.f);
-	if (Kind == TEXT("compact")) return FVector(4.f,  -35.f, 78.f);
-	if (Kind == TEXT("coupe"))   return FVector(-8.f, -38.f, 70.f);
-	if (Kind == TEXT("muscle"))  return FVector(-4.f, -39.f, 76.f);
-	if (Kind == TEXT("police"))  return FVector(24.f, -39.f, 82.f);
-	return FVector(22.f, -38.f, 78.f); // sedan
+	if (Kind == TEXT("cart") || bIsElectricCart) return FVector(-14.00f, -29.16f, 82.00f);
+	if (Kind == TEXT("pickup"))  return FVector(24.19f, -38.50f, 107.68f);
+	if (Kind == TEXT("van"))     return FVector(84.33f, -47.75f, 112.58f);
+	if (Kind == TEXT("suv"))     return FVector(12.71f, -41.25f, 98.97f);
+	if (Kind == TEXT("hatch"))   return FVector(3.42f,  -29.84f, 72.12f);
+	if (Kind == TEXT("compact")) return FVector(-3.77f, -35.10f, 61.14f);
+	if (Kind == TEXT("coupe"))   return FVector(3.92f,  -36.46f, 71.40f);
+	if (Kind == TEXT("muscle"))  return FVector(1.75f,  -36.32f, 71.73f);
+	if (Kind == TEXT("police"))  return FVector(1.75f,  -36.32f, 71.73f);
+	return FVector(13.79f, -37.30f, 71.04f); // sedan (Lincoln MKZ 2020)
 }
 
 FVector APWRVehicle::GetDriverDoorStandLocalPos() const
@@ -557,14 +568,13 @@ void APWRVehicle::ApplyKindTuning()
 	{
 		bIsElectricCart = true;
 		Kind = TEXT("cart");
-		bLocked = false; // Open-cab plant electric utility cart
+		bLocked = false; // Open-cab plant electric utility cart (Tevy CC0 3D cart)
 		MassKg = 680.f; EngineForceN = 9200.f; BrakeForceN = 15500.f; MaxSpeedCms = 1280.f; Grip = 1.48f;
-		// Exact match to cars.py cart geometry: L=2.86, front_ax=2.26 (+83cm), rear_ax=0.62 (-81cm), track=1.14 (+/-57cm)
-		WheelFrontX = 83.f; WheelRearX = -81.f; WheelTrackY = 57.f; WheelRadiusCm = 24.f;
-		HullHalfExtents = FVector(144.f, 67.f, 62.f);
+		WheelFrontX = 88.56f; WheelRearX = -89.64f; WheelTrackY = 50.76f; WheelRadiusCm = 24.84f;
+		HullHalfExtents = FVector(135.0f, 67.0f, 96.1f);
 		DoorHingeLocal = FVector(52.f, -66.f, 0.f);
-		SteerWheelRelPos  = FVector(44.f, -30.f, 104.f);
-		DriverEyeRelPos   = FVector(-12.f, -30.f, 145.f);
+		SteerWheelRelPos  = FVector(32.40f, -29.16f, 108.00f);
+		DriverEyeRelPos   = FVector(-19.60f, -29.16f, 148.00f);
 		TachNeedleRelPos  = FVector::ZeroVector;
 		SpeedNeedleRelPos = FVector::ZeroVector;
 		NumCylinders = 0;
@@ -572,116 +582,116 @@ void APWRVehicle::ApplyKindTuning()
 	else if (Kind == TEXT("hatch"))
 	{
 		MassKg = 1240.f; EngineForceN = 19200.f; BrakeForceN = 26000.f; MaxSpeedCms = 6480.f; Grip = 1.40f;
-		WheelFrontX = 121.f; WheelRearX = -139.f; WheelTrackY = 78.f; WheelRadiusCm = 32.f;
-		HullHalfExtents = FVector(211.f, 91.f, 56.f);
-		DoorHingeLocal = FVector(73.f, -87.8f, 0.f);
-		SteerWheelRelPos  = FVector(50.0f, -37.0f, 92.24f);
-		DriverEyeRelPos   = FVector(-11.0f, -37.0f, 123.2f);
-		TachNeedleRelPos  = FVector(72.20f, -46.54f, 98.54f);
-		SpeedNeedleRelPos = FVector(72.20f, -27.46f, 98.54f);
+		WheelFrontX = 126.00f; WheelRearX = -138.00f; WheelTrackY = 77.50f; WheelRadiusCm = 31.60f;
+		HullHalfExtents = FVector(214.9f, 96.9f, 58.5f);
+		DoorHingeLocal = FVector(87.00f, -90.50f, 0.f);
+		SteerWheelRelPos  = FVector(39.42f, -29.84f, 94.12f);
+		DriverEyeRelPos   = FVector(-8.58f, -29.84f, 116.12f);
+		TachNeedleRelPos  = FVector::ZeroVector;
+		SpeedNeedleRelPos = FVector::ZeroVector;
 		NumCylinders = 4;
 	}
 	else if (Kind == TEXT("suv"))
 	{
 		MassKg = 2050.f; EngineForceN = 27500.f; BrakeForceN = 34000.f; MaxSpeedCms = 6100.f; Grip = 1.32f;
-		WheelFrontX = 141.f; WheelRearX = -147.f; WheelTrackY = 84.f; WheelRadiusCm = 38.f;
-		HullHalfExtents = FVector(245.f, 98.f, 68.f);
-		DoorHingeLocal = FVector(93.f, -94.6f, 0.f);
-		SteerWheelRelPos  = FVector(70.0f, -39.0f, 107.50f);
-		DriverEyeRelPos   = FVector(9.0f,  -39.0f, 140.5f);
-		TachNeedleRelPos  = FVector(92.20f, -48.54f, 113.80f);
-		SpeedNeedleRelPos = FVector(92.20f, -29.46f, 113.80f);
+		WheelFrontX = 160.10f; WheelRearX = -135.01f; WheelTrackY = 82.62f; WheelRadiusCm = 40.14f;
+		HullHalfExtents = FVector(279.4f, 114.6f, 81.5f);
+		DoorHingeLocal = FVector(102.81f, -94.65f, 0.f);
+		SteerWheelRelPos  = FVector(56.71f, -41.25f, 118.97f);
+		DriverEyeRelPos   = FVector(0.71f,  -41.25f, 142.97f);
+		TachNeedleRelPos  = FVector::ZeroVector;
+		SpeedNeedleRelPos = FVector::ZeroVector;
 		NumCylinders = 6;
 	}
 	else if (Kind == TEXT("pickup"))
 	{
 		MassKg = 2400.f; EngineForceN = 32000.f; BrakeForceN = 38000.f; MaxSpeedCms = 5950.f; Grip = 1.30f;
-		WheelFrontX = 191.f; WheelRearX = -165.f; WheelTrackY = 87.f; WheelRadiusCm = 41.f;
-		HullHalfExtents = FVector(291.f, 102.f, 70.f);
-		DoorHingeLocal = FVector(147.f, -98.4f, 0.f);
-		SteerWheelRelPos  = FVector(124.0f, -40.0f, 110.50f);
-		DriverEyeRelPos   = FVector(63.0f,  -40.0f, 144.5f);
-		TachNeedleRelPos  = FVector(146.20f, -49.54f, 116.80f);
-		SpeedNeedleRelPos = FVector(146.20f, -30.46f, 116.80f);
+		WheelFrontX = 165.99f; WheelRearX = -158.00f; WheelTrackY = 82.07f; WheelRadiusCm = 38.99f;
+		HullHalfExtents = FVector(265.6f, 102.7f, 72.8f);
+		DoorHingeLocal = FVector(92.90f, -90.80f, 0.f);
+		SteerWheelRelPos  = FVector(58.19f, -38.50f, 129.68f);
+		DriverEyeRelPos   = FVector(12.19f, -38.50f, 151.68f);
+		TachNeedleRelPos  = FVector::ZeroVector;
+		SpeedNeedleRelPos = FVector::ZeroVector;
 		NumCylinders = 8; // Deep V8 rumble!
 	}
 	else if (Kind == TEXT("van"))
 	{
 		MassKg = 2200.f; EngineForceN = 23000.f; BrakeForceN = 32000.f; MaxSpeedCms = 5150.f; Grip = 1.24f;
-		WheelFrontX = 170.f; WheelRearX = -160.f; WheelTrackY = 86.f; WheelRadiusCm = 35.f;
-		HullHalfExtents = FVector(266.f, 101.f, 78.f);
-		DoorHingeLocal = FVector(182.f, -96.5f, 0.f);
-		SteerWheelRelPos  = FVector(159.0f, -41.0f, 98.50f);
-		DriverEyeRelPos   = FVector(98.0f,  -41.0f, 134.0f);
-		TachNeedleRelPos  = FVector(181.20f, -50.54f, 104.80f);
-		SpeedNeedleRelPos = FVector(181.20f, -31.46f, 104.80f);
+		WheelFrontX = 173.91f; WheelRearX = -155.63f; WheelTrackY = 75.39f; WheelRadiusCm = 33.44f;
+		HullHalfExtents = FVector(296.5f, 108.2f, 102.7f);
+		DoorHingeLocal = FVector(151.44f, -86.07f, 0.f);
+		SteerWheelRelPos  = FVector(124.33f, -47.75f, 126.58f);
+		DriverEyeRelPos   = FVector(72.33f,  -47.75f, 156.58f);
+		TachNeedleRelPos  = FVector::ZeroVector;
+		SpeedNeedleRelPos = FVector::ZeroVector;
 		NumCylinders = 6;
 	}
-	else if (Kind == TEXT("coupe")) // Sleek 2-door GT Sports Coupe (168+ mph, razor handling!)
+	else if (Kind == TEXT("coupe")) // Sleek 2-door GT Sports Coupe (Mercedes C-Class Coupe 2020)
 	{
 		MassKg = 1420.f; EngineForceN = 29500.f; BrakeForceN = 36000.f; MaxSpeedCms = 7550.f; Grip = 1.62f;
-		WheelFrontX = 137.f; WheelRearX = -135.f; WheelTrackY = 83.f; WheelRadiusCm = 35.f;
-		HullHalfExtents = FVector(229.f, 97.f, 52.f);
-		DoorHingeLocal = FVector(81.f, -92.5f, 0.f);
-		SteerWheelRelPos  = FVector(58.0f, -38.0f, 86.0f);
-		DriverEyeRelPos   = FVector(-4.0f, -38.0f, 114.5f);
-		TachNeedleRelPos  = FVector(80.2f, -47.54f, 92.3f);
-		SpeedNeedleRelPos = FVector(80.2f, -28.46f, 92.3f);
+		WheelFrontX = 151.51f; WheelRearX = -126.08f; WheelTrackY = 78.59f; WheelRadiusCm = 33.69f;
+		HullHalfExtents = FVector(233.2f, 99.6f, 58.1f);
+		DoorHingeLocal = FVector(86.15f, -82.08f, 0.f);
+		SteerWheelRelPos  = FVector(45.92f, -36.46f, 90.40f);
+		DriverEyeRelPos   = FVector(-8.08f, -36.46f, 115.40f);
+		TachNeedleRelPos  = FVector::ZeroVector;
+		SpeedNeedleRelPos = FVector::ZeroVector;
 		NumCylinders = 6;
 	}
-	else if (Kind == TEXT("muscle")) // Classic V8 Muscle Car (158+ mph, deep V8 torque & drift!)
+	else if (Kind == TEXT("muscle")) // Classic V8 Muscle Car (Dodge Charger 2020)
 	{
 		MassKg = 1740.f; EngineForceN = 33500.f; BrakeForceN = 33000.f; MaxSpeedCms = 7100.f; Grip = 1.38f;
-		WheelFrontX = 146.f; WheelRearX = -140.f; WheelTrackY = 84.f; WheelRadiusCm = 36.f;
-		HullHalfExtents = FVector(244.f, 98.f, 55.f);
-		DoorHingeLocal = FVector(74.f, -93.6f, 0.f);
-		SteerWheelRelPos  = FVector(51.0f, -39.0f, 91.5f);
-		DriverEyeRelPos   = FVector(-10.0f, -39.0f, 119.5f);
-		TachNeedleRelPos  = FVector(73.2f, -48.54f, 97.8f);
-		SpeedNeedleRelPos = FVector(73.2f, -29.46f, 97.8f);
+		WheelFrontX = 154.65f; WheelRearX = -137.56f; WheelTrackY = 77.95f; WheelRadiusCm = 33.56f;
+		HullHalfExtents = FVector(251.0f, 99.5f, 61.4f);
+		DoorHingeLocal = FVector(93.19f, -89.61f, 0.f);
+		SteerWheelRelPos  = FVector(41.75f, -36.32f, 97.73f);
+		DriverEyeRelPos   = FVector(-10.25f, -36.32f, 115.73f);
+		TachNeedleRelPos  = FVector::ZeroVector;
+		SpeedNeedleRelPos = FVector::ZeroVector;
 		NumCylinders = 8;
 	}
-	else if (Kind == TEXT("police")) // Plant Security / Police Interceptor V8 Cruiser (160+ mph!)
+	else if (Kind == TEXT("police")) // Plant Security / Police Interceptor V8 Cruiser (Dodge Charger Police 2020)
 	{
 		MassKg = 1980.f; EngineForceN = 34000.f; BrakeForceN = 38000.f; MaxSpeedCms = 7200.f; Grip = 1.50f;
-		WheelFrontX = 151.f; WheelRearX = -149.f; WheelTrackY = 84.f; WheelRadiusCm = 37.f;
-		HullHalfExtents = FVector(253.f, 98.f, 60.f);
-		DoorHingeLocal = FVector(99.f, -94.5f, 0.f);
-		SteerWheelRelPos  = FVector(76.0f, -39.0f, 96.0f);
-		DriverEyeRelPos   = FVector(14.0f, -39.0f, 127.5f);
-		TachNeedleRelPos  = FVector(98.2f, -48.54f, 102.3f);
-		SpeedNeedleRelPos = FVector(98.2f, -29.46f, 102.3f);
+		WheelFrontX = 154.65f; WheelRearX = -137.56f; WheelTrackY = 77.95f; WheelRadiusCm = 33.56f;
+		HullHalfExtents = FVector(262.2f, 100.0f, 65.5f);
+		DoorHingeLocal = FVector(93.19f, -89.61f, 0.f);
+		SteerWheelRelPos  = FVector(41.75f, -36.32f, 97.73f);
+		DriverEyeRelPos   = FVector(-10.25f, -36.32f, 115.73f);
+		TachNeedleRelPos  = FVector::ZeroVector;
+		SpeedNeedleRelPos = FVector::ZeroVector;
 		NumCylinders = 8;
 	}
-	else if (Kind == TEXT("compact")) // Nimble modern urban compact hatch
+	else if (Kind == TEXT("compact")) // Nimble modern urban compact hatch (Mini Cooper S 2021)
 	{
 		MassKg = 1080.f; EngineForceN = 17500.f; BrakeForceN = 24500.f; MaxSpeedCms = 5900.f; Grip = 1.46f;
-		WheelFrontX = 110.f; WheelRearX = -122.f; WheelTrackY = 74.f; WheelRadiusCm = 30.f;
-		HullHalfExtents = FVector(188.f, 87.f, 55.f);
-		DoorHingeLocal = FVector(68.f, -83.8f, 0.f);
-		SteerWheelRelPos  = FVector(45.0f, -35.0f, 91.5f);
-		DriverEyeRelPos   = FVector(-14.0f, -35.0f, 122.5f);
-		TachNeedleRelPos  = FVector(67.2f, -44.54f, 97.8f);
-		SpeedNeedleRelPos = FVector(67.2f, -25.46f, 97.8f);
+		WheelFrontX = 120.53f; WheelRearX = -144.34f; WheelTrackY = 79.01f; WheelRadiusCm = 32.70f;
+		HullHalfExtents = FVector(227.7f, 108.6f, 71.0f);
+		DoorHingeLocal = FVector(66.42f, -89.73f, 0.f);
+		SteerWheelRelPos  = FVector(30.23f, -35.10f, 89.14f);
+		DriverEyeRelPos   = FVector(-15.77f, -35.10f, 105.14f);
+		TachNeedleRelPos  = FVector::ZeroVector;
+		SpeedNeedleRelPos = FVector::ZeroVector;
 		NumCylinders = 4;
 	}
-	else // sedan (sporty modern sedan: 152+ mph!)
+	else // sedan (Lincoln MKZ 2020)
 	{
 		MassKg = 1480.f; EngineForceN = 23500.f; BrakeForceN = 30000.f; MaxSpeedCms = 6850.f; Grip = 1.40f;
-		WheelFrontX = 145.f; WheelRearX = -143.f; WheelTrackY = 80.f; WheelRadiusCm = 34.f;
-		HullHalfExtents = FVector(241.f, 94.f, 58.f);
-		DoorHingeLocal = FVector(93.f, -90.7f, 0.f);
-		SteerWheelRelPos  = FVector(70.0f, -38.0f, 92.29f);
-		DriverEyeRelPos   = FVector(9.0f,  -38.0f, 123.3f);
-		TachNeedleRelPos  = FVector(92.20f, -47.54f, 98.59f);
-		SpeedNeedleRelPos = FVector(92.20f, -28.46f, 98.59f);
+		WheelFrontX = 147.18f; WheelRearX = -138.86f; WheelTrackY = 79.65f; WheelRadiusCm = 35.95f;
+		HullHalfExtents = FVector(244.6f, 101.9f, 61.0f);
+		DoorHingeLocal = FVector(95.95f, -87.41f, 0.f);
+		SteerWheelRelPos  = FVector(55.79f, -37.30f, 91.04f);
+		DriverEyeRelPos   = FVector(1.79f,  -37.30f, 115.04f);
+		TachNeedleRelPos  = FVector::ZeroVector;
+		SpeedNeedleRelPos = FVector::ZeroVector;
 		NumCylinders = 4;
 	}
 
-	// Equilibrium spring stiffness (UE kg*cm/s^2) with crisp 0.56 critical damping ratio (planted, never bouncy!)
+	// Equilibrium spring stiffness (UE kg*cm/s^2) with 0.72 near-critical damping ratio (buttery smooth, zero bounce!)
 	SpringK = (MassKg * 981.f) / (4.f * 0.25f);
 	const float RestL = bIsElectricCart ? 14.f : ((Kind == TEXT("suv") || Kind == TEXT("pickup")) ? 28.f : 22.f);
-	DamperC = 2.f * 0.56f * FMath::Sqrt((SpringK / RestL) * (MassKg * 0.25f));
+	DamperC = 2.f * 0.72f * FMath::Sqrt((SpringK / RestL) * (MassKg * 0.25f));
 
 	if (DoorL)
 	{
@@ -709,13 +719,13 @@ void APWRVehicle::ApplyKindTuning()
 		{
 			SteerWheel->SetStaticMesh(SWMesh);
 			SteerWheel->SetRelativeLocation(SteerWheelRelPos);
-			SteerWheel->SetRelativeRotation(FRotator(bIsElectricCart ? -34.f : -18.f, 0.f, 0.f));
+			SteerWheel->SetRelativeRotation(FRotator(bIsElectricCart ? -53.13f : -18.f, 0.f, 0.f));
 			SteerWheel->SetVisibility(true);
 		}
 	}
 	if (RpmNeedle && SpeedNeedle)
 	{
-		if (bIsElectricCart)
+		if (bIsElectricCart || TachNeedleRelPos.IsNearlyZero())
 		{
 			RpmNeedle->SetVisibility(false);
 			SpeedNeedle->SetVisibility(false);
@@ -1141,6 +1151,27 @@ void APWRVehicle::OnCamPressed()
 		CabinLookPitch = -7.f;
 		bCabinPreviewHold = false;
 		if (DriverPawn) DriverPawn->SetActorHiddenInGame(true);
+	}
+}
+
+void APWRVehicle::PWRCam(int32 First)
+{
+	// Force 1st-person cabin (2) or 3rd-person close chase (0) cleanly
+	CamMode = (First != 0) ? 1 : 2;
+	OnCamPressed();
+}
+
+void APWRVehicle::PWRLook(float Yaw, float Pitch)
+{
+	if (CamMode == 2)
+	{
+		CabinLookYaw = Yaw;
+		CabinLookPitch = Pitch;
+	}
+	else if (Controller)
+	{
+		Controller->SetControlRotation(FRotator(Pitch, Yaw, 0.f));
+		CamIdleTimer = 0.f;
 	}
 }
 
@@ -1971,7 +2002,7 @@ void APWRVehicle::Tick(float Dt)
 		}
 		if (SteerWheel)
 		{
-			const float TiltPitch = bIsElectricCart ? -34.f : -18.f;
+			const float TiltPitch = bIsElectricCart ? -53.13f : -18.f;
 			const float WheelTurnDeg = CurrentSteerVisual * (bIsElectricCart ? 9.f : 13.f);
 			SteerWheel->SetRelativeRotation(FQuat(FRotator(TiltPitch, 0.f, 0.f)) * FQuat(FRotator(0.f, 0.f, WheelTurnDeg)));
 		}
@@ -2089,33 +2120,18 @@ void APWRVehicle::Tick(float Dt)
 	const float ThrotRate = (FMath::Abs(ThrottleIn) > 0.05f) ? 9.5f : 14.0f;
 	SmoothedThrottle = FMath::FInterpTo(SmoothedThrottle, ThrottleIn, Dt, ThrotRate);
 
-	// Deterministic fixed-timestep physics accumulator (120 Hz for active cars, 60 Hz for far AI)
-	// Keeps suspension damping, rolling resistance, and brake impulses 100% framerate-independent!
-	const float FixedSubDt = bFarAI ? (1.f / 60.f) : (1.f / 120.f);
-	const int32 MaxSubsteps = bFarAI ? 3 : 6;
-	PhysicsAccum = FMath::Min(PhysicsAccum + Dt, FixedSubDt * float(MaxSubsteps));
-	int32 StepsRun = 0;
-	while (PhysicsAccum >= FixedSubDt && StepsRun < MaxSubsteps)
+	// Exact frame-synchronized substepping (<= 1/120 s per substep for active cars, <= 1/60 s for far AI):
+	// Always integrates the exact frame Dt with ZERO leftover accumulator remainder -> eliminates 1-step/2-step judder!
+	const float MaxSubDt = bFarAI ? (1.f / 60.f) : (1.f / 120.f);
+	const int32 NumSteps = FMath::Clamp(FMath::CeilToInt(Dt / MaxSubDt), 1, bFarAI ? 3 : 6);
+	const float SubDt = Dt / float(NumSteps);
+	for (int32 StepIdx = 0; StepIdx < NumSteps; ++StepIdx)
 	{
-		PhysicsAccum -= FixedSubDt;
-		++StepsRun;
-		SimulateSubstep(FixedSubDt);
-		ResolveWorldCollisions(FixedSubDt);
-		ResolveVehicleCollisions(FixedSubDt);
-		ResolvePedestrianHits(FixedSubDt);
-	}
-	if (StepsRun == 0 && Dt > KINDA_SMALL_NUMBER)
-	{
-		// Ultra-high FPS (>120 Hz): step cleanly with actual Dt so motion stays silky smooth every frame
-		const float StepDt = PhysicsAccum;
-		PhysicsAccum = 0.f;
-		if (StepDt > 0.0005f)
-		{
-			SimulateSubstep(StepDt);
-			ResolveWorldCollisions(StepDt);
-			ResolveVehicleCollisions(StepDt);
-			ResolvePedestrianHits(StepDt);
-		}
+		const FVector PrevLoc = GetActorLocation();
+		SimulateSubstep(SubDt);
+		ResolveWorldCollisions(PrevLoc, SubDt);
+		ResolveVehicleCollisions(SubDt);
+		ResolvePedestrianHits(SubDt);
 	}
 
 	TickGearboxAndAudio(Dt);
@@ -2180,11 +2196,64 @@ void APWRVehicle::SetCharacterSeatedVisuals(ACharacter* Ch, bool bSeated)
 	if (!M) return;
 	if (bSeated)
 	{
-		M->SetRelativeScale3D(FVector(0.94f, 0.94f, 0.58f));
-		M->SetRelativeLocation(FVector(0.f, 0.f, -98.f));
+		// True seated skeletal driving posture (hips flexed 88 deg forward on seat cushion, knees bent 84 deg
+		// down so feet rest cleanly ON the floorboard — NEVER sticking out beneath EUCs or cars!).
+		M->SetAnimationMode(EAnimationMode::AnimationBlueprint);
+		M->SetAnimInstanceClass(UPWRSeatedAnimInstance::StaticClass());
+
+		const APWRVehicle* Veh = Cast<APWRVehicle>(Ch->GetAttachParentActor());
+		const float SeatZ = Veh ? Veh->GetDriverSeatLocalPos().Z : 76.f;
+		const FString K = Veh ? Veh->Kind : FString();
+		const bool bCart = Veh && (K == TEXT("cart") || Veh->bIsElectricCart);
+
+		// Floorboard Z in vehicle-local cm (with UPWRSeatedAnimInstance: feet bottoms sit at Mesh Z ≈ +5 cm,
+		// seated hips at Mesh Z ≈ +54 cm, seated head top at Mesh Z ≈ +138 cm).
+		float FloorZ = 34.f;
+		float UniformScale = 0.94f;
+		float FwdOffsetX = 0.f;
+		if (bCart)
+		{
+			FloorZ = 38.f;        // Tevy EUC floorboard top is ~36 cm -> feet rest cleanly ON floorboard (+42 cm)
+			UniformScale = 0.95f; // natural full human proportions, head sits ~20 cm below canopy roof!
+			FwdOffsetX = -4.f;    // sit snugly back against the EUC backrest cushion
+		}
+		else if (K == TEXT("pickup"))
+		{
+			FloorZ = 58.f;
+			UniformScale = 0.92f;
+		}
+		else if (K == TEXT("van"))
+		{
+			FloorZ = 62.f;
+			UniformScale = 0.94f;
+		}
+		else if (K == TEXT("suv"))
+		{
+			FloorZ = 52.f;
+			UniformScale = 0.90f;
+		}
+		else if (K == TEXT("hatch") || K == TEXT("compact"))
+		{
+			FloorZ = 32.f;
+			UniformScale = 0.84f;
+		}
+		else
+		{
+			// Sedan / coupe / muscle / police
+			FloorZ = 34.f;
+			UniformScale = 0.86f;
+		}
+		const float MeshRelZ = FloorZ - SeatZ;
+		M->SetRelativeScale3D(FVector(UniformScale, UniformScale, UniformScale));
+		M->SetRelativeLocation(FVector(FwdOffsetX, 0.f, MeshRelZ));
 	}
 	else
 	{
+		if (UClass* Abp = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed.ABP_Unarmed_C")))
+		{
+			M->SetAnimationMode(EAnimationMode::AnimationBlueprint);
+			M->SetAnimInstanceClass(Abp);
+		}
 		M->SetRelativeScale3D(FVector::OneVector);
 		M->SetRelativeLocation(FVector(0.f, 0.f, -96.f));
 	}
@@ -2721,8 +2790,8 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 			W.Compression = Comp;
 			const float MaxSuspForce = MassKg * 981.f * 1.15f;
 			const float SuspForce = FMath::Clamp(SpringK * Comp + DamperC * CompVel, 0.f, MaxSuspForce);
-			// Apply suspension primarily along car Up blended with clamped SafeN (zero backward curb kicks!)
-			const FVector SuspDir = (Up * 0.65f + SafeN * 0.35f).GetSafeNormal();
+			// Apply suspension primarily along car Up with mild SafeN blend (zero backward curb/seam kicks!)
+			const FVector SuspDir = (Up * 0.85f + SafeN * 0.15f).GetSafeNormal();
 			Force += SuspDir * SuspForce;
 
 			if (W.bDetached && Speed2D > 220.f && FMath::FRand() < 0.22f)
@@ -2925,7 +2994,7 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 	if (SteerWheel && Wheels.Num() >= 1)
 	{
 		CurrentSteerVisual = FMath::FInterpTo(CurrentSteerVisual, Wheels[0].Steer, SubDt, 16.f);
-		const float TiltPitch = bIsElectricCart ? -34.f : -18.f;
+		const float TiltPitch = bIsElectricCart ? -53.13f : -18.f;
 		SteerWheel->SetRelativeRotation(FQuat(FRotator(TiltPitch, 0.f, 0.f)) * FQuat(FRotator(0.f, 0.f, CurrentSteerVisual * 13.f)));
 	}
 
@@ -2998,18 +3067,21 @@ void APWRVehicle::SimulateSubstep(float SubDt)
 // World, Car-to-Car & Realistic Pedestrian Run-Over Collisions
 // ============================================================================
 
-void APWRVehicle::ResolveWorldCollisions(float SubDt)
+void APWRVehicle::ResolveWorldCollisions(const FVector& PrevLoc, float SubDt)
 {
 	UWorld* W = GetWorld();
 	if (!W) return;
-	const FVector Step = Velocity * SubDt;
-	if (Step.SizeSquared() < 0.04f) return;
+	const FVector CurrLoc = GetActorLocation();
+	const FVector Step = CurrLoc - PrevLoc;
+	if (Step.SizeSquared() < 0.01f) return;
 
-	const FTransform XF = GetActorTransform();
-	// Raised & inset hull OBB (bottom clearance >= 42cm) so road seams, crowns, ramps & rolled curbs pass cleanly beneath!
+	const FQuat RotQ = GetActorQuat();
+	// Raised & inset hull OBB (bottom clearance >= 46cm) so road seams, crowns, ramps & rolled curbs pass cleanly beneath!
 	const float BoxHalfZ = FMath::Max(18.f, HullHalfExtents.Z - 32.f);
-	const float CenterZ = FMath::Max(HullHalfExtents.Z + 38.f, 44.f + BoxHalfZ);
-	const FVector Center = XF.TransformPosition(FVector(0.f, 0.f, CenterZ));
+	const float CenterZ = FMath::Max(HullHalfExtents.Z + 40.f, 46.f + BoxHalfZ);
+	const FVector LocalCenterOffset = RotQ.RotateVector(FVector(0.f, 0.f, CenterZ));
+	const FVector StartCenter = PrevLoc + LocalCenterOffset;
+	const FVector EndCenter   = CurrLoc + LocalCenterOffset;
 	const FVector BoxExt(FMath::Max(40.f, HullHalfExtents.X - 18.f), FMath::Max(30.f, HullHalfExtents.Y - 12.f), BoxHalfZ);
 
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(PWRCarHull), false, this);
@@ -3019,7 +3091,7 @@ void APWRVehicle::ResolveWorldCollisions(float SubDt)
 	for (const TObjectPtr<APWRCharacter>& P : PassengerPawns) { if (IsValid(P)) Q.AddIgnoredActor(P); }
 
 	FHitResult Hit;
-	const bool bHit = W->SweepSingleByChannel(Hit, Center, Center + Step, GetActorQuat(),
+	const bool bHit = W->SweepSingleByChannel(Hit, StartCenter, EndCenter, RotQ,
 		ECC_WorldStatic, FCollisionShape::MakeBox(BoxExt), Q);
 
 	if (bHit && Hit.bBlockingHit)
@@ -3062,47 +3134,55 @@ void APWRVehicle::ResolveWorldCollisions(float SubDt)
 		const float Closing = -FVector::DotProduct(Velocity, N);
 		const bool bUpright = (GetActorUpVector().Z > 0.45f);
 
-		// Ignore drivable road slopes / low curbs / road seams so cars NEVER ping-pong on asphalt!
-		if (bUpright && N.Z > 0.55f && Closing < 750.f)
+		// NEVER treat drivable road slopes, ramps, low curbs, or road-terrain seams as walls at ANY speed!
+		if (bUpright && N.Z > 0.48f)
 		{
 			return;
 		}
-		if (bUpright && Hit.ImpactPoint.Z < GetActorLocation().Z + 32.f && Closing < 650.f)
+		if (bUpright && Hit.ImpactPoint.Z < CurrLoc.Z + 38.f && N.Z > 0.20f)
 		{
 			return;
 		}
 
-		// Gentle clamped depenetration (zero +2.5cm/+3cm teleport kick!)
-		if (Hit.bStartPenetrating && Hit.PenetrationDepth > 0.05f)
+		// Smooth horizontal-projected depenetration (max 6cm per substep -> zero backward teleport glitch!)
+		FVector PushN = N;
+		if (bUpright && N.Z < 0.48f)
 		{
-			const float Push = FMath::Min(Hit.PenetrationDepth + 0.35f, 16.f);
-			AddActorWorldOffset(N * Push, false);
+			const FVector HorizN(N.X, N.Y, 0.f);
+			if (HorizN.SizeSquared() > 0.04f) PushN = HorizN.GetSafeNormal();
+		}
+
+		if (Hit.bStartPenetrating && Hit.PenetrationDepth > 0.1f)
+		{
+			const float Push = FMath::Min(Hit.PenetrationDepth + 0.15f, 6.f);
+			AddActorWorldOffset(PushN * Push, false);
 		}
 		else if (Hit.Time < 1.f && Closing > 15.f)
 		{
-			const float Rem = (1.f - Hit.Time) * FMath::Abs(FVector::DotProduct(Step, N));
+			const float Rem = (1.f - Hit.Time) * FMath::Abs(FVector::DotProduct(Step, PushN));
 			if (Rem > 0.05f)
 			{
-				AddActorWorldOffset(N * FMath::Min(Rem + 0.25f, 12.f), false);
+				AddActorWorldOffset(PushN * FMath::Min(Rem + 0.1f, 6.f), false);
 			}
 		}
 
 		if (Closing > 20.f)
 		{
-			const bool bHardWall = (N.Z < 0.55f) || (Closing > 650.f);
-			// Speed-gated restitution: 0.0 at low speed so cars slide smoothly along walls instead of glitching back & forth!
-			const float Restitution = (bHardWall && Closing > 350.f)
-				? FMath::Lerp(0.0f, 0.22f, FMath::Clamp((Closing - 350.f) / 1400.f, 0.f, 1.f))
+			const bool bHardWall = (N.Z < 0.48f) || (Closing > 650.f);
+			// Speed-gated restitution: 0.0 below 500 cm/s so cars slide smoothly along walls instead of glitching back & forth!
+			const float Restitution = (bHardWall && Closing > 500.f)
+				? FMath::Lerp(0.0f, 0.18f, FMath::Clamp((Closing - 500.f) / 1400.f, 0.f, 1.f))
 				: 0.0f;
-			const FVector Vn = N * FVector::DotProduct(Velocity, N);
+			const FVector Vn = PushN * FVector::DotProduct(Velocity, PushN);
 			const FVector Vt = Velocity - Vn;
-			Velocity = Vt * (bHardWall ? 0.84f : 0.96f) - Vn * Restitution;
+			Velocity = Vt * (bHardWall ? 0.88f : 0.96f) - Vn * Restitution;
 
 			if (bHardWall && Closing > 280.f && WasRecentlyPlayerDriven())
 			{
+				const FTransform XF = GetActorTransform();
 				// Dramatic 3D off-center spin-out & rollover torque (only for player-driven cars; AI cars never self-destruct off-screen!)
 				const FVector LocalHit = XF.InverseTransformPosition(Hit.ImpactPoint);
-				const FVector LocalN = XF.InverseTransformVectorNoScale(N);
+				const FVector LocalN = XF.InverseTransformVectorNoScale(PushN);
 				const FVector Torque = FVector::CrossProduct(LocalHit * 0.01f, LocalN * (Closing * 0.0038f));
 				AngularVel.Z += FMath::Clamp(Torque.Z, -4.5f, 4.5f);
 				AngularVel.X += FMath::Clamp(Torque.X * 0.60f, -3.8f, 3.8f);
@@ -3381,6 +3461,24 @@ void APWRVehicle::ApplyCrashDamage(const FVector& WorldHitPoint, const FVector& 
 	if (Zone == 0 || Severity > 0.50f)
 	{
 		EngineHealth = FMath::Clamp(EngineHealth - Severity * (Zone == 0 ? 0.50f : 0.25f), 0.f, 1.f);
+	}
+	// Severe high-speed collisions injure/kill occupants realistically (open-cab EUC has less crash protection!)
+	const float OccupantDmgThresh = bIsElectricCart ? 0.38f : 0.62f;
+	if (Severity > OccupantDmgThresh && DriverPawn)
+	{
+		if (APWRCharacter* Drv = Cast<APWRCharacter>(DriverPawn))
+		{
+			const float CrashDmg = (Severity - OccupantDmgThresh) * (bIsElectricCart ? 140.f : 115.f);
+			if (CrashDmg >= Drv->GetPlayerHealth())
+			{
+				ExitImmediate();
+				Drv->ApplyPlayerDamage(CrashDmg + 10.f, TEXT("FATAL VEHICLE COLLISION"), WorldNormal * 420.f + FVector(0, 0, 180.f));
+			}
+			else
+			{
+				Drv->ApplyPlayerDamage(CrashDmg, TEXT("VEHICLE COLLISION"));
+			}
+		}
 	}
 
 	// 1) Dramatic 3D vertex crumpling + scuffed metal darkening!
@@ -3731,7 +3829,8 @@ void APWRVehicle::TriggerExplosion()
 		ExitImmediate();
 		if (APWRCharacter* C = Cast<APWRCharacter>(D))
 		{
-			C->PWRRagdoll((C->GetActorLocation() - Loc).GetSafeNormal2D() * 820.f + FVector(0, 0, 420.f), 5.f);
+			const FVector BlastImp = (C->GetActorLocation() - Loc).GetSafeNormal2D() * 820.f + FVector(0, 0, 420.f);
+			C->ApplyPlayerDamage(150.f, TEXT("VEHICLE EXPLOSION"), BlastImp);
 		}
 	}
 	// Eject all passengers on explosion
@@ -3741,7 +3840,8 @@ void APWRVehicle::TriggerExplosion()
 		if (IsValid(P))
 		{
 			ExitPassenger(P);
-			P->PWRRagdoll((P->GetActorLocation() - Loc).GetSafeNormal2D() * 820.f + FVector(0, 0, 420.f), 5.f);
+			const FVector BlastImp = (P->GetActorLocation() - Loc).GetSafeNormal2D() * 820.f + FVector(0, 0, 420.f);
+			P->ApplyPlayerDamage(150.f, TEXT("VEHICLE EXPLOSION"), BlastImp);
 		}
 	}
 
@@ -3871,7 +3971,9 @@ void APWRVehicle::SpawnVolumetricPuff(const FVector& WorldLoc, int32 PuffType, f
 
 void APWRVehicle::TickVFXAndFire(float Dt)
 {
-	const float TailIntensity = bWrecked ? 0.f : (bBraking ? 1100.f : (bHeadlightsOn ? 220.f : 0.f));
+	const float BrakeCd = bIsElectricCart ? 85.f : 260.f;
+	const float RunCd   = bIsElectricCart ? 22.f : 58.f;
+	const float TailIntensity = bWrecked ? 0.f : (bBraking ? BrakeCd : (bHeadlightsOn ? RunCd : 0.f));
 	if (TaillightL) TaillightL->SetIntensity(bTaillightBrokenL ? 0.f : TailIntensity);
 	if (TaillightR) TaillightR->SetIntensity(bTaillightBrokenR ? 0.f : TailIntensity);
 
@@ -4211,87 +4313,64 @@ void APWRVehicle::TickGearboxAndAudio(float Dt)
 
 void APWRVehicle::PlayProceduralOneShot(int32 SoundType, float Intensity)
 {
-	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
-	constexpr int32 SR = 22050;
-	Wave->SetSampleRate(SR);
-	Wave->NumChannels = 1;
-	Wave->SoundGroup = SOUNDGROUP_Default;
-	Wave->bLooping = false;
+	// Real studio-recorded Foley SFX assets under /Game/PWRSite/Audio/SFX/
+	const TCHAR* AssetPath = TEXT("/Game/PWRSite/Audio/SFX/sfx_car_crash_light.sfx_car_crash_light");
+	float Vol = FMath::Clamp(0.65f + 0.35f * Intensity, 0.35f, 1.15f);
+	float Pitch = FMath::FRandRange(0.94f, 1.06f);
 
-	const float Dur = (SoundType == 3) ? 1.25f
-		: (SoundType == 1) ? 0.55f
-		: (SoundType == 0) ? 0.62f
-		: (SoundType == 2) ? 0.38f
-		: (SoundType == 4 || SoundType == 5) ? 0.22f
-		: 0.26f;
-	const int32 N = int32(SR * Dur);
-	Wave->Duration = Dur;
-	TArray<int16> Buf;
-	Buf.SetNumUninitialized(N);
-
-	uint32 Seed = 918273u ^ (uint32(SoundType) * 4999u) ^ GetTypeHash(GetActorLocation());
-	float Lp = 0.f;
-
-	for (int32 i = 0; i < N; ++i)
+	if (SoundType == 1) // Vehicle horn (real sedan vs truck air horn)
 	{
-		const float T = float(i) / float(SR);
-		const float Noise = FastRandSigned(Seed);
-		Lp += (Noise - Lp) * 0.18f;
-		float S = 0.f;
-
-		if (SoundType == 1) // Passenger-car horn: two air-reed tones (~392 & ~494 Hz) with a buzzy harmonic stack
-		{
-			const float Attack = FMath::Clamp(T / 0.03f, 0.f, 1.f);
-			const float Release = FMath::Clamp((Dur - T) / 0.09f, 0.f, 1.f);
-			const float Gate = Attack * Release;
-			float Reed = 0.f;
-			for (int32 h = 1; h <= 7; ++h)
-			{
-				const float Amp = 1.f / float(h);
-				Reed += Amp * (FMath::Sin(2.f * PI * 392.f * h * T) + 0.85f * FMath::Sin(2.f * PI * 494.f * h * T));
-			}
-			// Gentle reed buzz (not a siren/alarm): soft saturation and a little breath noise
-			S = (FMath::Tanh(Reed * 0.22f) * 0.85f + Lp * 0.06f) * 0.24f * Gate;
-		}
-		else if (SoundType == 2) // Window smash / glass shatter (crisp twinkling shards)
-		{
-			const float Env = FMath::Exp(-T * 8.5f);
-			const float Tinkle = (FMath::Sin(2.f * PI * 3800.f * T) + FMath::Sin(2.f * PI * 5300.f * T)) * 0.5f;
-			S = (Noise * 0.55f + Noise * Tinkle * 0.65f) * Env * 0.52f * Intensity;
-		}
-		else if (SoundType == 3) // Multi-stage vehicle explosion shockwave
-		{
-			const float Env = FMath::Exp(-T * 2.8f);
-			const float Sub = FMath::Sin(2.f * PI * (72.f - 38.f * T) * T) * FMath::Exp(-T * 4.5f);
-			S = FMath::Tanh((Sub * 1.1f + Lp * 1.3f + Noise * 0.45f) * Env) * 0.88f;
-		}
-		else if (SoundType == 4) // Heavy metallic car door SLAM!
-		{
-			const float Thud = FMath::Sin(2.f * PI * (95.f - 35.f * T) * T) * FMath::Exp(-T * 22.f);
-			const float Latch = FMath::Sin(2.f * PI * 680.f * T) * FMath::Exp(-T * 45.f) * 0.35f;
-			S = (Thud * 0.85f + Lp * FMath::Exp(-T * 28.f) * 0.6f + Latch) * 0.65f * Intensity;
-		}
-		else if (SoundType == 5) // Door latch click + swing open
-		{
-			const float Click = FMath::Sin(2.f * PI * 1100.f * T) * FMath::Exp(-T * 65.f);
-			S = (Click * 0.5f + Lp * FMath::Exp(-T * 22.f) * 0.35f) * 0.5f;
-		}
-		else if (SoundType == 6 || SoundType == 7) // Visceral body thud / hijack shove
-		{
-			const float Thud = FMath::Sin(2.f * PI * (115.f - 55.f * T) * T) * FMath::Exp(-T * 18.f);
-			S = (Thud * 0.9f + Lp * FMath::Exp(-T * 24.f) * 0.55f) * 0.65f * Intensity;
-		}
-		else // Layered metallic car crash crunch + bass impact + chassis ring!
-		{
-			const float Bass = FMath::Sin(2.f * PI * (82.f - 30.f * T) * T) * FMath::Exp(-T * 9.5f);
-			const float Clang = (FMath::Sin(2.f * PI * 310.f * T) + 0.6f * FMath::Sin(2.f * PI * 545.f * T)) * FMath::Exp(-T * 14.f);
-			const float Crunch = (Lp * 0.8f + Noise * 0.55f) * FMath::Exp(-T * 6.5f);
-			S = FMath::Tanh((Bass * 0.95f + Crunch * 0.9f + Clang * 0.35f) * Intensity) * 0.78f;
-		}
-		Buf[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
+		const bool bHeavy = Kind.Equals(TEXT("pickup"), ESearchCase::IgnoreCase) || Kind.Equals(TEXT("van"), ESearchCase::IgnoreCase);
+		AssetPath = bHeavy
+			? TEXT("/Game/PWRSite/Audio/SFX/sfx_car_horn_truck.sfx_car_horn_truck")
+			: TEXT("/Game/PWRSite/Audio/SFX/sfx_car_horn_sedan.sfx_car_horn_sedan");
+		Vol = bIsElectricCart ? 0.55f : 0.85f;
+		Pitch = bIsElectricCart ? FMath::FRandRange(1.22f, 1.30f) : FMath::FRandRange(0.96f, 1.04f);
 	}
-	Wave->QueueAudio(reinterpret_cast<const uint8*>(Buf.GetData()), Buf.Num() * sizeof(int16));
-	UGameplayStatics::PlaySoundAtLocation(this, Wave, GetActorLocation());
+	else if (SoundType == 2) // Window smash / glass shatter
+	{
+		AssetPath = (FMath::RandBool())
+			? TEXT("/Game/PWRSite/Audio/SFX/sfx_glass_shatter_0.sfx_glass_shatter_0")
+			: TEXT("/Game/PWRSite/Audio/SFX/sfx_glass_shatter_1.sfx_glass_shatter_1");
+		Vol = FMath::Clamp(0.65f * Intensity + 0.25f, 0.45f, 1.05f);
+	}
+	else if (SoundType == 3) // Vehicle explosion shockwave
+	{
+		AssetPath = (FMath::RandBool())
+			? TEXT("/Game/PWRSite/Audio/SFX/sfx_car_explosion_0.sfx_car_explosion_0")
+			: TEXT("/Game/PWRSite/Audio/SFX/sfx_car_explosion_1.sfx_car_explosion_1");
+		Vol = 1.15f;
+		Pitch = FMath::FRandRange(0.92f, 1.05f);
+	}
+	else if (SoundType == 4) // Car door slam
+	{
+		AssetPath = TEXT("/Game/PWRSite/Audio/SFX/sfx_car_door_close.sfx_car_door_close");
+		Vol = FMath::Clamp(0.75f * Intensity + 0.20f, 0.55f, 1.0f);
+	}
+	else if (SoundType == 5) // Door latch click + open
+	{
+		AssetPath = TEXT("/Game/PWRSite/Audio/SFX/sfx_car_door_open.sfx_car_door_open");
+		Vol = 0.72f;
+	}
+	else if (SoundType == 6 || SoundType == 7) // Body impact / hijack shove
+	{
+		AssetPath = (FMath::RandBool())
+			? TEXT("/Game/PWRSite/Audio/SFX/sfx_punch_thud_0.sfx_punch_thud_0")
+			: TEXT("/Game/PWRSite/Audio/SFX/sfx_punch_thud_1.sfx_punch_thud_1");
+		Vol = FMath::Clamp(0.70f * Intensity + 0.25f, 0.50f, 1.0f);
+	}
+	else // Metallic car crash (heavy vs light)
+	{
+		AssetPath = (Intensity > 0.60f)
+			? TEXT("/Game/PWRSite/Audio/SFX/sfx_car_crash_heavy.sfx_car_crash_heavy")
+			: TEXT("/Game/PWRSite/Audio/SFX/sfx_car_crash_light.sfx_car_crash_light");
+		Vol = FMath::Clamp(0.55f + 0.55f * Intensity, 0.45f, 1.15f);
+	}
+
+	if (USoundWave* Wave = LoadObject<USoundWave>(nullptr, AssetPath))
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Wave, GetActorLocation(), Vol, Pitch);
+	}
 }
 
 void APWRVehicle::TickCockpitVisuals(float Dt)
@@ -4299,7 +4378,7 @@ void APWRVehicle::TickCockpitVisuals(float Dt)
 	const bool bInLocalCabin = (CamMode == 2 && DriverPawn != nullptr && IsLocallyControlled());
 
 	// 1) Live physically-rotating 3D Speedometer & Tachometer Needles (-130 deg = 0 -> +130 deg = max!)
-	if (RpmNeedle && SpeedNeedle && !bIsElectricCart && (bInLocalCabin || DriverPawn != nullptr))
+	if (RpmNeedle && SpeedNeedle && !bIsElectricCart && !TachNeedleRelPos.IsNearlyZero() && (bInLocalCabin || DriverPawn != nullptr))
 	{
 		const float EffRpm = (PreviewNeedleRpm >= 0.f) ? PreviewNeedleRpm : EngineRPM;
 		const float EffMph = (PreviewNeedleMph >= 0.f) ? PreviewNeedleMph : SpeedMph();
@@ -4341,8 +4420,8 @@ void APWRVehicle::TickCockpitVisuals(float Dt)
 		CabinFillLight->SetVisibility(bInLocalCabin && !bIsElectricCart);
 		if (bInLocalCabin && !bIsElectricCart)
 		{
-			// Subtle skylight bounce (~3.2 cd) preserving rich deep luxury leather contrast in day, warm 1.2 cd at night!
-			const float FillCd = FMath::Lerp(3.2f, 1.2f, NightAlpha);
+			// Soft natural skylight bounce inside real textured 3D cabins (~2.4 cd day, warm 1.4 cd night)!
+			const float FillCd = FMath::Lerp(2.4f, 1.4f, NightAlpha);
 			const FLinearColor DayCol(0.90f, 0.95f, 1.0f);
 			const FLinearColor NightCol(0.86f, 0.78f, 0.68f);
 			CabinFillLight->SetIntensity(FillCd);
@@ -4400,7 +4479,25 @@ void APWRVehicle::TickCamera(float Dt)
 		Cam->SetFieldOfView(FMath::FInterpTo(Cam->FieldOfView, TargetFov, Dt, 5.5f));
 	}
 
-	// True 1st-person driver cabin camera: tracks dashboard/windshield cleanly with mouse free-look & G-force lean!
+	// Unified reverse-gear / backing-up detector for BOTH 3rd-person chase & 1st-person backup camera!
+	const float FwdV = FVector::DotProduct(Velocity, GetActorForwardVector());
+	const bool bReversingNow = (ActionState == EPWRCarAction::None)
+		&& (bInReverseDrive || CurrentGear < 0 || FwdV < -28.f);
+	if (bReversingNow)
+	{
+		ReverseCamTimer = FMath::Min(ReverseCamTimer + Dt, 2.f);
+	}
+	else if (FwdV > 45.f || ThrottleIn > 0.12f)
+	{
+		ReverseCamTimer = FMath::Max(0.f, ReverseCamTimer - Dt * 4.5f);
+	}
+	else
+	{
+		ReverseCamTimer = FMath::Max(0.f, ReverseCamTimer - Dt * 1.4f);
+	}
+	const bool bWantReverseCam = (ReverseCamTimer > 0.18f);
+
+	// True 1st-person driver cabin camera with AUTOMATIC rear backup camera when backing up!
 	if (CamMode == 2 && Boom && Cam)
 	{
 		CamIdleTimer += Dt;
@@ -4409,42 +4506,48 @@ void APWRVehicle::TickCamera(float Dt)
 			CabinLookYaw   = FMath::FInterpTo(CabinLookYaw,   0.f,  Dt, 2.8f);
 			CabinLookPitch = FMath::FInterpTo(CabinLookPitch, -7.f, Dt, 2.8f);
 		}
-		const float FwdV = FVector::DotProduct(Velocity, GetActorForwardVector());
+		const float TargetRevAlpha = (bWantReverseCam && !bCabinPreviewHold) ? 1.f : 0.f;
+		ReverseCamAlpha = FMath::FInterpTo(ReverseCamAlpha, TargetRevAlpha, Dt, 6.5f);
+
 		const float GLeanRoll = FMath::Clamp(-AngularVel.Z * FwdV * 0.0012f, -3.5f, 3.5f);
 		const float BrakeNod  = bBraking ? -2.2f : (ThrottleIn > 0.3f ? 1.2f : 0.f);
 		const float CornerShiftY = FMath::Clamp(-AngularVel.Z * FwdV * 0.0018f, -4.5f, 4.5f);
-		Boom->SetRelativeLocation(DriverEyeRelPos + FVector(BrakeNod * 0.8f, CornerShiftY, 0.f));
-		Cam->SetRelativeRotation(FRotator(CabinLookPitch + BrakeNod * 0.5f, CabinLookYaw, GLeanRoll));
+		const FVector FwdEyePos = DriverEyeRelPos + FVector(BrakeNod * 0.8f, CornerShiftY, 0.f);
+		const FVector RearCamPos(-HullHalfExtents.X - 38.f, 0.f, bIsElectricCart ? 132.f : 118.f);
+
+		Boom->SetRelativeLocation(FMath::Lerp(FwdEyePos, RearCamPos, ReverseCamAlpha));
+		const FRotator FwdCamRot(CabinLookPitch + BrakeNod * 0.5f, CabinLookYaw, GLeanRoll);
+		const FRotator RearCamRot(-13.f, 180.f, 0.f);
+		Cam->SetRelativeRotation(FQuat::Slerp(FwdCamRot.Quaternion(), RearCamRot.Quaternion(), ReverseCamAlpha).Rotator());
 	}
 	else if (Boom)
 	{
+		ReverseCamAlpha = 0.f;
 		const float BaseLen = (CamMode == 0) ? (bIsElectricCart ? 390.f : 540.f) : (bIsElectricCart ? 560.f : 760.f);
-		const float WantLen = BaseLen + SpeedAlpha * 95.f + (ThrottleIn > 0.5f ? 30.f : 0.f) - (bBraking ? 38.f : 0.f);
+		const float WantLen = BaseLen + SpeedAlpha * 95.f + (ThrottleIn > 0.5f ? 30.f : 0.f) - (bBraking ? 38.f : 0.f) + (bWantReverseCam ? 45.f : 0.f);
 		Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, WantLen, Dt, 4.5f);
 
 		if (ActionState == EPWRCarAction::None)
 		{
-			const float FwdV = FVector::DotProduct(Velocity, GetActorForwardVector());
-			if (FwdV < -180.f)
-			{
-				ReverseCamTimer = FMath::Min(ReverseCamTimer + Dt, 2.f);
-			}
-			else
-			{
-				ReverseCamTimer = FMath::Max(0.f, ReverseCamTimer - Dt * 3.f);
-			}
-
 			CamIdleTimer += Dt;
-			if (CamIdleTimer > 1.25f && Velocity.Size2D() > 140.f)
+			// Immediately swing rear-view camera when entering reverse (unless user actively panned mouse in last 1.1s),
+			// and smoothly swing back forward as soon as driving forward again!
+			const bool bModeJustFlipped = (bWantReverseCam != bWasReverseCamActive);
+			if (bModeJustFlipped)
+			{
+				bWasReverseCamActive = bWantReverseCam;
+			}
+			const bool bAutoAlign = bWantReverseCam
+				? (CamIdleTimer > 0.9f || bModeJustFlipped)
+				: (CamIdleTimer > 0.75f && FwdV > 55.f);
+			if (bAutoAlign)
 			{
 				if (AController* C = GetController())
 				{
-					// Only flip chase camera 180 deg after sustained reverse (> 0.65s), never whipping on quick taps!
-					const float TargetYaw = (ReverseCamTimer > 0.65f)
-						? (GetActorRotation().Yaw + 180.f)
-						: GetActorRotation().Yaw;
-					const FRotator Want(-10.5f, TargetYaw, 0.f);
-					C->SetControlRotation(FMath::RInterpTo(C->GetControlRotation(), Want, Dt, 4.2f));
+					const float TargetYaw   = bWantReverseCam ? (GetActorRotation().Yaw + 180.f) : GetActorRotation().Yaw;
+					const float TargetPitch = bWantReverseCam ? -14.0f : -10.5f;
+					const FRotator Want(TargetPitch, TargetYaw, 0.f);
+					C->SetControlRotation(FMath::RInterpTo(C->GetControlRotation(), Want, Dt, bWantReverseCam ? 5.8f : 4.5f));
 				}
 			}
 		}

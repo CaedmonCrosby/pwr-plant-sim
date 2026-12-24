@@ -104,55 +104,18 @@ void APWRSecurityPortal::EnsureSAFPortalsSpawned(UWorld* World)
 void APWRSecurityPortal::PlayPortalTone(int32 Mode)
 {
 	if (!AlarmAudio) return;
-	if (!AlarmWave)
+	const TCHAR* Path = TEXT("/Game/PWRSite/Audio/SFX/sfx_badge_accept.sfx_badge_accept");
+	float Vol = 0.80f;
+	if (Mode == 1)      { Path = TEXT("/Game/PWRSite/Audio/SFX/sfx_badge_deny.sfx_badge_deny");     Vol = 0.85f; }
+	else if (Mode == 2) { Path = TEXT("/Game/PWRSite/Audio/SFX/sfx_metal_detect.sfx_metal_detect"); Vol = 0.90f; }
+	else if (Mode >= 3) { Path = TEXT("/Game/PWRSite/Audio/SFX/sfx_zone_alarm.sfx_zone_alarm");     Vol = 0.95f; }
+
+	if (USoundWave* W = LoadObject<USoundWave>(nullptr, Path))
 	{
-		AlarmWave = NewObject<USoundWaveProcedural>(this);
-		AlarmWave->SetSampleRate(22050);
-		AlarmWave->NumChannels = 1;
-		AlarmWave->Duration = 1.0f;
-		AlarmWave->SoundGroup = SOUNDGROUP_Default;
-		AlarmWave->bLooping = false;
+		AlarmAudio->SetSound(W);
+		AlarmAudio->SetVolumeMultiplier(Vol);
+		AlarmAudio->Play();
 	}
-	AlarmWave->ResetAudio();
-
-	constexpr int32 SR = 22050;
-	const float Dur = (Mode == 3) ? 1.1f : (Mode == 2 ? 0.72f : 0.42f);
-	const int32 N = FMath::RoundToInt(SR * Dur);
-	TArray<int16> Buf;
-	Buf.SetNumUninitialized(N);
-
-	for (int32 i = 0; i < N; ++i)
-	{
-		const float t = static_cast<float>(i) / SR;
-		float S = 0.f;
-		if (Mode == 0) // Cleared: pleasant two-tone chime
-		{
-			const float Freq = (t < 0.16f) ? 1175.f : 1568.f;
-			const float Env = FMath::Exp(-t * 7.5f);
-			S = FMath::Sin(2.f * PI * Freq * t) * Env * 0.42f;
-		}
-		else if (Mode == 1) // No badge: low double buzz
-		{
-			const bool bOn = (t < 0.14f) || (t > 0.22f && t < 0.38f);
-			S = bOn ? (FMath::Sin(2.f * PI * 420.f * t) * 0.45f + FMath::Sin(2.f * PI * 840.f * t) * 0.18f) : 0.f;
-		}
-		else if (Mode == 2) // Metal detected: sharp walk-through metal-detector triple beep!
-		{
-			const int32 Seg = FMath::FloorToInt(t / 0.12f);
-			const bool bOn = (Seg % 2 == 0) && (Seg < 6);
-			S = bOn ? (FMath::Sin(2.f * PI * 2850.f * t) * 0.55f) : 0.f;
-		}
-		else // Prohibited contraband: urgent alternating security alarm!
-		{
-			const float Freq = (FMath::FloorToInt(t / 0.11f) % 2 == 0) ? 2450.f : 1850.f;
-			S = FMath::Sin(2.f * PI * Freq * t) * 0.65f;
-		}
-		Buf[i] = static_cast<int16>(FMath::Clamp(S, -1.f, 1.f) * 28000.f);
-	}
-
-	AlarmWave->QueueAudio(reinterpret_cast<const uint8*>(Buf.GetData()), Buf.Num() * sizeof(int16));
-	AlarmAudio->SetSound(AlarmWave);
-	AlarmAudio->Play();
 }
 
 void APWRSecurityPortal::MulticastPortalFeedback_Implementation(int32 Mode, float Duration)
@@ -684,55 +647,21 @@ void APWRHoldingCell::UpdateLockVisuals()
 
 void APWRHoldingCell::PlayBarRattleSound()
 {
-	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
-	constexpr int32 SR = 22050;
-	Wave->SetSampleRate(SR);
-	Wave->NumChannels = 1;
-	Wave->Duration = 0.45f;
-	const int32 N = int32(SR * 0.45f);
-	TArray<int16> Buf;
-	Buf.SetNumUninitialized(N);
-	for (int32 i = 0; i < N; ++i)
+	if (USoundWave* W = LoadObject<USoundWave>(nullptr, TEXT("/Game/PWRSite/Audio/SFX/sfx_cell_bars_rattle.sfx_cell_bars_rattle")))
 	{
-		const float T = float(i) / float(SR);
-		const float E1 = (T >= 0.01f) ? FMath::Exp(-(T - 0.01f) * 32.f) : 0.f;
-		const float E2 = (T >= 0.13f) ? FMath::Exp(-(T - 0.13f) * 28.f) : 0.f;
-		const float E3 = (T >= 0.25f) ? FMath::Exp(-(T - 0.25f) * 24.f) : 0.f;
-		const float S = (FMath::Sin(2.f * PI * 485.f * T) * 0.45f
-			+ FMath::Sin(2.f * PI * 1190.f * T) * 0.35f
-			+ FMath::Sin(2.f * PI * 2140.f * T) * 0.20f) * (E1 + E2 * 0.85f + E3 * 0.65f) * 0.75f;
-		Buf[i] = (int16)FMath::Clamp(S * 32767.f, -32767.f, 32767.f);
+		UGameplayStatics::PlaySoundAtLocation(this, W, GetActorLocation() + FVector(10.f, 0.f, 130.f), 0.85f, FMath::FRandRange(0.94f, 1.06f));
 	}
-	Wave->QueueAudio(reinterpret_cast<const uint8*>(Buf.GetData()), Buf.Num() * sizeof(int16));
-	UGameplayStatics::PlaySoundAtLocation(this, Wave, GetActorLocation() + FVector(10.f, 0.f, 130.f));
 }
 
 void APWRHoldingCell::PlayCellDoorSound(bool bLocking)
 {
-	USoundWaveProcedural* Wave = NewObject<USoundWaveProcedural>(this);
-	constexpr int32 SR = 22050;
-	Wave->SetSampleRate(SR);
-	Wave->NumChannels = 1;
-	Wave->Duration = 0.65f;
-	const int32 N = int32(SR * 0.65f);
-	TArray<int16> Buf;
-	Buf.SetNumUninitialized(N);
-	for (int32 i = 0; i < N; ++i)
+	const TCHAR* Path = bLocking
+		? TEXT("/Game/PWRSite/Audio/SFX/sfx_cell_door_close.sfx_cell_door_close")
+		: TEXT("/Game/PWRSite/Audio/SFX/sfx_cell_door_open.sfx_cell_door_open");
+	if (USoundWave* W = LoadObject<USoundWave>(nullptr, Path))
 	{
-		const float T = float(i) / float(SR);
-		// Heavy steel door track rumble (0..0.42s) + resonant iron deadbolt clang at 0.44s (locking) or 0.06s (unlocking)
-		const float SlideEnv = (T < 0.42f) ? FMath::Sin(PI * T / 0.42f) * 0.28f : 0.f;
-		const float Slide = (FMath::Sin(2.f * PI * 92.f * T) * 0.5f + FMath::FRandRange(-0.45f, 0.45f)) * SlideEnv;
-		const float ClangT = bLocking ? 0.44f : 0.05f;
-		const float DtC = FMath::Max(0.f, T - ClangT);
-		const float ClangEnv = (T >= ClangT) ? FMath::Exp(-DtC * 26.f) : 0.f;
-		const float Clang = (FMath::Sin(2.f * PI * 310.f * DtC) * 0.55f
-			+ FMath::Sin(2.f * PI * 780.f * DtC) * 0.35f
-			+ FMath::Sin(2.f * PI * 1420.f * DtC) * 0.20f) * ClangEnv * 0.85f;
-		Buf[i] = (int16)FMath::Clamp((Slide + Clang) * 32767.f, -32767.f, 32767.f);
+		UGameplayStatics::PlaySoundAtLocation(this, W, GetActorLocation() + FVector(10.f, 0.f, 130.f), 0.90f, 1.0f);
 	}
-	Wave->QueueAudio(reinterpret_cast<const uint8*>(Buf.GetData()), Buf.Num() * sizeof(int16));
-	UGameplayStatics::PlaySoundAtLocation(this, Wave, GetActorLocation() + FVector(10.f, 0.f, 130.f));
 }
 
 void APWRHoldingCell::Tick(float Dt)
