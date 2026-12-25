@@ -3536,7 +3536,7 @@ void APWRCharacter::PWRGo(const FString& Place)
 		{TEXT("saf"),        -10.f, -166.f, 10.1f, -90.f},
 		{TEXT("safin"),      -10.f, -148.f, 10.1f, -90.f},
 		{TEXT("yard"),        -3.5f, -131.f, 10.1f, -90.f},
-		{TEXT("carts"),      -55.f,  -18.f, 10.1f, -35.f},
+		{TEXT("carts"),      -26.f,  -26.5f, 10.1f, -90.f},
 		{TEXT("rca2"),       -58.f, -67.35f, 10.1f,   0.f},
 		{TEXT("rca3"),       -58.f,  64.41f, 10.1f,   0.f},
 		{TEXT("gsu"),         73.f,   -9.8f, 10.1f, -90.f},
