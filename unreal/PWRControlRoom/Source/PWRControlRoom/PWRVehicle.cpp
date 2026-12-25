@@ -573,8 +573,8 @@ void APWRVehicle::ApplyKindTuning()
 		WheelFrontX = 88.56f; WheelRearX = -89.64f; WheelTrackY = 50.76f; WheelRadiusCm = 24.84f;
 		HullHalfExtents = FVector(135.0f, 67.0f, 96.1f);
 		DoorHingeLocal = FVector(52.f, -66.f, 0.f);
-		SteerWheelRelPos  = FVector(32.40f, -29.16f, 108.00f);
-		DriverEyeRelPos   = FVector(-19.60f, -29.16f, 148.00f);
+		SteerWheelRelPos  = FVector(42.00f, -29.16f, 96.00f);
+		DriverEyeRelPos   = FVector(-30.00f, -29.16f, 144.00f);
 		TachNeedleRelPos  = FVector::ZeroVector;
 		SpeedNeedleRelPos = FVector::ZeroVector;
 		NumCylinders = 0;
@@ -1148,7 +1148,7 @@ void APWRVehicle::OnCamPressed()
 		Boom->SetRelativeLocation(DriverEyeRelPos);
 		Boom->SetRelativeRotation(FRotator::ZeroRotator);
 		CabinLookYaw = 0.f;
-		CabinLookPitch = -7.f;
+		CabinLookPitch = -2.f;
 		bCabinPreviewHold = false;
 		if (DriverPawn) DriverPawn->SetActorHiddenInGame(true);
 	}
@@ -1414,6 +1414,10 @@ void APWRVehicle::SeatDriverVisibly(APawn* Driver)
 	Driver->AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
 	Driver->SetActorRelativeLocation(GetDriverSeatLocalPos());
 	Driver->SetActorRelativeRotation(FRotator(0.f, 0.f, 0.f));
+	if (APWRCharacter* PChar = Cast<APWRCharacter>(Driver))
+	{
+		PChar->StopActionAnim();
+	}
 	SetCharacterSeatedVisuals(Cast<ACharacter>(Driver), true); // head stays under the roofline
 	Driver->SetActorHiddenInGame(CamMode == 2); // Visible through windows in 3rd-person!
 }
@@ -2200,22 +2204,23 @@ void APWRVehicle::SetCharacterSeatedVisuals(ACharacter* Ch, bool bSeated)
 		// down so feet rest cleanly ON the floorboard — NEVER sticking out beneath EUCs or cars!).
 		M->SetAnimationMode(EAnimationMode::AnimationBlueprint);
 		M->SetAnimInstanceClass(UPWRSeatedAnimInstance::StaticClass());
+		M->InitAnim(true);
 
 		const APWRVehicle* Veh = Cast<APWRVehicle>(Ch->GetAttachParentActor());
 		const float SeatZ = Veh ? Veh->GetDriverSeatLocalPos().Z : 76.f;
 		const FString K = Veh ? Veh->Kind : FString();
 		const bool bCart = Veh && (K == TEXT("cart") || Veh->bIsElectricCart);
 
-		// Floorboard Z in vehicle-local cm (with UPWRSeatedAnimInstance: feet bottoms sit at Mesh Z ≈ +5 cm,
-		// seated hips at Mesh Z ≈ +54 cm, seated head top at Mesh Z ≈ +138 cm).
+		// In UPWRSeatedAnimInstance mesh space (PelvisDrop=16cm): feet sit at +34cm, pelvis at +80cm, head top at +162cm.
+		// Setting MeshOriginZ = FloorZ - 32cm puts feet flat ON FloorZ and pelvis square ON the seat cushion!
 		float FloorZ = 34.f;
 		float UniformScale = 0.94f;
 		float FwdOffsetX = 0.f;
 		if (bCart)
 		{
-			FloorZ = 38.f;        // Tevy EUC floorboard top is ~36 cm -> feet rest cleanly ON floorboard (+42 cm)
-			UniformScale = 0.95f; // natural full human proportions, head sits ~20 cm below canopy roof!
-			FwdOffsetX = -4.f;    // sit snugly back against the EUC backrest cushion
+			FloorZ = 36.f;        // Tevy EUC floorboard = 36cm -> MeshOriginZ = 4cm -> pelvis=80cm ON seat, feet=36cm ON floorboard!
+			UniformScale = 0.95f;
+			FwdOffsetX = -10.f;   // sit snugly back against the EUC backrest cushion
 		}
 		else if (K == TEXT("pickup"))
 		{
@@ -2243,7 +2248,8 @@ void APWRVehicle::SetCharacterSeatedVisuals(ACharacter* Ch, bool bSeated)
 			FloorZ = 34.f;
 			UniformScale = 0.86f;
 		}
-		const float MeshRelZ = FloorZ - SeatZ;
+		const float MeshOriginZ = FloorZ - 32.f;
+		const float MeshRelZ = MeshOriginZ - SeatZ;
 		M->SetRelativeScale3D(FVector(UniformScale, UniformScale, UniformScale));
 		M->SetRelativeLocation(FVector(FwdOffsetX, 0.f, MeshRelZ));
 	}
@@ -4504,7 +4510,7 @@ void APWRVehicle::TickCamera(float Dt)
 		if (!bCabinPreviewHold && CamIdleTimer > 2.4f && Velocity.Size2D() > 140.f)
 		{
 			CabinLookYaw   = FMath::FInterpTo(CabinLookYaw,   0.f,  Dt, 2.8f);
-			CabinLookPitch = FMath::FInterpTo(CabinLookPitch, -7.f, Dt, 2.8f);
+			CabinLookPitch = FMath::FInterpTo(CabinLookPitch, -2.f, Dt, 2.8f);
 		}
 		const float TargetRevAlpha = (bWantReverseCam && !bCabinPreviewHold) ? 1.f : 0.f;
 		ReverseCamAlpha = FMath::FInterpTo(ReverseCamAlpha, TargetRevAlpha, Dt, 6.5f);

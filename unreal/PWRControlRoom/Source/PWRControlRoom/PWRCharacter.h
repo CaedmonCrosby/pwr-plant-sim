@@ -114,6 +114,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsHandcuffed() const { return ArrestStage == EPWRArrestStage::Cuffing || ArrestStage == EPWRArrestStage::EscortFade || ArrestStage == EPWRArrestStage::InHoldingCell; }
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsWearingPrisonClothes() const { return bWearingPrisonClothes; }
 	UFUNCTION(BlueprintPure, Category = "PWR") EPWRArrestStage GetArrestStage() const { return ArrestStage; }
+	APWRNPC* GetDetainingOfficer() const { return DetainingOfficer.Get(); }
 	float GetArrestTimer() const { return ArrestTimer; }
 	float GetArrestStageTotal() const { return ArrestStageTotal; }
 	float GetEscortFadeAlpha() const;

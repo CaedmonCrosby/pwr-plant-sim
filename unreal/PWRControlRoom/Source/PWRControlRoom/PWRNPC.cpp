@@ -666,6 +666,9 @@ FString APWRNPC::GetSpeech() const
 	return FString::Printf(TEXT("%s: \"%s\""), *PersonName, *Line);
 }
 
+static double GWorldVoiceBusyUntil = 0.0;
+static TWeakObjectPtr<APWRNPC> GWorldCurrentSpeaker;
+
 void APWRNPC::SayLine(const FString& Text, const FColor& Col, float Dur)
 {
 	APawn* PP = UGameplayStatics::GetPlayerPawn(this, 0);
@@ -673,6 +676,20 @@ void APWRNPC::SayLine(const FString& Text, const FColor& Col, float Dur)
 	if (Dist > 1400.f) return; // Never spam speech from NPCs out of earshot!
 	if (APWRCharacter* PC = Cast<APWRCharacter>(PP))
 	{
+		// During an arrest, ONLY the detaining officer may speak — bystanders stay quiet!
+		if ((PC->IsArrested() || PC->GetArrestStage() != EPWRArrestStage::None)
+			&& PC->GetDetainingOfficer() && PC->GetDetainingOfficer() != this)
+		{
+			return;
+		}
+		UWorld* W = GetWorld();
+		const double Now = W ? W->GetTimeSeconds() : 0.0;
+		if (Now < GWorldVoiceBusyUntil && GWorldCurrentSpeaker.IsValid() && GWorldCurrentSpeaker.Get() != this)
+		{
+			return;
+		}
+		GWorldCurrentSpeaker = this;
+		GWorldVoiceBusyUntil = Now + FMath::Clamp(Dur, 1.8f, 4.0f);
 		PC->SetOfficerSubtitle(PersonName, Text, Dur);
 	}
 }
@@ -685,14 +702,35 @@ void APWRNPC::SpeakVoiced(const FString& LineId, const FString& DisplayText, con
 
 	UWorld* W = GetWorld();
 	const double Now = W ? W->GetTimeSeconds() : 0.0;
+
+	const bool bIsArrestLine = LineId.StartsWith(TEXT("arrest_")) || LineId.StartsWith(TEXT("saf_"));
+	if (APWRCharacter* PC = Cast<APWRCharacter>(PP))
+	{
+		// During an arrest, silence ALL non-arresting NPCs so only the arresting officer speaks clearly!
+		if (PC->IsArrested() || PC->GetArrestStage() != EPWRArrestStage::None)
+		{
+			if (PC->GetDetainingOfficer() && PC->GetDetainingOfficer() != this)
+			{
+				return;
+			}
+		}
+	}
+
+	// Global single-speaker gate: only ONE NPC speaks at a time across the world (no overlapping crowd chorus!)
+	if (!bIsArrestLine && Now < GWorldVoiceBusyUntil && GWorldCurrentSpeaker.IsValid() && GWorldCurrentSpeaker.Get() != this)
+	{
+		return;
+	}
+
 	// Prevent ambient coworker chatter from overlapping in a robotic chorus
 	const bool bIsAmbient = LineId.StartsWith(TEXT("chat_")) || LineId.StartsWith(TEXT("rain_")) || LineId.StartsWith(TEXT("gawk_"));
-	if (bIsAmbient && (Now - GLastAmbientVoiceTime) < 2.4)
+	if (bIsAmbient && (Now - GLastAmbientVoiceTime) < 3.5)
 	{
 		return;
 	}
 
 	FString ResolvedId = LineId;
+	float ClipDur = 2.2f;
 	if (VoiceAudio && !LineId.IsEmpty())
 	{
 		if (USoundWave* Wave = LoadVoiceClip(VoiceProfile, LineId, W, LineSalt++, &ResolvedId))
@@ -702,10 +740,14 @@ void APWRNPC::SpeakVoiced(const FString& LineId, const FString& DisplayText, con
 			VoiceAudio->SetPitchMultiplier(1.0f);
 			VoiceAudio->SetVolumeMultiplier(1.0f);
 			VoiceAudio->Play();
+			ClipDur = FMath::Clamp(Wave->Duration, 1.2f, 5.5f);
 			LastSpokenLineId = ResolvedId;
 			if (bIsAmbient) GLastAmbientVoiceTime = Now;
 		}
 	}
+
+	GWorldCurrentSpeaker = this;
+	GWorldVoiceBusyUntil = Now + ClipDur + 1.0;
 
 	if (W && !ResolvedId.IsEmpty())
 	{
@@ -1405,26 +1447,69 @@ FVector APWRNPC::AvoidSteer(const FVector& DesiredDir) const
 {
 	UWorld* W = GetWorld();
 	if (!W || DesiredDir.IsNearlyZero()) return DesiredDir;
-	const FVector Start = GetActorLocation() + FVector(0, 0, 15.f);
+	const FVector MyLoc = GetActorLocation();
+	const FVector Start = MyLoc + FVector(0, 0, 15.f);
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(PWRNPCAvoid), false, this);
 	FHitResult Hit;
 	const float Probe = 135.f;
-	if (!W->SweepSingleByChannel(Hit, Start, Start + DesiredDir * Probe, FQuat::Identity,
-		ECC_WorldStatic, FCollisionShape::MakeSphere(30.f), Q))
+
+	// Gentle crowd separation so NPCs don't pile up & twitch inside corners together
+	FVector Sep = FVector::ZeroVector;
+	for (TActorIterator<APWRNPC> It(W); It; ++It)
 	{
-		return DesiredDir;
-	}
-	const float Angles[] = {35.f, -35.f, 70.f, -70.f, 110.f, -110.f};
-	for (float Deg : Angles)
-	{
-		const FVector Cand = DesiredDir.RotateAngleAxis(Deg, FVector::UpVector);
-		if (!W->SweepSingleByChannel(Hit, Start, Start + Cand * Probe, FQuat::Identity,
-			ECC_WorldStatic, FCollisionShape::MakeSphere(30.f), Q))
+		const APWRNPC* Other = *It;
+		if (!Other || Other == this) continue;
+		FVector Diff = MyLoc - Other->GetActorLocation();
+		Diff.Z = 0.f;
+		const float D2 = Diff.SizeSquared();
+		if (D2 > 1.f && D2 < 95.f * 95.f)
 		{
-			return Cand;
+			const float D = FMath::Sqrt(D2);
+			Sep += (Diff / D) * ((95.f - D) / 95.f) * 0.65f;
 		}
 	}
-	return DesiredDir.RotateAngleAxis(150.f, FVector::UpVector);
+
+	FVector GoalDir = (DesiredDir + Sep).GetSafeNormal2D();
+	if (GoalDir.IsNearlyZero()) GoalDir = DesiredDir.GetSafeNormal2D();
+
+	FVector Chosen = GoalDir;
+	if (W->SweepSingleByChannel(Hit, Start, Start + GoalDir * Probe, FQuat::Identity,
+		ECC_WorldStatic, FCollisionShape::MakeSphere(30.f), Q))
+	{
+		// Commit to LastAvoidSign side first so NPCs smoothly wrap around corners instead of oscillating +35/-35!
+		const float S = (LastAvoidSign >= 0.f) ? 1.f : -1.f;
+		const float Angles[] = { 35.f * S, 70.f * S, 110.f * S, -35.f * S, -70.f * S, -110.f * S };
+		bool bFound = false;
+		for (float Deg : Angles)
+		{
+			const FVector Cand = GoalDir.RotateAngleAxis(Deg, FVector::UpVector);
+			if (!W->SweepSingleByChannel(Hit, Start, Start + Cand * Probe, FQuat::Identity,
+				ECC_WorldStatic, FCollisionShape::MakeSphere(30.f), Q))
+			{
+				Chosen = Cand;
+				LastAvoidSign = (Deg >= 0.f) ? 1.f : -1.f;
+				bFound = true;
+				break;
+			}
+		}
+		if (!bFound)
+		{
+			Chosen = GoalDir.RotateAngleAxis(150.f * S, FVector::UpVector);
+		}
+	}
+
+	// Smooth steering direction across frames to eliminate rapid left/right twitching
+	if (SmoothedSteerDir.IsNearlyZero())
+	{
+		SmoothedSteerDir = Chosen;
+	}
+	else
+	{
+		const float Dt = FMath::Clamp(W->GetDeltaSeconds(), 0.005f, 0.1f);
+		SmoothedSteerDir = FMath::VInterpTo(SmoothedSteerDir, Chosen, Dt, 6.5f).GetSafeNormal2D();
+		if (SmoothedSteerDir.IsNearlyZero()) SmoothedSteerDir = Chosen;
+	}
+	return SmoothedSteerDir;
 }
 
 void APWRNPC::Tick(float Dt)
@@ -2036,21 +2121,32 @@ void APWRNPC::Tick(float Dt)
 	}
 	AddMovementInput(AvoidSteer(To / Dist), 1.f);
 
-	if (FVector::Dist2D(Cur, LastPos) < 12.f * Dt)
+	// Net-displacement stuck detection over 1.5s windows (defeats back-and-forth corner twitching!)
+	if (ProgressAnchor.IsNearlyZero()) ProgressAnchor = Cur;
+	ProgressTimer += Dt;
+	if (ProgressTimer >= 1.5f)
 	{
-		StuckT += Dt;
-		if (StuckT > 4.5f)
+		const float NetMoved = FVector::Dist2D(Cur, ProgressAnchor);
+		ProgressAnchor = Cur;
+		ProgressTimer = 0.f;
+		if (NetMoved < 75.f)
 		{
-			StopIdx = (StopIdx + 1) % Stops.Num();
+			StuckT += 1.5f;
+			if (StuckT >= 3.0f)
+			{
+				StopIdx = (StopIdx + 1) % Stops.Num();
+				StuckT = 0.f;
+				LastAvoidSign = -LastAvoidSign;
+				SmoothedSteerDir = FVector::ZeroVector;
+				UpdateTag();
+			}
+		}
+		else
+		{
 			StuckT = 0.f;
-			UpdateTag();
 		}
 	}
-	else
-	{
-		StuckT = 0.f;
-		LastPos = Cur;
-	}
+	LastPos = Cur;
 }
 
 void APWRNPC::TickRoleDwellBehavior(float Dt)

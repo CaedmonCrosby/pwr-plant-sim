@@ -158,8 +158,8 @@ def _road_prep(r):
     if len(P0) > 2 and polyline_len(P0) / (len(P0) - 1) > 22:
         P0 = [(p[0], p[1]) for p in catmull(P0, 5)]
     P_all = dens(P0, 4.0)
-    # hand-built plant ground (pad, switchyard bench, ISFSI) + graded access-road bluff box are never touched by OSM stubs
-    ACCESS_BLUFF = (-166.0, -76.0, -256.0, -150.0)
+    # hand-built plant ground (pad, switchyard bench, ISFSI) + inner bluff box (leaves OSM mesa service road at x=-162 intact!)
+    ACCESS_BLUFF = (-156.0, -76.0, -248.0, -150.0)
     runs, cur = [], []
     for p in P_all:
         valid = (inside(*p)
@@ -260,8 +260,8 @@ def plan_corridors():
         hf.add_corridor(P, z, d['w'] / 2 + (1.5 if small else 3.0), flat=flat_w, blend=9.0 if small else 15.0)
         d['zprof'] = z
         n += 1
-    # the graded access road into the plant (smooth Catmull spline + wide corridor so zero hillside pokes through asphalt!)
-    ac_ctrl = [(-162.0, -250.0), (-124.0, -238.0), (-102.0, -214.0), (-88.0, -189.0), (-84.0, -168.0)]
+    # the graded access road into the plant (connects OSM mesa road 29 at (-162.5,-255) smoothly to proad at (-74,-168)!)
+    ac_ctrl = [(-162.5, -255.0), (-154.0, -246.0), (-124.0, -234.0), (-102.0, -210.0), (-88.0, -182.0), (-82.0, -170.0), (-74.0, -168.0)]
     ac = dens([(p[0], p[1]) for p in catmull(ac_ctrl, 6)], 3.0)
     z_ac = smooth(hz(ac), 5)
     # Clamp bottom 22 m of access corridor down to PAD grade (Z - 0.04) so its round stamp cap NEVER bulges above proad / BULB_W!
@@ -321,6 +321,7 @@ def build_roads(rng):
             emit('GRoad', P3, w, mat, skirt=0.60, skirt_w=0.65, skirt_mat='dirt', ground_fn=_ground_many)
         OCC.line(P, w / 2 + 2.5)
         nroad += 1
+        OCC.line(P, w * 0.5 + 2.5)
         zm = 0.024
         if paved:
             if hw == 'motorway':
@@ -865,6 +866,19 @@ def build_buildings(rng):
         if not inside(cx, cy):
             continue
         if inbox(cx, cy, PLANT) or inbox(cx, cy, BENCH) or inbox(cx, cy, ISFSI):
+            continue
+        # Never spawn an OSM building overlapping any road corridor!
+        _bld_on_rd = False
+        for d_rd in ROAD_PREP:
+            if d_rd['bridge']:
+                continue
+            RP = np.asarray(d_rd['P'], dtype=np.float64)
+            rw = d_rd['w'] * 0.5 + 4.5
+            if RP[:, 0].min() - rw <= cx <= RP[:, 0].max() + rw and RP[:, 1].min() - rw <= cy <= RP[:, 1].max() + rw:
+                if float(np.min(np.hypot(RP[:, 0] - cx, RP[:, 1] - cy))) < rw:
+                    _bld_on_rd = True
+                    break
+        if _bld_on_rd:
             continue
         if hf.sea_sdf(np.array([cx]), np.array([cy]))[0] > -4:
             continue

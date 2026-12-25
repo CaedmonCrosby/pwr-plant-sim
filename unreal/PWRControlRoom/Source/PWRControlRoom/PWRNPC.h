@@ -194,6 +194,10 @@ protected:
 	float BaseDwellYaw = 0.f;
 	float StuckT = 0.f;
 	FVector LastPos = FVector::ZeroVector;
+	FVector ProgressAnchor = FVector::ZeroVector;
+	float ProgressTimer = 0.f;
+	mutable FVector SmoothedSteerDir = FVector::ZeroVector;
+	mutable float LastAvoidSign = 1.f;
 
 	UPROPERTY(Replicated) bool bRagdoll = false;
 	float RagdollLeft = 0.f;

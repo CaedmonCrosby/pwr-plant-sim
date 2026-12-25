@@ -220,11 +220,10 @@ def proad(pts, w=9.0, kind='plant', flat=Z, sidewalk=False):
     world.road(ASP, MRK, pts, w, kind, 6.0, 0.04, flat=flat, sidewalk=sidewalk)
 
 
-# graded access road from the mesa service road down to the plant (smooth Catmull spline matching hf.CUTS corridor,
-# smoothly blended into exact Z + 0.04 at (-84, -168) with ZERO cliff step!)
-_ac_ctrl = [(-162.0, -250.0), (-124.0, -238.0), (-102.0, -214.0), (-88.0, -189.0), (-84.0, -168.0)]
-world.road(ASP, MRK, [(p[0], p[1]) for p in catmull(_ac_ctrl, 6)], 8.2, 'plant', 3.0, 0.075, flat=None, sidewalk=False, swin=5, end_z=Z + 0.04)
-proad([(-84.0, -168.0), (-60.0, -168.0), (-40.0, -168.0), (40.0, -168.0), (104.0, -168.0)], 9.6)
+# graded access road from OSM mesa road 29 (-162.5,-255) down to plant north road (-74,-168), tangent & flush at Z+0.04!
+_ac_ctrl = [(-162.5, -255.0), (-154.0, -246.0), (-124.0, -234.0), (-102.0, -210.0), (-88.0, -182.0), (-82.0, -170.0), (-74.0, -168.0)]
+world.road(ASP, MRK, [(p[0], p[1]) for p in catmull(_ac_ctrl, 6)], 9.2, 'plant', 3.0, 0.075, flat=None, sidewalk=False, swin=5, end_z=Z + 0.04)
+proad([(-74.0, -168.0), (-60.0, -168.0), (-40.0, -168.0), (40.0, -168.0), (104.0, -168.0)], 9.2)
 # Pedestrian crosswalk across main access road right into SAF North entrance plaza!
 yard._crosswalk(MRK, -10.0, -168.0, w=3.6, span=8.8, rot=math.pi / 2, z=Z + 0.064)
 # Wide smooth turn-around bulbs (R=11.5 m, AI turn radius 8.2 m, seated slightly below proad top -> ZERO Z-fighting!)

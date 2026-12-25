@@ -39,8 +39,8 @@ def _catmull_2d(pts, sub=6):
     out.append(pts[-1])
     return out
 
-# graded access road from the mesa service road down to the plant north gate — exact Catmull match to build_all._ac_ctrl!
-_AC_CTRL = [(-162.0, -250.0), (-124.0, -238.0), (-102.0, -214.0), (-88.0, -189.0), (-84.0, -168.0)]
+# graded access road from the mesa service road (OSM road 29 at x=-162.5, y=-255) down to plant north road (-74, -168)
+_AC_CTRL = [(-162.5, -255.0), (-154.0, -246.0), (-124.0, -234.0), (-102.0, -210.0), (-88.0, -182.0), (-82.0, -170.0), (-74.0, -168.0)]
 CUTS = [dict(pts=_catmull_2d(_AC_CTRL, 6) + [(-55.0, -168.0)], w=11.0, blend=16.0, ze=PLANT_GRADE_REAL + OFFSET)]
 # extent of the generated terrain mesh
 GX0, GX1, GY0, GY1, STEP = -2200.0, 900.0, -2400.0, 2400.0, 6.0

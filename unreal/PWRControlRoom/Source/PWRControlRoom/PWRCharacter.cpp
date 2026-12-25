@@ -2217,6 +2217,11 @@ void APWRCharacter::StopActionAnim()
 	if (!bPlayingActionAnim) return;
 	bPlayingActionAnim = false;
 	ActionAnimTimer = 0.f;
+	// Never overwrite UPWRSeatedAnimInstance while seated inside a vehicle!
+	if (Cast<APWRVehicle>(GetAttachParentActor()) != nullptr)
+	{
+		return;
+	}
 	if (USkeletalMeshComponent* M = GetMesh())
 	{
 		M->SetPlayRate(1.f);

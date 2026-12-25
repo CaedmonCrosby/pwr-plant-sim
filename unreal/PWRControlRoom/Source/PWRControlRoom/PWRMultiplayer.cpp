@@ -114,6 +114,22 @@ void UPWRGameInstance::Init()
 	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &UPWRGameInstance::OnPostLoadMapWithWorld);
 	ShowLoadingScreenNow(TEXT("LOADING SAN ONOFRE GENERATING STATION..."));
 
+	// Ensure standalone game always opens in borderless WindowedFullscreen at native desktop resolution
+	// so Windows DPI scaling NEVER clips the game window outside the monitor!
+	if (!GIsEditor)
+	{
+		if (UGameUserSettings* GUS = UGameUserSettings::GetGameUserSettings())
+		{
+			const FIntPoint DeskRes = GUS->GetDesktopResolution();
+			if (DeskRes.X >= 640 && DeskRes.Y >= 480)
+			{
+				GUS->SetScreenResolution(DeskRes);
+			}
+			GUS->SetFullscreenMode(EWindowMode::WindowedFullscreen);
+			GUS->ApplyResolutionSettings(false);
+		}
+	}
+
 	// Automatic Graphics Settings Selection (runs once on first launch, or restores saved user preset)
 	LoadOrAutoDetectGraphics();
 
