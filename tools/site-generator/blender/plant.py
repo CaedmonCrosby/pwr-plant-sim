@@ -845,9 +845,17 @@ def build_turbine(mb, cx, cy, rng, mirror=1, steam=True):
 
 
 def build_diesel(mb, cx, cy, rng):
-    sx, sy, H = 30.0, 14.0, 12.0
+    sx, sy, H = 30.0, 10.0, 12.0
     ops = [O('S', -9, 3.0, 3.2), O('N', 8, 3.0, 3.2), O('W', 0, 5.0, 4.5), O('E', 0, 3.0, 3.2)]
     shell(mb, cx, cy, sx, sy, Z, H, 0.45, 'concrete', 0.0, ops=ops, parapet=0.8)
+    # Road-facing entrance (local north). Door leaf is a runtime actor; this is the frame, canopy, and sign.
+    box(mb, cx + 8.0, cy + sy / 2 + 0.08, Z, 3.3, 0.18, 0.16, 'steel_dark')
+    box(mb, cx + 8.0 - 1.55, cy + sy / 2 + 0.08, Z, 0.18, 0.18, 3.25, 'steel_dark')
+    box(mb, cx + 8.0 + 1.55, cy + sy / 2 + 0.08, Z, 0.18, 0.18, 3.25, 'steel_dark')
+    box(mb, cx + 8.0, cy + sy / 2 + 0.08, Z + 3.18, 3.4, 0.20, 0.22, 'steel_dark')
+    box(mb, cx + 8.0, cy + sy / 2 + 1.15, Z + 3.35, 4.2, 2.2, 0.16, 'steel_dark')
+    sign(mb, "EMERGENCY DIESEL GENERATOR", cx + 8.0, cy + sy / 2 + 0.22, Z + 3.55, 4.4, 0.36, 90.0,
+         bg='paint_black', fg='paint_yellow', border='paint_yellow')
     for k in range(2):
         xx = cx - 7.0 + k * 11.0
         box(mb, xx, cy, Z, 7.0, 2.6, 0.8, 'concrete')
@@ -858,10 +866,10 @@ def build_diesel(mb, cx, cy, rng):
         for q in range(4):
             tube(mb, [(xx - 2.0 + q * 0.7, cy + 1.0, Z + 3.4), (xx - 2.0 + q * 0.7, cy + 1.0, Z + 5.0), (xx - 2.0 + q * 0.7, cy + 4.0, Z + 5.0)], 0.12, 6, 'steel')
         tube(mb, [(xx + 0.5, cy - 1.2, Z + 3.0), (xx + 0.5, cy - 4.5, Z + 3.0), (xx + 0.5, cy - 4.5, Z + H + 4.5)], 0.45, 12, 'steel_dark')
-    tank_v(mb, cx + 10.5, cy + 3.5, Z, 0.8, 2.5, 'steel', base=False, ladder=False)
-    cabinet_row(mb, cx + 9.0, cy - 5.5, Z, 4, 0.0, 0.9, 0.8, 2.2)
-    fire_cabinet(mb, cx - 14.3, cy - 4.0, Z + 1.05, yaw_deg=0.0)
-    ceiling_lights(mb, cx - 13.0, cy - 5.0, cx + 13.0, cy + 5.0, Z + H - 0.1, 4, 2, i=1600.0, r=1000.0, every=2)
+    tank_v(mb, cx + 10.5, cy + 3.2, Z, 0.8, 2.5, 'steel', base=False, ladder=False)
+    cabinet_row(mb, cx + 9.0, cy - 3.6, Z, 4, 0.0, 0.9, 0.8, 2.2)
+    fire_cabinet(mb, cx - 14.3, cy - 3.4, Z + 1.05, yaw_deg=0.0)
+    ceiling_lights(mb, cx - 13.0, cy - 3.6, cx + 13.0, cy + 3.6, Z + H - 0.1, 4, 2, i=1600.0, r=1000.0, every=2)
 
 
 def build_intake(mb, cx_pump=252.0, cy_c=116.0, dx=0.0):

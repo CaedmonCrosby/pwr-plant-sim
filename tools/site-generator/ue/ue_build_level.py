@@ -393,9 +393,9 @@ try:
         # Two carts also have real internal Protected Area work-route loops for NPC plant workers!
         n_carts = 0
         cart_work_loop = [
-            V(-43.0, -134.0, 10.06), V(-43.0, -93.0, 10.06), V(-56.0, -93.0, 10.06),
-            V(-56.0,  -28.0, 10.06), V( -2.5, -28.0, 10.06), V( -2.5,  28.0, 10.06),
-            V(-56.0,   28.0, 10.06), V(-56.0,  93.0, 10.06), V(-43.0,  93.0, 10.06),
+            V(-43.0, -134.0, 10.06), V(-43.0, -93.0, 10.06), V(-61.2, -93.0, 10.06),
+            V(-61.2,  -28.0, 10.06), V( -2.5, -28.0, 10.06), V( -2.5,  28.0, 10.06),
+            V(-61.2,   28.0, 10.06), V(-61.2,  93.0, 10.06), V(-43.0,  93.0, 10.06),
             V(-43.0,  134.0, 10.06), V(101.5, 134.0, 10.06), V(101.5,-140.5, 10.06),
             V(  8.0, -140.5, 10.06),
         ]
@@ -405,7 +405,7 @@ try:
             if a:
                 n_carts += 1
         # Spawn 2 active work-duty utility carts driven by plant technicians doing real equipment stops!
-        for k_wc, (cx_w, cy_w, yaw_w) in enumerate(((-43.0, -112.0, -90.0), (-56.0, 56.0, -90.0))):
+        for k_wc, (cx_w, cy_w, yaw_w) in enumerate(((-42.2, -90.0, -90.0), (-61.2, 56.0, -90.0))):
             a = _setup_car(V(cx_w, cy_w, 10.06), unreal.Rotator(0, 0, yaw_w),
                            "cart", "car_yellow" if k_wc == 0 else "car_white", "UtilityCart_Worker_%02d" % k_wc)
             if a:

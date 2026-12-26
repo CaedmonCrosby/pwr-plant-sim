@@ -335,14 +335,11 @@ def _rca_vestibule(mb, cx, cy, rot_deg=0.0, label="UNIT 2 RCA ACCESS CONTROL"):
     for py in (-1.95, 1.95):
         box(loc, -sx / 2 - 1.55, py, 0.0, 0.14, 0.14, 2.95, 'steel_dark')
     box(loc, -sx / 2 - 0.85, 0.0, 2.84, 0.85, 2.2, 0.03, 'lamp')
-    # Brushed aluminum storefront door frames + propped-open glass double doors (wide clear passage!)
+    # Brushed aluminum storefront frames. Door leaves are runtime actors and stay shut until badge/HP release.
     for ex_d, sgn_d in ((-sx / 2, -1.0), (sx / 2, 1.0)):
         box(loc, ex_d, -1.52, 0.0, 0.32, 0.10, 2.62, 'mcr_trim_alum')
         box(loc, ex_d,  1.52, 0.0, 0.32, 0.10, 2.62, 'mcr_trim_alum')
         box(loc, ex_d,  0.0,  2.58, 0.32, 3.12, 0.10, 'mcr_trim_alum')
-        for py in (-1.36, 1.36):
-            box(loc, ex_d - sgn_d * 0.55, py, 0.02, 1.05, 0.06, 2.40, 'mcr_trim_alum')
-            box(loc, ex_d - sgn_d * 0.55, py, 0.22, 0.88, 0.03, 1.95, 'glass')
 
     # Clean interior floor (+3.5 cm), acoustic ceiling, recessed LEDs & radiation boundary stripes
     box2(loc, -sx / 2 + 0.24, -sy / 2 + 0.24, sx / 2 - 0.24, sy / 2 - 0.24, 0.0, 0.035, 'tile_floor')
@@ -430,12 +427,12 @@ def build_protected_area_yard(sb, asp, mrk, rng):
     for (ix, iy, wx, wy) in (
         (-43.0, -140.5,  8.4,  8.2),   # Sally Port spur x North PA Ave
         (-43.0,  -93.0,  8.4,  8.2),   # Sally Port spur x U2 North cross
-        (-56.0,  -93.0,  8.2,  8.2),   # West Blvd x U2 North cross
-        (-56.0,  -28.0,  8.2,  8.4),   # West Blvd x Control North Plaza Blvd
+        (-61.2,  -93.0,  8.2,  8.2),   # West Blvd x U2 North cross
+        (-61.2,  -28.0,  8.2,  8.4),   # West Blvd x Control North Plaza Blvd
         ( -2.5,  -28.0,  7.4,  8.4),   # Central Spine x Control North Plaza Blvd
-        (-56.0,   28.0,  8.2,  8.4),   # West Blvd x Control South Plaza Blvd
+        (-61.2,   28.0,  8.2,  8.4),   # West Blvd x Control South Plaza Blvd
         ( -2.5,   28.0,  7.4,  8.4),   # Central Spine x Control South Plaza Blvd
-        (-56.0,   93.0,  8.2,  8.2),   # West Blvd x U3 South cross
+        (-61.2,   93.0,  8.2,  8.2),   # West Blvd x U3 South cross
         (-43.0,   93.0,  8.4,  8.2),   # U3 South cross x South Spur
         (-43.0,  134.0,  8.4,  8.4),   # South Spur x South PA Ave
         (101.5, -140.5,  8.0,  8.2),   # East Coastal Rd x North PA Ave
@@ -451,22 +448,22 @@ def build_protected_area_yard(sb, asp, mrk, rng):
     _road_strip(asp, mrk, -43.0, -140.5, -19.0, -140.5, w=6.6, trim0=4.3, trim1=0.4)
     _road_strip(asp, mrk,   0.5, -140.5, 101.5, -140.5, w=6.6, trim0=0.4, trim1=4.1)
     # U2 Cross Link (-56..-43 at y=-93) & West Perimeter Blvd (-93..-28)
-    _road_strip(asp, mrk, -56.0,  -93.0, -43.0,  -93.0, w=6.6, trim0=4.1, trim1=4.3)
-    _road_strip(asp, mrk, -56.0,  -93.0, -56.0,  -28.0, w=6.6, trim0=4.1, trim1=4.3)
+    _road_strip(asp, mrk, -61.2,  -93.0, -43.0,  -93.0, w=6.4, trim0=4.1, trim1=4.3)
+    _road_strip(asp, mrk, -61.2,  -93.0, -61.2,  -28.0, w=6.4, trim0=4.1, trim1=4.3)
     # Control North Plaza Blvd (split at Central Spine x=-2.5)
-    _road_strip(asp, mrk, -56.0,  -28.0,  -2.5,  -28.0, w=6.8, trim0=4.2, trim1=3.8)
+    _road_strip(asp, mrk, -61.2,  -28.0,  -2.5,  -28.0, w=6.8, trim0=4.2, trim1=3.8)
     _road_strip(asp, mrk,  -2.5,  -28.0,  10.0,  -28.0, w=6.8, trim0=3.8, trim1=0.5)
     # Control South Plaza Blvd (split at Central Spine x=-2.5)
-    _road_strip(asp, mrk, -56.0,   28.0,  -2.5,   28.0, w=6.8, trim0=4.2, trim1=3.8)
+    _road_strip(asp, mrk, -61.2,   28.0,  -2.5,   28.0, w=6.8, trim0=4.2, trim1=3.8)
     _road_strip(asp, mrk,  -2.5,   28.0,  10.0,   28.0, w=6.8, trim0=3.8, trim1=0.5)
     # Central North-South Spine between Control Bldg (x=-7) and Radwaste (x=+2)
     _road_strip(asp, mrk,  -2.5,  -28.0,  -2.5,   28.0, w=5.6, center_yellow=False, trim0=4.3, trim1=4.3)
     # West Perimeter Blvd South (28 -> 93) & U3 Cross Link (-56..-43 at y=+93) & South Spur (93 -> 134)
-    _road_strip(asp, mrk, -56.0,   28.0, -56.0,   93.0, w=6.6, trim0=4.3, trim1=4.1)
-    _road_strip(asp, mrk, -56.0,   93.0, -43.0,   93.0, w=6.6, trim0=4.1, trim1=4.3)
+    _road_strip(asp, mrk, -61.2,   28.0, -61.2,   93.0, w=6.4, trim0=4.3, trim1=4.1)
+    _road_strip(asp, mrk, -61.2,   93.0, -43.0,   93.0, w=6.4, trim0=4.1, trim1=4.3)
     _road_strip(asp, mrk, -43.0,   93.0, -43.0,  134.0, w=6.6, trim0=4.2, trim1=4.3)
     # South PA Perimeter Avenue (split cleanly at x=-43)
-    _road_strip(asp, mrk, -56.0,  134.0, -43.0,  134.0, w=6.8, trim0=0.4, trim1=4.3)
+    _road_strip(asp, mrk, -61.2,  134.0, -43.0,  134.0, w=6.8, trim0=0.4, trim1=4.3)
     _road_strip(asp, mrk, -43.0,  134.0, 101.5,  134.0, w=6.8, trim0=4.3, trim1=4.1)
     # East Coastal Service Road (x=+101.5, -140.5 -> +134.0)
     _road_strip(asp, mrk, 101.5, -140.5, 101.5,  134.0, w=6.4, trim0=4.2, trim1=4.3)

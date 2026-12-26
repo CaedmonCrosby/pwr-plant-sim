@@ -6,6 +6,7 @@
 #include "PWRWeather.h"
 #include "PWRSecurityPortal.h"
 #include "PWRGateArm.h"
+#include "PWRContainmentAccess.h"
 #include "PWRLadder.h"
 #include "PWRHUD.h"
 #include "PWRMultiplayer.h"
@@ -474,6 +475,14 @@ void APWRCharacter::ServerTeleportToPlace_Implementation(const FString& Place)
 	PWRGo(Place);
 }
 
+void APWRCharacter::ServerContainmentInteract_Implementation()
+{
+	if (APWRContainmentAccess* Access = APWRContainmentAccess::Find(GetWorld()))
+	{
+		Access->TryInteract(this);
+	}
+}
+
 void APWRCharacter::ServerRequestEnterVehicle_Implementation(APWRVehicle* Vehicle, bool bHijack)
 {
 	if (!Vehicle || Vehicle->bWrecked) return;
@@ -862,6 +871,7 @@ void APWRCharacter::BeginPlay()
 	}
 	APWRSecurityPortal::EnsureSAFPortalsSpawned(GetWorld());
 	APWRGateArm::EnsureSallyPortGatesSpawned(GetWorld());
+	APWRContainmentAccess::EnsureSpawned(GetWorld());
 }
 
 void APWRCharacter::SelectOrToggleSlot(int32 Slot1To6)
@@ -1864,6 +1874,12 @@ FString APWRCharacter::GetInteractPrompt() const
 		}
 	}
 
+	if (APWRContainmentAccess* Access = APWRContainmentAccess::Find(GetWorld()))
+	{
+		const FString AP = Access->GetInteractPromptFor(this);
+		if (!AP.IsEmpty()) return AP;
+	}
+
 	for (TActorIterator<APWRNPC> It(GetWorld()); It; ++It)
 	{
 		if (It->IsSeatedInCar() || It->IsRagdolling()) continue;
@@ -1944,6 +1960,16 @@ void APWRCharacter::OnInteract()
 		if (FVector::Dist2D(It->GetActorLocation(), MyLoc) < 520.f)
 		{
 			if (It->TryBadgeScan(this)) return;
+		}
+	}
+
+	if (APWRContainmentAccess* Access = APWRContainmentAccess::Find(GetWorld()))
+	{
+		if (!Access->GetInteractPromptFor(this).IsEmpty())
+		{
+			if (!HasAuthority()) ServerContainmentInteract();
+			else Access->TryInteract(this);
+			return;
 		}
 	}
 
@@ -2853,13 +2879,23 @@ void APWRCharacter::TriggerArrest(APWRNPC* ArrestingOfficer, const FString& Reas
 	{
 		bRagdoll = false;
 		RagdollLeft = 0.f;
-		if (USkeletalMeshComponent* M = GetMesh())
-		{
-			M->SetSimulatePhysics(false);
-			M->AttachToComponent(GetCapsuleComponent(), FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-			M->SetRelativeLocation(FVector(0, 0, -96.f));
-			M->SetRelativeRotation(FRotator(0, -90.f, 0));
-		}
+	}
+	// A security takedown turns capsule collision off. Arrest used to clear the ragdoll
+	// without turning collision back on, so the player fell through the cell and the world.
+	SetActorEnableCollision(true);
+	if (GetCapsuleComponent())
+	{
+		GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	}
+	if (USkeletalMeshComponent* M = GetMesh())
+	{
+		M->SetAllBodiesSimulatePhysics(false);
+		M->SetAllBodiesPhysicsBlendWeight(0.f);
+		M->SetSimulatePhysics(false);
+		M->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		M->AttachToComponent(GetCapsuleComponent(), FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		M->SetRelativeLocation(FVector(0, 0, -96.f));
+		M->SetRelativeRotation(FRotator(0, -90.f, 0));
 	}
 
 	// Snap visible 3D handcuffs onto both wrists + holster tools + play metallic ratchet sound!
@@ -2947,9 +2983,24 @@ void APWRCharacter::TickArrestSequence(float Dt)
 			if (APWRHoldingCell* Cell = APWRHoldingCell::GetOrSpawn(GetWorld()))
 			{
 				ActiveHoldingCell = Cell;
-				const FVector CellPos = Cell->GetCellInteriorSpawn();
+				FVector CellPos = Cell->GetCellInteriorSpawn();
 				const FVector GuardPos = Cell->GetGuardPostLocation();
+				SetActorEnableCollision(true);
+				if (GetCapsuleComponent())
+				{
+					GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+				}
+				FHitResult FloorHit;
+				FCollisionQueryParams FloorQ(SCENE_QUERY_STAT(PWRCellFloor), false, this);
+				if (GetWorld()->LineTraceSingleByChannel(FloorHit, CellPos + FVector(0.f, 0.f, 180.f), CellPos - FVector(0.f, 0.f, 420.f), ECC_WorldStatic, FloorQ))
+				{
+					CellPos.Z = FloorHit.ImpactPoint.Z + 94.f;
+				}
 				SetActorLocation(CellPos, false, nullptr, ETeleportType::TeleportPhysics);
+				if (GetCharacterMovement())
+				{
+					GetCharacterMovement()->Velocity = FVector::ZeroVector;
+				}
 				// Face West (-X, Yaw 180) right toward the steel prison bars, Booking Desk property bin, and Security Officer!
 				const FRotator FaceBars(0.f, 180.f, 0.f);
 				SetActorRotation(FaceBars);
@@ -3010,9 +3061,28 @@ void APWRCharacter::TickArrestSequence(float Dt)
 		// Safety tether in case physics ever clips a player past the locked bars
 		if (APWRHoldingCell* Cell = ActiveHoldingCell.Get())
 		{
-			if (Cell->IsCellLocked() && !Cell->IsPointInsideCell(GetActorLocation()))
+			const FVector Here = GetActorLocation();
+			const bool bFellThrough = Here.Z < Cell->GetActorLocation().Z - 40.f;
+			if (Cell->IsCellLocked() && (!Cell->IsPointInsideCell(Here) || bFellThrough))
 			{
-				SetActorLocation(Cell->GetCellInteriorSpawn(), false, nullptr, ETeleportType::TeleportPhysics);
+				SetActorEnableCollision(true);
+				if (GetCapsuleComponent())
+				{
+					GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+				}
+				FVector Back = Cell->GetCellInteriorSpawn();
+				FHitResult FloorHit;
+				FCollisionQueryParams FloorQ(SCENE_QUERY_STAT(PWRCellRecover), false, this);
+				if (GetWorld()->LineTraceSingleByChannel(FloorHit, Back + FVector(0.f, 0.f, 180.f), Back - FVector(0.f, 0.f, 420.f), ECC_WorldStatic, FloorQ))
+				{
+					Back.Z = FloorHit.ImpactPoint.Z + 94.f;
+				}
+				SetActorLocation(Back, false, nullptr, ETeleportType::TeleportPhysics);
+				if (GetCharacterMovement())
+				{
+					GetCharacterMovement()->Velocity = FVector::ZeroVector;
+					GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+				}
 			}
 		}
 		if (ArrestTimer <= 0.f)
@@ -3207,6 +3277,36 @@ void APWRCharacter::Tick(float Dt)
 			PWRRecoverRagdoll(this);
 		}
 		return;
+	}
+
+	// Standing collision must stay on. If it was left off, the player falls through the world
+	// and walking, jumping, or waiting does not put them back on the ground.
+	// A driver or passenger is supposed to have collision off while seated. Turning it back on
+	// makes the chase camera hit the seated body and collapse into the vehicle.
+	const bool bSeatedInVehicle = IsPassengerInVehicle() || Cast<APWRVehicle>(GetAttachParentActor()) != nullptr;
+	if (!bSeatedInVehicle && GetCapsuleComponent()
+		&& GetCapsuleComponent()->GetCollisionEnabled() == ECollisionEnabled::NoCollision)
+	{
+		SetActorEnableCollision(true);
+		GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	}
+	if (HasAuthority() && !bFlying && !bOnLadder && !bSeatedInVehicle && GetCharacterMovement()
+		&& GetCharacterMovement()->IsFalling() && GetActorLocation().Z < 400.f)
+	{
+		const FVector Loc = GetActorLocation();
+		FHitResult GroundHit;
+		FCollisionQueryParams GroundQ(SCENE_QUERY_STAT(PWRFallThrough), false, this);
+		const FVector TraceStart(Loc.X, Loc.Y, FMath::Max(Loc.Z + 250.f, 2800.f));
+		const FVector TraceEnd(Loc.X, Loc.Y, -2500.f);
+		const bool bHit = GetWorld()->LineTraceSingleByChannel(GroundHit, TraceStart, TraceEnd, ECC_WorldStatic, GroundQ);
+		if (bHit && Loc.Z + 30.f < GroundHit.ImpactPoint.Z)
+		{
+			FVector Safe = Loc;
+			Safe.Z = GroundHit.ImpactPoint.Z + 94.f;
+			SetActorLocation(Safe, false, nullptr, ETeleportType::TeleportPhysics);
+			GetCharacterMovement()->Velocity = FVector::ZeroVector;
+			GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+		}
 	}
 	if (bOnLadder)
 	{
@@ -3537,13 +3637,13 @@ void APWRCharacter::PWRGo(const FString& Place)
 		{TEXT("safin"),      -10.f, -148.f, 10.1f, -90.f},
 		{TEXT("yard"),        -3.5f, -131.f, 10.1f, -90.f},
 		{TEXT("carts"),      -26.f,  -26.5f, 10.1f, -90.f},
-		{TEXT("rca2"),       -58.f, -67.35f, 10.1f,   0.f},
-		{TEXT("rca3"),       -58.f,  64.41f, 10.1f,   0.f},
+		{TEXT("rca2"),       -55.4f, -67.35f, 10.1f,   0.f},
+		{TEXT("rca3"),       -55.4f,  64.41f, 10.1f,   0.f},
 		{TEXT("gsu"),         73.f,   -9.8f, 10.1f, -90.f},
 		{TEXT("control"),    -44.8f,   0.f, 21.1f,   0.f},
 		{TEXT("ctrlobby"),   -43.0f, -22.5f, 10.1f, -90.f},
-		{TEXT("cont1"),      -37.f,   65.88f, 12.5f,  0.f},
-		{TEXT("cont2"),      -37.f,  -65.88f, 12.5f,  0.f},
+		{TEXT("cont1"),      -55.4f,  64.41f, 10.1f,  0.f},
+		{TEXT("cont2"),      -55.4f, -67.35f, 10.1f,  0.f},
 		{TEXT("turb1"),       55.f,   45.f, 14.f,  -90.f},
 		{TEXT("turb2"),       55.f,  -45.f, 14.f,   90.f},
 		{TEXT("fuel1"),       10.f,  100.f, 12.f,  -90.f},

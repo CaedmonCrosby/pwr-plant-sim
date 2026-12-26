@@ -136,9 +136,8 @@ def build_containment(ext, inn, cx, cy, tag='U1', mirror=1):
         box(ext, ex_c, al_y - 1.85, Z, 0.36, 0.35, 3.35, 'steel_galv')  # heavy left jamb
         box(ext, ex_c, al_y + 1.85, Z, 0.36, 0.35, 3.35, 'steel_galv')  # heavy right jamb
         box(ext, ex_c, al_y, Z + 2.55, 0.38, 4.05, 0.82, 'steel_galv')  # header bulkhead
-        # Open round-cornered steel airlock door leaf pinned flat along south inner jamb + latching handwheel
-        box(ext, ex_c - sgn_c * 0.85, al_y - 1.50, Z + 0.08, 1.55, 0.14, 2.38, 'steel_paint_blue')
-        cyl(ext, ex_c - sgn_c * 0.85, al_y - 1.38, Z + 1.25, 0.24, 0.06, 12, 'paint_yellow', cap_top=True)
+        # Door leaves are runtime actors: both pressure doors stay shut and interlocked.
+        cyl(ext, ex_c, al_y - 1.55, Z + 1.25, 0.10, 0.06, 10, 'paint_yellow', cap_top=True)
     # Airlock interior steel ceiling lamps + pressure equalization gauge
     box(inn, al_xm, al_y, Z + 3.16, 2.6, 0.35, 0.06, 'lamp')
     light(al_xm, al_y, Z + 2.85, 1150.0, 650.0, (1.0, 0.96, 0.90))

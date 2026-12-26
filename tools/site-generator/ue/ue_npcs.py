@@ -76,7 +76,7 @@ for (tx, ty, act_t, yaw_t) in GUARD_TOWERS:
     ], pingpong=True, speed=95.0, folder="NPC/Security/Towers", z_off=0.95)
 
 # Perimeter PA road patrol (sticks strictly to clear paved roads — NEVER walks through walls!)
-ring = [(-56.0, -138.0), (-56.0, -32.0), (-56.0, 32.0), (-56.0, 134.0), (40.0, 134.0), (101.5, 134.0), (101.5, 0.0), (101.5, -138.0), (40.0, -138.0)]
+ring = [(-61.2, -138.0), (-61.2, -32.0), (-61.2, 32.0), (-61.2, 134.0), (40.0, 134.0), (101.5, 134.0), (101.5, 0.0), (101.5, -138.0), (40.0, -138.0)]
 for k in range(3):
     r = [(x, y, Z0, 3.0, "Protected Area perimeter security patrol") for (x, y) in ring]
     npc(R.SECURITY_OFFICER, r, start=(k * 3) % len(ring), speed=155.0, folder="NPC/Security")

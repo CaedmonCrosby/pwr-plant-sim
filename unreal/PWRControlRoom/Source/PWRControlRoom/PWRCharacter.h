@@ -147,6 +147,7 @@ public:
 	UFUNCTION(Server, Reliable) void ServerToggleItem(uint32 ItemBit);
 	UFUNCTION(Server, Reliable) void ServerSetFlashlight(bool bEnable);
 	UFUNCTION(Server, Reliable) void ServerTeleportToPlace(const FString& Place);
+	UFUNCTION(Server, Reliable) void ServerContainmentInteract();
 	UFUNCTION(Server, Reliable) void ServerRequestEnterVehicle(APWRVehicle* Vehicle, bool bHijack);
 	UFUNCTION(Server, Reliable) void ServerRequestExitPassenger();
 	UFUNCTION(BlueprintPure, Category = "PWR") bool IsPassengerInVehicle() const { return PassengerVehicle != nullptr; }

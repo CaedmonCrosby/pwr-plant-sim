@@ -300,6 +300,12 @@ APWRHoldingCell::APWRHoldingCell()
 	PrimaryActorTick.bCanEverTick = true;
 	bReplicates = true;
 	bAlwaysRelevant = true;
+	// Arrest teleports the player here from anywhere on the site. A spatially loaded
+	// cell can be unloaded while the player is away, which drops them through the world.
+	// SetIsSpatiallyLoaded is editor-only; the packaged game keeps runtime spawns loaded.
+#if WITH_EDITOR
+	SetIsSpatiallyLoaded(false);
+#endif
 
 	USceneComponent* Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(Root);
@@ -562,6 +568,9 @@ APWRHoldingCell* APWRHoldingCell::GetOrSpawn(UWorld* World)
 	if (!World) return nullptr;
 	for (TActorIterator<APWRHoldingCell> It(World); It; ++It)
 	{
+#if WITH_EDITOR
+		It->SetIsSpatiallyLoaded(false);
+#endif
 		return *It;
 	}
 	if (World->GetNetMode() == NM_Client) return nullptr;

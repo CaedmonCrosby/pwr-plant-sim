@@ -698,7 +698,7 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildBottomBar()
 	RightSide->AddSlot().AutoWidth().VAlign(VAlign_Center)
 	[
 		SNew(STextBlock)
-		.Text(FText::FromString(TEXT("v0.0.5   ·   SAN ONOFRE   ·   UNREAL ENGINE 5.8")))
+		.Text(FText::FromString(TEXT("v0.0.11   ·   UNREAL ENGINE 5.8")))
 		.Font(PWRUI::FontTracked(8, 140, false))
 		.ShadowOffset(FVector2D(0.f, 1.f))
 		.ShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.75f))
