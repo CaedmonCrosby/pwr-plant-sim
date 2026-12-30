@@ -10,6 +10,10 @@
 static constexpr float kMinCarSpacingCm = 780.f;   // 7.8m center-to-center (~2.8m bumper clearance)
 static constexpr float kCarBodyLenCm    = 500.f;   // ~5.0m average car length
 static constexpr int32 kMaxPromotedCars = 12;      // cap live promoted highway vehicles for smooth FPS
+// Traffic cars that are not promoted have no collision, so anything this close must be promoted even past the cap.
+static constexpr float kMustPromoteCm   = 2200.f;
+static constexpr int32 kMaxPromotedNear = 32;
+static constexpr float kRejoinDistCm    = 11000.f; // promoted cars go back to being lightweight beyond this
 
 APWRTraffic::APWRTraffic()
 {
@@ -617,6 +621,7 @@ APWRVehicle* APWRTraffic::PromoteCarToVehicle(int32 CarIdx)
 	}
 	const FTransform XF(C.LastRot, SpawnLoc, FVector::OneVector);
 	APWRVehicle* V = APWRVehicle::SpawnDrivableCar(GetWorld(), XF, Color, Kind, C.LastRot.Vector() * Spd);
+	C.Live = V;
 	if (V)
 	{
 		const int32 ActivePath = C.bChangingLane ? C.TargetPath : C.Path;
@@ -624,6 +629,56 @@ APWRVehicle* APWRTraffic::PromoteCarToVehicle(int32 CarIdx)
 		V->BindToTrafficLane(this, ActivePath, ActiveS, C.DesiredSpeed);
 	}
 	return V;
+}
+
+bool APWRTraffic::TryRejoinTraffic(FCar& Car)
+{
+	APWRVehicle* V = Car.Live.Get();
+	if (!V || !V->CanRejoinTraffic() || !Paths.IsValidIndex(V->GetTrafficPathIdx())) return false;
+
+	const FVector Loc = V->GetActorLocation();
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APlayerController* PC = It->Get();
+		const APawn* P = PC ? PC->GetPawn() : nullptr;
+		if (P && FVector::DistSquared2D(P->GetActorLocation(), Loc) < FMath::Square(kRejoinDistCm)) return false;
+	}
+
+	const int32 Path = V->GetTrafficPathIdx();
+	const float S = ProjectOntoLane(Path, Loc, -1.f);
+	FVector Pos;
+	FRotator Rot;
+	// Wait until it is centred in its lane so the swap is not visible as a sideways jump
+	if (!Eval(Path, S, Pos, Rot) || FVector::DistSquared2D(Pos, Loc) > 80.f * 80.f) return false;
+
+	Car.Path = Path;
+	Car.S = S;
+	Car.CurSpeed = V->GetVelocityVec().Size2D();
+	Car.bChangingLane = false;
+	Car.TargetPath = INDEX_NONE;
+	Car.LaneChangeT = 0.f;
+	Car.LaneChangeCooldown = 4.f;
+	Car.LastPos = Pos;
+	Car.LastRot = Rot;
+	Car.bPromoted = false;
+	Car.Live.Reset();
+	V->DestroyWithDriver();
+	return true;
+}
+
+bool APWRTraffic::OverlapsLiveVehicle(const FVector& Pos, const FRotator& Rot) const
+{
+	const FVector Fwd = Rot.Vector().GetSafeNormal2D();
+	for (const FLiveObs& LO : LiveObstacles)
+	{
+		const FVector D = LO.Pos - Pos;
+		// A car alongside in the next lane is about 3.6 m away sideways and is not an overlap
+		if (FMath::Abs(D.X * Fwd.X + D.Y * Fwd.Y) < 560.f && FMath::Abs(D.Y * Fwd.X - D.X * Fwd.Y) < 235.f && FMath::Abs(D.Z) < 250.f)
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 void APWRTraffic::Tick(float Dt)
@@ -670,7 +725,9 @@ void APWRTraffic::Tick(float Dt)
 		FCar& Car = Cars[idx];
 		if (Car.bPromoted)
 		{
-			Tf[Car.Mesh][Car.Slot] = FTransform(FRotator::ZeroRotator, FVector(0, 0, -100000.f), FVector::ZeroVector);
+			Tf[Car.Mesh][Car.Slot] = TryRejoinTraffic(Car)
+				? FTransform(Car.LastRot, Car.LastPos, FVector::OneVector)
+				: FTransform(FRotator::ZeroRotator, FVector(0, 0, -100000.f), FVector::ZeroVector);
 			continue;
 		}
 
@@ -887,19 +944,12 @@ void APWRTraffic::Tick(float Dt)
 			Car.LastPos = Pos;
 			Car.LastRot = Rot;
 
-			if (bHasPlayer && ActivePromotedCount < kMaxPromotedCars && FVector::DistSquared(Pos, PlayerLoc) < PromoteRadSq)
+			const float PlayerDistSq = bHasPlayer ? FVector::DistSquared(Pos, PlayerLoc) : BIG_NUMBER;
+			const int32 PromoteCap = (PlayerDistSq < FMath::Square(kMustPromoteCm)) ? kMaxPromotedNear : kMaxPromotedCars;
+			if (PlayerDistSq < PromoteRadSq && ActivePromotedCount < PromoteCap)
 			{
 				// Make sure we don't spawn a promoted vehicle overlapping an existing live vehicle!
-				bool bTooCloseToLive = false;
-				for (const FLiveObs& LO : LiveObstacles)
-				{
-					if (FVector::DistSquared2D(Pos, LO.Pos) < 740.f * 740.f)
-					{
-						bTooCloseToLive = true;
-						break;
-					}
-				}
-				if (!bTooCloseToLive)
+				if (!OverlapsLiveVehicle(Pos, Rot))
 				{
 					if (PromoteCarToVehicle(idx))
 					{

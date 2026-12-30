@@ -4,6 +4,10 @@ Run with:
 Set PWR_REIMPORT_ALL=1 to also re-import pwr_cars/pwr_support/pwr_geo_groad/gmark/gbridge.
 """
 import unreal, os, json, traceback
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pwr_collision
 
 PROJ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(PROJ, "out")
@@ -53,7 +57,7 @@ def configure_mesh(mesh, collision="complex", nanite=False, cpu_access=False):
     bs = mesh.get_editor_property("body_setup")
     if bs:
         if collision == "complex":
-            bs.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
+            pwr_collision.use_visible_triangles(mesh)
         elif collision == "none":
             bs.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_DEFAULT)
             if smes:

@@ -453,7 +453,7 @@ geo_files = []
 for key, lst in groups.items():
     fn = "pwr_geo_" + key.lower()
     export_fbx(lst, fn)
-    geo_files.append(dict(file=fn, meshes=[o.name for o in lst], collision='complex' if key in ('GRoad', 'GBld', 'GBridge', 'GFence', 'GRail', 'GTank') else 'none', nanite=False))
+    geo_files.append(dict(file=fn, meshes=[o.name for o in lst], collision='complex' if key in ('GRoad', 'GBld', 'GBridge', 'GFence', 'GRail', 'GTank', 'GPower') else 'none', nanite=False))
     log("geo file", fn, len(lst))
 if water:
     export_fbx(water, "pwr_water")

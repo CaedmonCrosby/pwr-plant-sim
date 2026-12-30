@@ -1,4 +1,7 @@
-import unreal, os, json, traceback
+import unreal, os, sys, json, traceback
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pwr_collision
 
 PROJ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.makedirs(PROJ + "/tmp", exist_ok=True); os.makedirs(PROJ + "/out", exist_ok=True); os.makedirs(PROJ + "/shots", exist_ok=True)
@@ -76,8 +79,10 @@ try:
             mesh.set_editor_property("static_materials", sm)
             # collision
             bs = mesh.get_editor_property("body_setup")
-            if f["collision"] == "complex" and bs:
-                bs.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
+            if pwr_collision.is_solid_prop(mesh.get_name()):
+                pwr_collision.make_solid(mesh)
+            elif f["collision"] == "complex" and bs:
+                pwr_collision.use_visible_triangles(mesh)
             elif bs:
                 bs.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_DEFAULT)
             # nanite

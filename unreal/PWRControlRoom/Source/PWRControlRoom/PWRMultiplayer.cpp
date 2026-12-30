@@ -287,13 +287,12 @@ void UPWRGameInstance::BroadcastHostBeacon()
 	FString ClockWeather = TEXT("10:30 CLEAR");
 	if (UWorld* W = GetWorld())
 	{
-		for (TActorIterator<APWRWeather> It(W); It; ++It)
+		if (TActorIterator<APWRWeather> It(W); It)
 		{
 			const int32 Mins = FMath::FloorToInt(FMath::Fmod(It->TimeOfDay + 24.f, 24.f) * 60.f);
 			const TCHAR* WS = (It->Rain > 0.65f) ? TEXT("STORM") : (It->Rain > 0.15f) ? TEXT("RAIN")
 				: (It->Fog > 0.35f) ? TEXT("FOG") : (It->Overcast > 0.45f) ? TEXT("CLOUDY") : TEXT("CLEAR");
 			ClockWeather = FString::Printf(TEXT("%02d:%02d %s"), (Mins / 60) % 24, Mins % 60, WS);
-			break;
 		}
 	}
 
@@ -515,7 +514,7 @@ FString UPWRGameInstance::GetCurrentClockWeather() const
 {
 	if (UWorld* W = GetWorld())
 	{
-		for (TActorIterator<APWRWeather> It(W); It; ++It)
+		if (TActorIterator<APWRWeather> It(W); It)
 		{
 			const int32 Mins = FMath::FloorToInt(FMath::Fmod(It->TimeOfDay + 24.f, 24.f) * 60.f);
 			const TCHAR* WS = (It->Rain > 0.65f) ? TEXT("Storm") : (It->Rain > 0.15f) ? TEXT("Rain")

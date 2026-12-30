@@ -6,7 +6,10 @@
 4. Loads World Partition actors in PWRSite.umap, deletes stale GTank_*/GRoad_*/GMark_*/GBld_* actors
    (e.g., GTank_9_9 / GTank_9_10 that sat on South PA Perimeter Ave!), spawns any new tiles, and saves.
 """
-import unreal, os, json, glob, traceback
+import unreal, os, sys, json, glob, traceback
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pwr_collision
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "out")
@@ -120,9 +123,11 @@ def import_fbx_entry(entry):
 
         # Collision setup
         bs = mesh.get_editor_property("body_setup")
-        if bs:
+        if pwr_collision.is_solid_prop(mesh.get_name()):
+            pwr_collision.make_solid(mesh)
+        elif bs:
             if coll == "complex":
-                bs.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
+                pwr_collision.use_visible_triangles(mesh)
             else:
                 bs.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_DEFAULT)
                 if coll == "none" and MEL:

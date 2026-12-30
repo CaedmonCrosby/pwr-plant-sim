@@ -79,7 +79,7 @@ void APWRSecurityPortal::EnsureSAFPortalsSpawned(UWorld* World)
 	// Always ensure the SAF Security Detention Holding Cell exists beside SAF Plaza!
 	APWRHoldingCell::GetOrSpawn(World);
 
-	for (TActorIterator<APWRSecurityPortal> It(World); It; ++It)
+	if (TActorIterator<APWRSecurityPortal> It(World); It)
 	{
 		return; // Already spawned
 	}
@@ -566,7 +566,7 @@ void APWRHoldingCell::BuildCellGeometry()
 APWRHoldingCell* APWRHoldingCell::GetOrSpawn(UWorld* World)
 {
 	if (!World) return nullptr;
-	for (TActorIterator<APWRHoldingCell> It(World); It; ++It)
+	if (TActorIterator<APWRHoldingCell> It(World); It)
 	{
 #if WITH_EDITOR
 		It->SetIsSpatiallyLoaded(false);

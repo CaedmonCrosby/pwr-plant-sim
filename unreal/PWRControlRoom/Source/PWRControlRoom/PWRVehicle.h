@@ -209,6 +209,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PWR") void LaunchCrashTest(float SpeedCms = 4200.f);
 	void YankDriverOutByNPC(APWRNPC* Attacker);
 	void BindToTrafficLane(APWRTraffic* InTraffic, int32 InPathIdx, float InS, float InDesiredSpeedCms);
+	/** Undamaged, still cruising in its lane and nobody aboard: safe to turn back into a lightweight traffic car. */
+	bool CanRejoinTraffic() const;
+	int32 GetTrafficPathIdx() const { return TrafficPathIdx; }
+	void DestroyWithDriver();
 	/** True only when the human player is the one driving (used so AI/traffic collisions never count as crimes). */
 	bool IsPlayerDriven() const;
 	bool WasRecentlyPlayerDriven() const;
@@ -269,6 +273,9 @@ protected:
 	void TickDoor(float Dt);
 	void SimulateSubstep(float SubDt);
 	void ResolveWorldCollisions(const FVector& PrevLoc, float SubDt);
+	/** Last spot where the hull was not touching anything solid; used to undo getting pushed through a wall. */
+	FVector LastFreeLoc = FVector::ZeroVector;
+	bool bHasLastFreeLoc = false;
 	void ResolveVehicleCollisions(float SubDt);
 	void ResolvePedestrianHits(float SubDt);
 	void TickAI(float Dt);

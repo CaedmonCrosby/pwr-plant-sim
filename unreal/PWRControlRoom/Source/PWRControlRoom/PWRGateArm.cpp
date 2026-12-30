@@ -146,7 +146,7 @@ void APWRGateArm::BeginPlay()
 void APWRGateArm::EnsureSallyPortGatesSpawned(UWorld* World)
 {
 	if (!World || World->GetNetMode() == NM_Client) return;
-	for (TActorIterator<APWRGateArm> It(World); It; ++It)
+	if (TActorIterator<APWRGateArm> It(World); It)
 	{
 		return; // Already spawned
 	}

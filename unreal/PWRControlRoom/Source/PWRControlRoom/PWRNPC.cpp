@@ -501,10 +501,9 @@ void APWRNPC::BeginPlay()
 	VoiceProfile = FString::Printf(TEXT("%c%d"), bFemale ? TEXT('f') : TEXT('m'), int32(VoiceSeed % 8u));
 	VoicePitch = 1.0f;
 
-	for (TActorIterator<APWRWeather> It(GetWorld()); It; ++It)
+	if (TActorIterator<APWRWeather> It(GetWorld()); It)
 	{
 		CachedWeather = *It;
-		break;
 	}
 	if (Stops.Num() > 0)
 	{

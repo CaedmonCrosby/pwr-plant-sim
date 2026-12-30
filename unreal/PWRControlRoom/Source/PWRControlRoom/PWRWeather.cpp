@@ -49,10 +49,9 @@ void APWRWeather::Cache()
 			Sun = *It;
 		}
 	}
-	for (TActorIterator<ASkyLight> It(GetWorld()); It; ++It)
+	if (TActorIterator<ASkyLight> It(GetWorld()); It)
 	{
 		Sky = *It;
-		break;
 	}
 	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
 	{
@@ -66,14 +65,13 @@ void APWRWeather::Cache()
 			break;
 		}
 	}
-	for (TActorIterator<AExponentialHeightFog> It(GetWorld()); It; ++It)
+	if (TActorIterator<AExponentialHeightFog> It(GetWorld()); It)
 	{
 		HFog = *It;
 		if (UExponentialHeightFogComponent* C = It->GetComponent())
 		{
 			BaseFogDensity = C->FogDensity;
 		}
-		break;
 	}
 	NightComps.Reset();
 	NightBase.Reset();
@@ -257,7 +255,7 @@ void APWRWeather::ApplySun()
 	}
 	if (!PPV.IsValid())
 	{
-		for (TActorIterator<APostProcessVolume> It(GetWorld()); It; ++It) { PPV = *It; break; }
+		if (TActorIterator<APostProcessVolume> It(GetWorld()); It) { PPV = *It; }
 	}
 	if (APostProcessVolume* P = PPV.Get())
 	{

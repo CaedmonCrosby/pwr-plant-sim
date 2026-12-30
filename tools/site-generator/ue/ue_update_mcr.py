@@ -2,6 +2,10 @@
 re-imports `PlantCommon.fbx` in-place (cleaned L2 shell) and imports `pwr_mcr.fbx`
 with Complex-as-Simple collision into `/Game/PWRSite/Meshes/`."""
 import unreal, os, traceback
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pwr_collision
 
 PROJ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(PROJ, "out")
@@ -141,7 +145,7 @@ def run():
                 missing.add(sn)
         bs = mesh.get_editor_property("body_setup")
         if bs:
-            bs.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
+            pwr_collision.use_visible_triangles(mesh)
         try:
             ns = mesh.get_editor_property("nanite_settings")
             ns.enabled = False

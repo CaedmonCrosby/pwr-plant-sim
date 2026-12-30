@@ -2,7 +2,10 @@
 Run with:
   UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript=<this_script> -NullRHI -unattended -nop4 -nosplash
 """
-import unreal, os, traceback
+import unreal, os, sys, traceback
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pwr_collision
 
 PROJ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(PROJ, "out")
@@ -11,7 +14,6 @@ MATS = "/Game/PWRSite/Materials"
 
 eal = unreal.EditorAssetLibrary
 at = unreal.AssetToolsHelpers.get_asset_tools()
-smes = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
 mi_cache = {}
 
 
@@ -76,14 +78,8 @@ def run():
                 sm.material_interface = mi
         mesh.set_editor_property("static_materials", sms)
 
-        bs = mesh.get_editor_property("body_setup")
-        if bs:
-            bs.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_DEFAULT)
-            if smes:
-                try:
-                    smes.remove_collisions(mesh)
-                except Exception:
-                    pass
+        # Towers and poles must block the player and vehicles
+        pwr_collision.make_solid(mesh)
 
         try:
             ns = mesh.get_editor_property("nanite_settings")

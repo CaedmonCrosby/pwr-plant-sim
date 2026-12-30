@@ -125,7 +125,7 @@ static APWRCharacter* FindMenuPlayerChar(APWRHUD* HUD)
 	{
 		if (APWRCharacter* C = Cast<APWRCharacter>(PC->GetPawn())) return C;
 	}
-	for (TActorIterator<APWRCharacter> It(HUD->GetWorld()); It; ++It)
+	if (TActorIterator<APWRCharacter> It(HUD->GetWorld()); It)
 	{
 		return *It;
 	}
@@ -135,7 +135,7 @@ static APWRCharacter* FindMenuPlayerChar(APWRHUD* HUD)
 static APWRWeather* FindMenuWeatherActor(APWRHUD* HUD)
 {
 	if (!HUD || !HUD->GetWorld()) return nullptr;
-	for (TActorIterator<APWRWeather> It(HUD->GetWorld()); It; ++It) return *It;
+	if (TActorIterator<APWRWeather> It(HUD->GetWorld()); It) return *It;
 	return nullptr;
 }
 
@@ -698,7 +698,7 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildBottomBar()
 	RightSide->AddSlot().AutoWidth().VAlign(VAlign_Center)
 	[
 		SNew(STextBlock)
-		.Text(FText::FromString(TEXT("v0.0.11   ·   UNREAL ENGINE 5.8")))
+		.Text(FText::FromString(TEXT("v0.0.12   ·   UNREAL ENGINE 5.8")))
 		.Font(PWRUI::FontTracked(8, 140, false))
 		.ShadowOffset(FVector2D(0.f, 1.f))
 		.ShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.75f))

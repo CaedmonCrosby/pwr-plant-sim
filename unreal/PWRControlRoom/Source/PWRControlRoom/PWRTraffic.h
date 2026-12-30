@@ -85,6 +85,7 @@ protected:
 		int32 Mesh = 0;
 		int32 Slot = 0;               // instance index inside the mesh's ISM
 		bool bPromoted = false;
+		TWeakObjectPtr<APWRVehicle> Live; // the solid vehicle standing in for this car while promoted
 		FVector LastPos = FVector::ZeroVector;
 		FRotator LastRot = FRotator::ZeroRotator;
 	};
@@ -126,6 +127,8 @@ protected:
 	void Init();
 	void BuildLaneTopology();
 	void RefreshLiveObstacles();
+	bool TryRejoinTraffic(FCar& Car);
+	bool OverlapsLiveVehicle(const FVector& Pos, const FRotator& Rot) const;
 	bool Eval(int32 PathIdx, float S, FVector& Pos, FRotator& Rot) const;
 	bool CheckTargetLaneSafe(int32 TargetPathIdx, float TargetS, float OwnSpeed, int32 SkipCarIdx, float& OutTargetGap, float& OutTargetLeaderSpd) const;
 };

@@ -70,7 +70,7 @@ void APWRContainmentAccess::BeginPlay()
 APWRContainmentAccess* APWRContainmentAccess::Find(UWorld* World)
 {
 	if (!World) return nullptr;
-	for (TActorIterator<APWRContainmentAccess> It(World); It; ++It) return *It;
+	if (TActorIterator<APWRContainmentAccess> It(World); It) return *It;
 	return nullptr;
 }
 

@@ -521,18 +521,17 @@ void APWRHUD::DrawHUD()
 
 	// ---- Top-left compact Station Telemetry Badge (Role, Clock, Flashlight [T], [Esc] Menu)
 	FString ClockStr = TEXT("12:00");
-	for (TActorIterator<APWRWeather> It(GetWorld()); It; ++It)
+	if (TActorIterator<APWRWeather> It(GetWorld()); It)
 	{
 		const int32 Mins = FMath::FloorToInt(FMath::Fmod(It->TimeOfDay, 24.f) * 60.f);
 		const TCHAR* WStr = (It->Rain > 0.65f) ? TEXT("STORM") : (It->Rain > 0.15f) ? TEXT("RAIN")
 			: (It->Fog > 0.35f) ? TEXT("FOG") : (It->Overcast > 0.45f) ? TEXT("CLOUDY") : TEXT("CLEAR");
 		ClockStr = FString::Printf(TEXT("%02d:%02d  %s"), (Mins / 60) % 24, Mins % 60, WStr);
-		break;
 	}
 	APWRCharacter* ActiveChar = Cast<APWRCharacter>(P);
 	if (!ActiveChar)
 	{
-		for (TActorIterator<APWRCharacter> It(GetWorld()); It; ++It) { ActiveChar = *It; break; }
+		if (TActorIterator<APWRCharacter> It(GetWorld()); It) { ActiveChar = *It; }
 	}
 	if (ActiveChar)
 	{

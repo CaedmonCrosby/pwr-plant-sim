@@ -3506,13 +3506,12 @@ void APWRCharacter::TickIndustrialAmbience(float Dt)
 
 	// Read current weather wind/rain/overcast so wind is silent in calm sunny weather and rises naturally in storms/altitude
 	float WeatherWind = 0.f;
-	for (TActorIterator<APWRWeather> It(GetWorld()); It; ++It)
+	if (TActorIterator<APWRWeather> It(GetWorld()); It)
 	{
 		const APWRWeather* W = *It;
 		const float GustFromSpeed = FMath::Clamp((W->Wind - 4.5f) / 14.f, 0.f, 1.f);
 		const float GustFromStorm = FMath::Clamp(W->Rain * 0.70f + FMath::Max(0.f, W->Overcast - 0.55f) * 0.35f, 0.f, 1.f);
 		WeatherWind = FMath::Max(GustFromSpeed, GustFromStorm);
-		break;
 	}
 
 	float WTurb = 0.f, WSw = 0.f, WMcr = 0.f, WCont = 0.f, WOcean = 0.f, WBreeze = 0.f;
@@ -3688,7 +3687,7 @@ void APWRCharacter::PWRCam(int32 First) { SetFirstPerson(First != 0); }
 
 static APWRWeather* FindWeather(UWorld* W)
 {
-	for (TActorIterator<APWRWeather> It(W); It; ++It) return *It;
+	if (TActorIterator<APWRWeather> It(W); It) return *It;
 	return nullptr;
 }
 

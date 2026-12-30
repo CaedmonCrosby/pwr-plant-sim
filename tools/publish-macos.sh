@@ -27,12 +27,16 @@ echo "=== Packaging unsigned standalone macOS Apple Silicon build (${RELEASE_TAG
 mkdir -p "${OUT_DIR}"
 "${UE_ROOT}/Engine/Build/BatchFiles/RunUAT.sh" BuildCookRun \
   -project="${UPROJECT}" -noP4 -platform=Mac -clientconfig=Development \
-  -cook -allmaps -build -stage -pak -archive -archivedirectory="${OUT_DIR}" \
+  -cook -allmaps -build -stage -pak -package -archive -archivedirectory="${OUT_DIR}" \
   -map=/Game/PWRSite/PWRSite -utf8output
 
 MAC_APP=$(find "${OUT_DIR}/Mac" -maxdepth 2 -name "*.app" | head -n 1)
 if [ -z "${MAC_APP}" ] || [ ! -d "${MAC_APP}" ]; then
   echo "ERROR: Packaged .app not found under ${OUT_DIR}/Mac"
+  exit 1
+fi
+if [ ! -d "${MAC_APP}/Contents/UE/PWRControlRoom/Content/Paks" ]; then
+  echo "ERROR: ${MAC_APP} has no game content."
   exit 1
 fi
 

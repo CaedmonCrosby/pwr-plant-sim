@@ -2070,8 +2070,7 @@ void APWRVehicle::Tick(float Dt)
 		}
 		if (!bAnyPlayerClose)
 		{
-			if (SeatedNPCDriver) SeatedNPCDriver->Destroy();
-			Destroy();
+			DestroyWithDriver();
 			return;
 		}
 	}
@@ -2191,6 +2190,18 @@ void APWRVehicle::BindToTrafficLane(APWRTraffic* InTraffic, int32 InPathIdx, flo
 	bTrafficPromoted = true;
 	bAIDrive = false;
 	bHasNPCDriver = true;
+}
+
+bool APWRVehicle::CanRejoinTraffic() const
+{
+	return bTrafficPromoted && !DriverPawn && GetPassengerCount() == 0 && !bWrecked && !bOnFire
+		&& ActionState == EPWRCarAction::None && BodyHealth > 0.99f && Velocity.Size2D() > 300.f;
+}
+
+void APWRVehicle::DestroyWithDriver()
+{
+	if (SeatedNPCDriver) SeatedNPCDriver->Destroy();
+	Destroy();
 }
 
 void APWRVehicle::SetCharacterSeatedVisuals(ACharacter* Ch, bool bSeated)
@@ -3086,9 +3097,8 @@ void APWRVehicle::ResolveWorldCollisions(const FVector& PrevLoc, float SubDt)
 	const float BoxHalfZ = FMath::Max(18.f, HullHalfExtents.Z - 32.f);
 	const float CenterZ = FMath::Max(HullHalfExtents.Z + 40.f, 46.f + BoxHalfZ);
 	const FVector LocalCenterOffset = RotQ.RotateVector(FVector(0.f, 0.f, CenterZ));
-	const FVector StartCenter = PrevLoc + LocalCenterOffset;
-	const FVector EndCenter   = CurrLoc + LocalCenterOffset;
-	const FVector BoxExt(FMath::Max(40.f, HullHalfExtents.X - 18.f), FMath::Max(30.f, HullHalfExtents.Y - 12.f), BoxHalfZ);
+	FVector CenterOffset = LocalCenterOffset;
+	FVector BoxExt(FMath::Max(40.f, HullHalfExtents.X - 18.f), FMath::Max(30.f, HullHalfExtents.Y - 12.f), BoxHalfZ);
 
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(PWRCarHull), false, this);
 	Q.AddIgnoredActor(this);
@@ -3096,25 +3106,60 @@ void APWRVehicle::ResolveWorldCollisions(const FVector& PrevLoc, float SubDt)
 	if (SeatedNPCDriver) Q.AddIgnoredActor(SeatedNPCDriver);
 	for (const TObjectPtr<APWRCharacter>& P : PassengerPawns) { if (IsValid(P)) Q.AddIgnoredActor(P); }
 
-	FHitResult Hit;
-	const bool bHit = W->SweepSingleByChannel(Hit, StartCenter, EndCenter, RotQ,
-		ECC_WorldStatic, FCollisionShape::MakeBox(BoxExt), Q);
-
-	if (bHit && Hit.bBlockingHit)
+	const bool bUpright = (GetActorUpVector().Z > 0.45f);
+	const auto HitNormal = [](const FHitResult& H)
 	{
-		// Never snag on painted road markings meshes (even on older levels before re-cook)
-		if (const UStaticMeshComponent* SMC = Cast<UStaticMeshComponent>(Hit.GetComponent()))
-		{
-			if (const UStaticMesh* SM = SMC->GetStaticMesh())
-			{
-				const FString MName = SM->GetName();
-				if (MName.Contains(TEXT("SiteMarkings")) || MName.StartsWith(TEXT("GMark_")))
-				{
-					return;
-				}
-			}
-		}
+		// Use Hit.Normal (well-defined sweep/depenetration normal; never noisy triangle-edge ImpactNormal!)
+		const FVector HN = H.Normal.GetSafeNormal();
+		return HN.IsNearlyZero() ? H.ImpactNormal.GetSafeNormal() : HN;
+	};
+	// NEVER treat drivable road slopes, ramps, low curbs, or road-terrain seams as walls at ANY speed!
+	const auto IsDrivable = [&](const FHitResult& H)
+	{
+		const float NZ = HitNormal(H).Z;
+		return bUpright && (NZ > 0.48f || (NZ > 0.20f && H.ImpactPoint.Z < CurrLoc.Z + 38.f));
+	};
 
+	// A sweep only reports the first thing it touches. Look past paint and slopes, or a wall right behind them is missed.
+	FHitResult Hit;
+	bool bHit = false;
+	for (int32 Try = 0; Try < 4; ++Try)
+	{
+		Hit = FHitResult();
+		if (!W->SweepSingleByChannel(Hit, PrevLoc + CenterOffset, CurrLoc + CenterOffset, RotQ,
+			ECC_WorldStatic, FCollisionShape::MakeBox(BoxExt), Q) || !Hit.bBlockingHit)
+		{
+			break;
+		}
+		const UStaticMeshComponent* SMC = Cast<UStaticMeshComponent>(Hit.GetComponent());
+		const UStaticMesh* SM = SMC ? SMC->GetStaticMesh() : nullptr;
+		const FString MName = SM ? SM->GetName() : FString();
+		// Never snag on painted road markings meshes
+		if (MName.Contains(TEXT("SiteMarkings")) || MName.StartsWith(TEXT("GMark_")) || MName == TEXT("pwr_markings"))
+		{
+			Q.AddIgnoredComponent(SMC);
+			continue;
+		}
+		if (IsDrivable(Hit))
+		{
+			// One mesh can hold both the slope and the wall, so raise the bottom of the box instead of ignoring the mesh
+			const float Raise = BoxExt.Z * 0.30f;
+			BoxExt.Z -= Raise;
+			CenterOffset += RotQ.RotateVector(FVector(0.f, 0.f, Raise));
+			continue;
+		}
+		bHit = true;
+		break;
+	}
+
+	if (!bHit || !Hit.bStartPenetrating)
+	{
+		LastFreeLoc = PrevLoc;
+		bHasLastFreeLoc = true;
+	}
+
+	if (bHit)
+	{
 		// Plowing into a static parked HISM car? Promote it to a live APWRVehicle so it flies & crumples!
 		if (UHierarchicalInstancedStaticMeshComponent* HISM = Cast<UHierarchicalInstancedStaticMeshComponent>(Hit.GetComponent()))
 		{
@@ -3134,23 +3179,10 @@ void APWRVehicle::ResolveWorldCollisions(const FVector& PrevLoc, float SubDt)
 			}
 		}
 
-		// Use Hit.Normal (well-defined sweep/depenetration normal; never noisy triangle-edge ImpactNormal!)
-		FVector N = Hit.Normal.GetSafeNormal();
-		if (N.IsNearlyZero()) N = Hit.ImpactNormal.GetSafeNormal();
+		const FVector N = HitNormal(Hit);
 		const float Closing = -FVector::DotProduct(Velocity, N);
-		const bool bUpright = (GetActorUpVector().Z > 0.45f);
 
-		// NEVER treat drivable road slopes, ramps, low curbs, or road-terrain seams as walls at ANY speed!
-		if (bUpright && N.Z > 0.48f)
-		{
-			return;
-		}
-		if (bUpright && Hit.ImpactPoint.Z < CurrLoc.Z + 38.f && N.Z > 0.20f)
-		{
-			return;
-		}
-
-		// Smooth horizontal-projected depenetration (max 6cm per substep -> zero backward teleport glitch!)
+		// Smooth horizontal-projected depenetration
 		FVector PushN = N;
 		if (bUpright && N.Z < 0.48f)
 		{
@@ -3158,18 +3190,40 @@ void APWRVehicle::ResolveWorldCollisions(const FVector& PrevLoc, float SubDt)
 			if (HorizN.SizeSquared() > 0.04f) PushN = HorizN.GetSafeNormal();
 		}
 
-		if (Hit.bStartPenetrating && Hit.PenetrationDepth > 0.1f)
+		const float Inward = FMath::Max(0.f, -FVector::DotProduct(Step, PushN));
+		if (Hit.bStartPenetrating)
 		{
-			const float Push = FMath::Min(Hit.PenetrationDepth + 0.15f, 6.f);
-			AddActorWorldOffset(PushN * Push, false);
-		}
-		else if (Hit.Time < 1.f && Closing > 15.f)
-		{
-			const float Rem = (1.f - Hit.Time) * FMath::Abs(FVector::DotProduct(Step, PushN));
-			if (Rem > 0.05f)
+			// Already touching: never go deeper, and ease out at most 6cm per substep so there is no backward jump
+			const float Push = (Hit.PenetrationDepth > 0.1f) ? FMath::Min(Hit.PenetrationDepth + 0.15f, 6.f) : 0.f;
+			AddActorWorldOffset(PushN * (Inward + Push), false);
+
+			// If the middle of the car reached the far side of a wall, the push above would finish the job. Put it back instead.
+			FHitResult Through;
+			const FVector Now = GetActorLocation();
+			if (bHasLastFreeLoc && FVector::DistSquared(Now, LastFreeLoc) < FMath::Square(600.f)
+				&& W->LineTraceSingleByChannel(Through, LastFreeLoc + CenterOffset, Now + CenterOffset, ECC_WorldStatic, Q)
+				&& !Through.bStartPenetrating && !IsDrivable(Through))
 			{
-				AddActorWorldOffset(PushN * FMath::Min(Rem + 0.1f, 6.f), false);
+				SetActorLocation(LastFreeLoc, false, nullptr, ETeleportType::TeleportPhysics);
+				Velocity = FVector(0.f, 0.f, FMath::Min(Velocity.Z, 0.f));
 			}
+		}
+		else if (Inward > 0.f)
+		{
+			// Stop at the point of contact, slide the rest of the step along the wall, and stop at a second wall in a corner
+			const FVector Contact = PrevLoc + Step * Hit.Time + PushN * 0.1f;
+			const FVector Slide = (Step + PushN * Inward) * (1.f - Hit.Time);
+			float SlideT = 1.f;
+			FHitResult Corner;
+			if (Slide.SizeSquared() > 0.01f
+				&& W->SweepSingleByChannel(Corner, Contact + CenterOffset, Contact + Slide + CenterOffset, RotQ,
+					ECC_WorldStatic, FCollisionShape::MakeBox(BoxExt), Q)
+				&& !Corner.bStartPenetrating && !IsDrivable(Corner)
+				&& FVector::DotProduct(Slide.GetSafeNormal(), HitNormal(Corner)) < -0.2f)
+			{
+				SlideT = Corner.Time;
+			}
+			SetActorLocation(Contact + Slide * SlideT, false);
 		}
 
 		if (Closing > 20.f)
