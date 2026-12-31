@@ -93,34 +93,32 @@ npc(R.SECURITY_OFFICER, [(-10.0, -158.0, Z0, 26, "Verifying plant ID badges at S
 
 # ================================================================ 2) MAIN CONTROL ROOM (LEVEL 2) & CONTROL LOBBY DESK
 u2_board = [
-    (-32.2, -11.4, CR_Z, 16, "Monitoring Unit 2 RCS & RC Pumps (CR-54)", 45.0),
-    (-31.7,  -8.8, CR_Z, 18, "Monitoring Unit 2 Reactor & CEA Rods (CR-56)", 0.0),
-    (-32.2,  -6.2, CR_Z, 16, "Monitoring Unit 2 Steam Gen & Turbine (CR-60)", -45.0),
+    (-37.28, -7.19, CR_Z, 16, "Monitoring Unit 2 coolant and pressurizer", 205.5),
+    (-33.56, -9.60, CR_Z, 18, "Monitoring Unit 2 reactor and rod control", 250.6),
+    (-26.80, -10.55, CR_Z, 16, "Monitoring Unit 2 steam generators and turbine", 270.0),
 ]
 u3_board = [
-    (-32.2,   6.2, CR_Z, 16, "Monitoring Unit 3 RCS & RC Pumps (CR-54)", 45.0),
-    (-31.7,   8.8, CR_Z, 18, "Monitoring Unit 3 Reactor & CEA Rods (CR-56)", 0.0),
-    (-32.2,  11.4, CR_Z, 16, "Monitoring Unit 3 Steam Gen & Turbine (CR-60)", -45.0),
+    (-36.54,  8.09, CR_Z, 16, "Monitoring Unit 3 coolant and pressurizer", 133.5),
+    (-32.60,  9.88, CR_Z, 18, "Monitoring Unit 3 reactor and rod control", 105.5),
+    (-26.80,  10.55, CR_Z, 16, "Monitoring Unit 3 steam generators and turbine", 90.0),
 ]
 for k in range(2):
     npc(R.CONTROL_ROOM_OPERATOR, u2_board, pingpong=True, start=k, speed=105.0, folder="NPC/ControlRoom", z_off=0.95)
     npc(R.CONTROL_ROOM_OPERATOR, u3_board, pingpong=True, start=k, speed=105.0, folder="NPC/ControlRoom", z_off=0.95)
 npc(R.SHIFT_SUPERVISOR, [
-    (-21.2,  0.0, CR_Z + 0.08, 22, "Reviewing the shift log in SRO Command", 180.0),
-    (-25.2,  0.0, CR_Z,         2, "Stepping out onto the control floor", 180.0),
-    (-41.5,  0.0, CR_Z,         2, "Walking to Unit 2", 90.0),
-    (-41.5, -5.8, CR_Z,         2, "Entering Unit 2 operating area", 0.0),
-    (-35.2, -5.8, CR_Z,         2, "Stepping into Unit 2 horseshoe", 90.0),
-    (-35.2, -8.8, CR_Z,        16, "Briefing Unit 2 Reactor Operators", 0.0),
-    (-35.2, -5.8, CR_Z,         2, "Exiting Unit 2 operating area", 180.0),
-    (-41.5, -5.8, CR_Z,         2, "Crossing to Unit 3", -90.0),
-    (-41.5,  5.8, CR_Z,         2, "Entering Unit 3 operating area", 0.0),
-    (-35.2,  5.8, CR_Z,         2, "Stepping into Unit 3 horseshoe", -90.0),
-    (-35.2,  8.8, CR_Z,        16, "Briefing Unit 3 Reactor Operators", 0.0),
-    (-35.2,  5.8, CR_Z,         2, "Exiting Unit 3 operating area", 180.0),
-    (-41.5,  5.8, CR_Z,         2, "Returning to SRO Command", 90.0),
-    (-41.5,  0.0, CR_Z,         2, "Walking the central corridor", 0.0),
-    (-25.2,  0.0, CR_Z,        10, "Checking Plant Overview status", 0.0),
+    (-29.4,  0.0, CR_Z, 22, "Reviewing the shift log at the supervisor desk", 0.0),
+    (-32.5,  0.0, CR_Z,  2, "Stepping out onto the control floor", 180.0),
+    (-40.2,  0.0, CR_Z,  2, "Walking the center aisle", 180.0),
+    (-26.8, -5.4, CR_Z,  2, "Entering the Unit 2 operating area", -90.0),
+    (-26.8, -8.7, CR_Z, 16, "Briefing the Unit 2 reactor operators", 270.0),
+    (-26.8, -5.4, CR_Z,  2, "Leaving the Unit 2 operating area", 90.0),
+    (-26.8,  0.0, CR_Z,  2, "Crossing to Unit 3", 90.0),
+    (-26.8,  5.4, CR_Z,  2, "Entering the Unit 3 operating area", 90.0),
+    (-26.8,  8.7, CR_Z, 16, "Briefing the Unit 3 reactor operators", 90.0),
+    (-26.8,  5.4, CR_Z,  2, "Leaving the Unit 3 operating area", -90.0),
+    (-40.2,  0.0, CR_Z,  2, "Returning along the center aisle", 0.0),
+    (-32.5,  0.0, CR_Z,  2, "Walking back to the supervisor desk", 0.0),
+    (-18.5,  0.0, CR_Z, 10, "Checking the plant overview", 0.0),
 ], speed=110.0, folder="NPC/ControlRoom", z_off=0.95)
 # Control Building L0 Lobby Reception / Security Desk (desk moved to y=+4.8 so west->MCR path is 100% open!)
 npc(R.SECURITY_OFFICER, [

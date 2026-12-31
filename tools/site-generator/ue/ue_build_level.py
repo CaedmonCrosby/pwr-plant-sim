@@ -310,6 +310,30 @@ try:
     ov("auto_exposure_max_brightness", 9.0)
     pp.set_editor_property("settings", s)
 
+    # Keep the control room from adapting to the dark carpet and clipping the ceiling.
+    mcr_pp = spawn(unreal.PostProcessVolume, V(-27.5, 0.0, 23.1), label="MCRPost", folder="Sky")
+    sp(mcr_pp, "unbound", False)
+    sp(mcr_pp, "priority", 20.0)
+    sp(mcr_pp, "blend_radius", 40.0)
+    mcr_pp.set_actor_scale3d(unreal.Vector(20.0, 18.0, 3.0))
+    ms = mcr_pp.get_editor_property("settings")
+    def mov(name, val):
+        try:
+            ms.set_editor_property("override_" + name, True)
+            ms.set_editor_property(name, val)
+        except Exception as e:
+            log("mcr pp fail", name, e)
+    mov("auto_exposure_min_brightness", 1.7)
+    mov("auto_exposure_max_brightness", 1.7)
+    mov("auto_exposure_bias", 0.0)
+    mov("bloom_intensity", 0.06)
+    mcr_pp.set_editor_property("settings", ms)
+    try:
+        origin, extent = mcr_pp.get_actor_bounds(False)
+        log("mcr post", origin, extent)
+    except Exception as e:
+        log("mcr post bounds fail", e)
+
     # ---------- moving traffic (APWRTraffic follows the generator's lane polylines) ----------
     try:
         tf = spawn(unreal.PWRTraffic, V(0, 0, 0), label="Traffic", folder="Env")

@@ -11,8 +11,11 @@ ZONES = []        # for documentation
 LADDERS = []      # dict(x,y,z0,z1,yaw) — Blender metres, yaw deg = direction climber faces INTO ladder
 
 
-def light(x, y, z, i=2500.0, r=1000.0, c=(1.0, 0.93, 0.8), shadow=False, night=False):
-    LIGHTS.append(dict(x=x, y=y, z=z, i=i, r=r, c=c, s=shadow, n=night))
+def light(x, y, z, i=2500.0, r=1000.0, c=(1.0, 0.93, 0.8), shadow=False, night=False, spot=None):
+    item = dict(x=x, y=y, z=z, i=i, r=r, c=c, s=shadow, n=night)
+    if spot is not None:
+        item["sp"] = spot
+    LIGHTS.append(item)
 
 
 def register_ladder(mb, x, y, z0, z1, yaw_deg=0.0, cage=False, register=True):

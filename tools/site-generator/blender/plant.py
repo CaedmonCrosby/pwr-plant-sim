@@ -462,7 +462,7 @@ def build_control(mb, cx, cy, rng):
     # Level 2 stairwell vestibule (opens straight into PlantMCR double doors at x0 + 16.0 — exact stairwell shaft cut-out!)
     zc = z0 + 11.0
     slab(mb, x0 + 0.8, cy - 6.0, x0 + 16.0, cy + 6.0, zc + 0.04, 0.04, 'tile_floor', hole=st_cut)
-    light(x0 + 13.5, cy, zc + 3.6, 1500.0, 1000.0, (1.0, 0.97, 0.92))
+    light(x0 + 13.5, cy, zc + 3.6, 55.0, 700.0, (1.0, 0.97, 0.92), spot=[-90.0, 0.0, 76.0])
     light(x0 + 13.5, cy, z0 + 5.5 + 3.6, 1400.0, 950.0, (1.0, 0.97, 0.92))
     return (x0, y0, x1, y1)
 

@@ -3639,7 +3639,7 @@ void APWRCharacter::PWRGo(const FString& Place)
 		{TEXT("rca2"),       -55.4f, -67.35f, 10.1f,   0.f},
 		{TEXT("rca3"),       -55.4f,  64.41f, 10.1f,   0.f},
 		{TEXT("gsu"),         73.f,   -9.8f, 10.1f, -90.f},
-		{TEXT("control"),    -44.8f,   0.f, 21.1f,   0.f},
+		{TEXT("control"),    -35.0f,   0.f, 21.1f,   0.f},
 		{TEXT("ctrlobby"),   -43.0f, -22.5f, 10.1f, -90.f},
 		{TEXT("cont1"),      -55.4f,  64.41f, 10.1f,  0.f},
 		{TEXT("cont2"),      -55.4f, -67.35f, 10.1f,  0.f},
