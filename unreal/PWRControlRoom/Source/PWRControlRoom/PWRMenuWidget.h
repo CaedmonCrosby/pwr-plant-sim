@@ -45,7 +45,6 @@ private:
 	TSharedRef<SWidget> BuildLeftRail();
 	TSharedRef<SWidget> BuildBottomBar();
 	TSharedRef<SWidget> BuildDrawerShell();
-	TSharedRef<SWidget> BuildRolesDrawer();
 	TSharedRef<SWidget> BuildMultiplayerDrawer();
 	TSharedRef<SWidget> BuildTravelDrawer();
 	TSharedRef<SWidget> BuildEnvironmentDrawer();
@@ -56,7 +55,6 @@ private:
 	void RebuildAll();
 	void RefreshMultiplayerLists();
 	void ToggleDrawer(int32 DrawerId);
-	void SelectRole(EPWRPlayerRole Role);
 
 	// Actions
 	FReply OnPrimaryActionClicked();
@@ -108,10 +106,10 @@ private:
 	TSharedPtr<SVerticalBox> CrewRosterBox;
 
 	bool bIsMainMenu = true;
-	int32 ActiveDrawer = 0; // 0=Closed, 1=Roles, 2=Travel, 3=Time&Weather, 4=Graphics, 5=Controls, 6=Multiplayer
+	int32 ActiveDrawer = 0; // 0=Closed, 2=Travel, 3=Time&Weather, 4=Graphics, 5=Controls, 6=Multiplayer
 	float MpRefreshAccum = 0.f;
 	bool bCopiedAddressFlash = false;
-	EPWRPlayerRole SelectedRole = EPWRPlayerRole::FieldOperator;
+	EPWRPlayerRole SelectedRole = EPWRPlayerRole::ReactorOperator;
 	int32 ActiveGraphicsPreset = 1; // 0=Low, 1=Balanced (Default), 2=High, 3=Ultra
 	int32 ActiveUpscalerMode = 1;   // 0=Native(100%), 1=Quality(67%), 2=Balanced(58%), 3=Perf(50%), 4=UltraPerf(38%)
 	float CurrentFovDeg = 90.f;

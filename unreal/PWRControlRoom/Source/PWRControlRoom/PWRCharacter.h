@@ -66,7 +66,7 @@ struct FPWRRoleDescriptor
 	int32 DefaultActiveSlot;
 };
 
-/** Returns metadata for all 7 selectable plant roles. */
+/** Returns the jobs the player can pick. Reactor Operator is the only selectable job. */
 const TArray<FPWRRoleDescriptor>& PWRGetAllPlayerRoles();
 const FPWRRoleDescriptor& PWRGetRoleDescriptor(EPWRPlayerRole Role);
 
@@ -76,7 +76,7 @@ const FPWRRoleDescriptor& PWRGetRoleDescriptor(EPWRPlayerRole Role);
  * - Toggleable high-CRI tactical Flashlight (T)
  * - Realistic 3D equipped items (1-6) visible in BOTH 1st-person view-model and 3rd-person hand/chest sockets
  * - Climbable industrial ladders (E near APWRLadder, W/S climb with rung audio, Space dismount)
- * - Selectable Plant Roles with authentic uniforms, hardhats/caps, hi-vis vest & spawn stations
+ * - Player assignment is Reactor Operator, with the control-room uniform and spawn
  * - Realistic procedural body lean, acceleration pitch, breathing sway & surface-aware footsteps
  * - Main Menu & Pause Menu (Esc / Tab / P)
  */
@@ -304,7 +304,7 @@ protected:
 	void PlayHandcuffSound(bool bUnlocking = false);
 	void DismissMenusForTeleport();
 
-	UPROPERTY(ReplicatedUsing = OnRep_PlayerRole) EPWRPlayerRole CurrentRole = EPWRPlayerRole::FieldOperator;
+	UPROPERTY(ReplicatedUsing = OnRep_PlayerRole) EPWRPlayerRole CurrentRole = EPWRPlayerRole::ReactorOperator;
 	UPROPERTY(ReplicatedUsing = OnRep_EquippedState) uint32 EquippedItemMask = 0;
 	UPROPERTY(ReplicatedUsing = OnRep_EquippedState) int32 ActiveItemSlot = 2; // 1..6, 0=none
 	UPROPERTY(ReplicatedUsing = OnRep_Flashlight) bool bFlashlightOn = false;

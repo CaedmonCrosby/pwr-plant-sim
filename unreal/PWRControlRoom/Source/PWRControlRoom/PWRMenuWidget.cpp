@@ -153,7 +153,7 @@ void SPWRMenuWidget::Construct(const FArguments& InArgs)
 
 	if (APWRCharacter* C = FindMenuPlayerChar(OwnerHUD.Get()))
 	{
-		SelectedRole = C->GetPlayerRole();
+		SelectedRole = EPWRPlayerRole::ReactorOperator;
 		CurrentFovDeg = C->GetCameraFOV();
 	}
 	if (APWRWeather* W = FindMenuWeatherActor(OwnerHUD.Get()))
@@ -182,7 +182,7 @@ void SPWRMenuWidget::RefreshMode(bool bMainMenu)
 	ActiveDrawer = 0;
 	if (APWRCharacter* C = FindMenuPlayerChar(OwnerHUD.Get()))
 	{
-		SelectedRole = C->GetPlayerRole();
+		SelectedRole = EPWRPlayerRole::ReactorOperator;
 		CurrentFovDeg = C->GetCameraFOV();
 	}
 	if (UPWRGameInstance* GI = FindMenuGameInstance(OwnerHUD.Get()))
@@ -196,6 +196,8 @@ void SPWRMenuWidget::RefreshMode(bool bMainMenu)
 
 void SPWRMenuWidget::SetActiveDrawer(int32 DrawerId)
 {
+	// Drawer 1 was the jobs list. Reactor Operator is the only job, so there is no list to open.
+	if (DrawerId == 1) DrawerId = 0;
 	ActiveDrawer = FMath::Clamp(DrawerId, 0, 6);
 	RebuildAll();
 }
@@ -534,11 +536,6 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildLeftRail()
 	// 2) Core Station Navigation
 	MenuItems->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 4.f))
 	[
-		MakeMinimalItem(TEXT("ASSIGNMENT"), ActiveDrawer == 1, false, false,
-			FOnClicked::CreateLambda([this]() { ToggleDrawer(1); return FReply::Handled(); }))
-	];
-	MenuItems->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 4.f))
-	[
 		MakeMinimalItem(TEXT("MULTIPLAYER"), ActiveDrawer == 6, false, false,
 			FOnClicked::CreateLambda([this]() { ToggleDrawer(6); return FReply::Handled(); }))
 	];
@@ -698,7 +695,7 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildBottomBar()
 	RightSide->AddSlot().AutoWidth().VAlign(VAlign_Center)
 	[
 		SNew(STextBlock)
-		.Text(FText::FromString(TEXT("v0.0.13   ·   UNREAL ENGINE 5.8")))
+		.Text(FText::FromString(TEXT("v0.0.14   ·   UNREAL ENGINE 5.8")))
 		.Font(PWRUI::FontTracked(8, 140, false))
 		.ShadowOffset(FVector2D(0.f, 1.f))
 		.ShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.75f))
@@ -737,11 +734,6 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildDrawerShell()
 
 	switch (ActiveDrawer)
 	{
-	case 1:
-		Title = TEXT("ASSIGNMENT & ROLES");
-		Sub   = TEXT("Choose your station role — sets authentic uniform, PPE, 3D equipment & starting post");
-		Body  = BuildRolesDrawer();
-		break;
 	case 2:
 		Title = TEXT("FACILITY TRAVEL");
 		Sub   = TEXT("Instant transport across the Nuclear Island, Turbine Deck, Switchyard & Coast");
@@ -859,152 +851,6 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildDrawerShell()
 					SNew(SBorder).BorderImage(PWRUI::WhiteBrush()).BorderBackgroundColor(PWRUI::Hairline)
 				]
 			]
-		];
-}
-
-// =========================================================================
-// Drawer 1: Roles & Loadouts
-// =========================================================================
-
-TSharedRef<SWidget> SPWRMenuWidget::BuildRolesDrawer()
-{
-	const TArray<FPWRRoleDescriptor>& Roles = PWRGetAllPlayerRoles();
-	TSharedRef<SVerticalBox> List = SNew(SVerticalBox);
-
-	auto MakeTag = [](const TCHAR* Text, FLinearColor Tint) -> TSharedRef<SWidget>
-	{
-		return SNew(SBorder)
-			.BorderImage(PWRUI::Rounded4())
-			.BorderBackgroundColor(FLinearColor(Tint.R * 0.16f, Tint.G * 0.16f, Tint.B * 0.16f, 0.92f))
-			.Padding(FMargin(7.f, 2.5f))
-			[
-				SNew(STextBlock)
-				.Text(FText::FromString(Text))
-				.Font(PWRUI::Font(8, true))
-				.ColorAndOpacity(Tint)
-			];
-	};
-
-	for (const FPWRRoleDescriptor& R : Roles)
-	{
-		const bool bSel = (SelectedRole == R.Role);
-		const EPWRPlayerRole RoleEnum = R.Role;
-
-		TSharedRef<SHorizontalBox> Tags = SNew(SHorizontalBox);
-		auto AddItemTag = [&](uint32 Bit, const TCHAR* Name, FLinearColor Col) {
-			if (R.DefaultItemMask & Bit)
-			{
-				Tags->AddSlot().AutoWidth().Padding(FMargin(0.f, 0.f, 6.f, 0.f))[ MakeTag(Name, Col) ];
-			}
-		};
-		AddItemTag(EPWRItem::Badge,   TEXT("SITE BADGE"),   PWRUI::Emerald);
-		AddItemTag(EPWRItem::Keycard, TEXT("MCR KEY"),      PWRUI::Cyan);
-		AddItemTag(EPWRItem::Radio,   TEXT("PLANT RADIO"),  FLinearColor(0.72f, 0.84f, 0.96f, 1.f));
-		AddItemTag(EPWRItem::Wrench,  TEXT("PIPE WRENCH"),  PWRUI::Gold);
-		AddItemTag(EPWRItem::Geiger,  TEXT("LUDLUM GM-3"),  FLinearColor(1.0f, 0.78f, 0.24f, 1.f));
-
-		TSharedPtr<SButton> CardBtn;
-		SAssignNew(CardBtn, SButton)
-			.ButtonStyle(&PWRUI::NoBorderBtn())
-			.ContentPadding(FMargin(0.f))
-			.OnClicked_Lambda([this, RoleEnum]() { SelectRole(RoleEnum); return FReply::Handled(); });
-		TWeakPtr<SButton> WCard = CardBtn;
-
-		CardBtn->SetContent(
-			SNew(SBorder)
-			.BorderImage(bSel ? PWRUI::Rounded8Selected() : PWRUI::Rounded8Outlined())
-			.BorderBackgroundColor_Lambda([WCard, bSel]() {
-				if (bSel) return PWRUI::SurfaceSelected;
-				return PWRUI::IsBtnHovered(WCard) ? PWRUI::SurfaceHover : PWRUI::Surface;
-			})
-			.Padding(FMargin(16.f, 12.f))
-			[
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-					[
-						SNew(STextBlock)
-						.Text(FText::FromString(R.Title))
-						.Font(PWRUI::Font(12, true))
-						.ColorAndOpacity(PWRUI::TextPrimary)
-					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-					[
-						SNew(SBorder)
-						.BorderImage(PWRUI::Rounded4())
-						.BorderBackgroundColor(bSel ? FLinearColor(0.08f, 0.34f, 0.46f, 1.f) : FLinearColor(0.09f, 0.13f, 0.19f, 0.95f))
-						.Padding(FMargin(8.f, 3.f))
-						[
-							SNew(STextBlock)
-							.Text(FText::FromString(R.Clearance))
-							.Font(PWRUI::Font(8, true))
-							.ColorAndOpacity(bSel ? PWRUI::Cyan : PWRUI::Gold)
-						]
-					]
-				]
-				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 5.f, 0.f, 7.f))
-				[
-					SNew(STextBlock)
-					.Text(FText::FromString(R.Description))
-					.Font(PWRUI::Font(9, false))
-					.ColorAndOpacity(PWRUI::TextSecondary)
-					.AutoWrapText(true)
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-					[
-						Tags
-					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-					[
-						SNew(STextBlock)
-						.Text(FText::FromString(R.SpawnLabel))
-						.Font(PWRUI::Font(8, true))
-						.ColorAndOpacity(PWRUI::TextMuted)
-					]
-				]
-			]
-		);
-
-		List->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 6.f, 10.f))[ CardBtn.ToSharedRef() ];
-	}
-
-	const FPWRRoleDescriptor& SelDesc = PWRGetRoleDescriptor(SelectedRole);
-	TSharedPtr<SButton> DeployBtn;
-	SAssignNew(DeployBtn, SButton)
-		.ButtonStyle(&PWRUI::NoBorderBtn())
-		.ContentPadding(FMargin(0.f))
-		.OnClicked(this, &SPWRMenuWidget::OnDeployRoleClicked);
-	TWeakPtr<SButton> WDeploy = DeployBtn;
-
-	DeployBtn->SetContent(
-		SNew(SBorder)
-		.BorderImage(PWRUI::Rounded8())
-		.BorderBackgroundColor_Lambda([WDeploy]() {
-			return PWRUI::IsBtnHovered(WDeploy) ? PWRUI::PrimaryHover : PWRUI::PrimaryBg;
-		})
-		.Padding(FMargin(18.f, 13.f))
-		.HAlign(HAlign_Center)
-		[
-			SNew(STextBlock)
-			.Text(FText::FromString(FString::Printf(TEXT("DEPLOY AS %s"), *FString(SelDesc.Title).ToUpper())))
-			.Font(PWRUI::Font(11, true))
-			.ColorAndOpacity(PWRUI::TextPrimary)
-		]
-	);
-
-	return SNew(SVerticalBox)
-		+ SVerticalBox::Slot().FillHeight(1.f)
-		[
-			SNew(SScrollBox) + SScrollBox::Slot()[ List ]
-		]
-		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 14.f, 0.f, 0.f))
-		[
-			DeployBtn.ToSharedRef()
 		];
 }
 
@@ -2307,14 +2153,8 @@ TSharedRef<SWidget> SPWRMenuWidget::BuildCameraPill()
 void SPWRMenuWidget::ToggleDrawer(int32 DrawerId)
 {
 	PlayClick(false);
+	if (DrawerId == 1) return;
 	ActiveDrawer = (ActiveDrawer == DrawerId) ? 0 : DrawerId;
-	RebuildAll();
-}
-
-void SPWRMenuWidget::SelectRole(EPWRPlayerRole Role)
-{
-	PlayClick(false);
-	SelectedRole = Role;
 	RebuildAll();
 }
 
@@ -2342,6 +2182,7 @@ FReply SPWRMenuWidget::OnDeployRoleClicked()
 		}
 		if (APWRCharacter* C = FindMenuPlayerChar(HUD))
 		{
+			SelectedRole = EPWRPlayerRole::ReactorOperator;
 			C->ApplyPlayerRole(SelectedRole, true);
 		}
 		HUD->CloseMenu();

@@ -142,7 +142,7 @@ void PWRAttachMeshOffsetFromRefBone(USkeletalMeshComponent* Skel, UStaticMeshCom
 	Comp->SetRelativeScale3D(Scale);
 }
 
-const TArray<FPWRRoleDescriptor>& PWRGetAllPlayerRoles()
+static const TArray<FPWRRoleDescriptor>& PWRGetPlayerRoleDescriptors()
 {
 	static const TArray<FPWRRoleDescriptor> Roles = {
 		{
@@ -226,14 +226,25 @@ const TArray<FPWRRoleDescriptor>& PWRGetAllPlayerRoles()
 	return Roles;
 }
 
+const TArray<FPWRRoleDescriptor>& PWRGetAllPlayerRoles()
+{
+	// Reactor Operator is the only job the player can pick.
+	static TArray<FPWRRoleDescriptor> Selectable;
+	if (Selectable.Num() == 0)
+	{
+		Selectable.Add(PWRGetPlayerRoleDescriptors()[0]);
+	}
+	return Selectable;
+}
+
 const FPWRRoleDescriptor& PWRGetRoleDescriptor(EPWRPlayerRole Role)
 {
-	const TArray<FPWRRoleDescriptor>& All = PWRGetAllPlayerRoles();
+	const TArray<FPWRRoleDescriptor>& All = PWRGetPlayerRoleDescriptors();
 	for (const FPWRRoleDescriptor& D : All)
 	{
 		if (D.Role == Role) return D;
 	}
-	return All[4]; // FieldOperator fallback
+	return All[0]; // Reactor Operator fallback
 }
 
 static uint32 SlotToItemBit(int32 Slot1To6)
@@ -794,6 +805,7 @@ void APWRCharacter::ApplyPlayerLook()
 
 void APWRCharacter::ApplyPlayerRole(EPWRPlayerRole NewRole, bool bTeleportToSpawn)
 {
+	NewRole = EPWRPlayerRole::ReactorOperator;
 	CurrentRole = NewRole;
 	const FPWRRoleDescriptor& Desc = PWRGetRoleDescriptor(CurrentRole);
 	EquippedItemMask = Desc.DefaultItemMask;
@@ -859,13 +871,10 @@ void APWRCharacter::BeginPlay()
 		if (UPWRGameInstance* GI = Cast<UPWRGameInstance>(GetGameInstance()))
 		{
 			SetPlayerCallsign(GI->PlayerCallsign);
-			if (GI->PreferredRoleIdx < PWRGetAllPlayerRoles().Num())
+			GI->PreferredRoleIdx = static_cast<int32>(EPWRPlayerRole::ReactorOperator);
+			if (CurrentRole != EPWRPlayerRole::ReactorOperator)
 			{
-				const EPWRPlayerRole Pref = static_cast<EPWRPlayerRole>(GI->PreferredRoleIdx);
-				if (Pref != CurrentRole)
-				{
-					ApplyPlayerRole(Pref, false);
-				}
+				ApplyPlayerRole(EPWRPlayerRole::ReactorOperator, false);
 			}
 		}
 	}

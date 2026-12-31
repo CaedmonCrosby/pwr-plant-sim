@@ -96,7 +96,7 @@ public:
 	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") FString PlayerCallsign = TEXT("Operator");
 	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") FString HostSessionTitle = TEXT("San Onofre Shift");
 	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") FString LastJoinAddress = TEXT("");
-	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") uint8 PreferredRoleIdx = 4; // FieldOperator
+	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") uint8 PreferredRoleIdx = 0; // ReactorOperator
 	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") bool bSkipTitleMenuNextLoad = false;
 	UPROPERTY(BlueprintReadWrite, Category = "PWR|MP") bool bHostPublicOnline = true;
 

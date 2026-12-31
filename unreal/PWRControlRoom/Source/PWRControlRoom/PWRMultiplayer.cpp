@@ -108,6 +108,7 @@ void UPWRGameInstance::Init()
 	{
 		PlayerCallsign = User;
 	}
+	PreferredRoleIdx = 0; // Reactor Operator
 
 	// Register Slate loading screen for startup & every map transition (never show a blank background!)
 	PreLoadMapHandle  = FCoreUObjectDelegates::PreLoadMap.AddUObject(this, &UPWRGameInstance::OnPreLoadMap);
